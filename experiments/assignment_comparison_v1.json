@@ -12,7 +12,11 @@
 			"prepopulate": true,
 			"agent_cap": 700,
 			"quota": 300,
-			"horizon_s": 300
+			"horizon_s": 300,
+			"clean_scene": true,
+			"solve_mode": "single",
+			"first_solve_delay": 0.0,
+			"expected_solves": 1
 		},
 		{
 			"id": "S2_asymmetric",
@@ -24,7 +28,11 @@
 			"prepopulate": true,
 			"agent_cap": 700,
 			"quota": 300,
-			"horizon_s": 300
+			"horizon_s": 300,
+			"clean_scene": true,
+			"solve_mode": "single",
+			"first_solve_delay": 0.0,
+			"expected_solves": 1
 		},
 		{
 			"id": "S3_spawner_scale",
@@ -36,7 +44,10 @@
 			"agent_cap": 900,
 			"quota": 600,
 			"horizon_s": 360,
-			"solve_on_spawn_complete": true
+			"solve_on_spawn_complete": true,
+			"solve_mode": "continuous",
+			"conditions": ["baseline", "nearest", "local_search", "time_expanded"],
+			"clean_scene": true
 		},
 		{
 			"id": "S4_disruption",
@@ -47,7 +58,11 @@
 			"prepopulate": true,
 			"agent_cap": 700,
 			"quota": 300,
-			"horizon_s": 300
+			"horizon_s": 300,
+			"clean_scene": true,
+			"solve_mode": "continuous",
+			"first_solve_delay": 1.0,
+			"conditions": ["baseline", "nearest", "greedy_congestion", "aco"]
 		}
 	],
 	"conditions": [
@@ -74,8 +89,11 @@
 	"population_count": 300,
 	"agent_cap": 700,
 	"quota": 300,
+	"pre_movement_mean": 6.0,
+	"pre_movement_sigma": 0.7,
+	"pre_movement_max": 45.0,
+	"spawn_clearance": 1.0,
 	"first_solve_delay": 1.0,
-	"re_solve": true,
 	"re_solve_interval": 15.0,
 	"hysteresis_enabled": true,
 	"hysteresis_ratio": 0.1,

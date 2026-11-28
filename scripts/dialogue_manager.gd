@@ -27,6 +27,7 @@ signal move_requested(target: NodePath, offset: Vector2)
 signal point_requested(target: NodePath)
 signal wave_requested()
 signal gaze_requested(mode: String, target: Variant, radius: float)
+signal action_requested(action: String, args: Dictionary)
 signal finished()
 
 var _steps: Array = []
@@ -310,6 +311,23 @@ func _run() -> void:
 		if step.has("point_at"):
 			point_requested.emit(_as_node_path(step["point_at"]))
 			return
+
+		if step.has("action"):
+			var action_value: Variant = step["action"]
+			var action_name := ""
+			var action_args: Dictionary = {}
+
+			if action_value is Dictionary:
+				action_name = String((action_value as Dictionary).get("name", ""))
+				var raw_args: Variant = (action_value as Dictionary).get("args", {})
+				if raw_args is Dictionary:
+					action_args = (raw_args as Dictionary).duplicate(true)
+			else:
+				action_name = String(action_value)
+
+			if not action_name.is_empty():
+				action_requested.emit(action_name, action_args)
+				return
 
 		if step.has("choice"):
 			choice_requested.emit(

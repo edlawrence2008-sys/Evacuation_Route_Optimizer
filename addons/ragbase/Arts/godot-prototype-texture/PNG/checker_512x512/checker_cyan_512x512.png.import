@@ -10,7 +10,7 @@ metadata={
 
 [deps]
 
-source_file="res://Arts/godot-prototype-texture/PNG/checker_512x512/checker_cyan_512x512.png"
+source_file="res://addons/ragbase/Arts/godot-prototype-texture/PNG/checker_512x512/checker_cyan_512x512.png"
 dest_files=["res://.godot/imported/checker_cyan_512x512.png-9c03502d7c22b99f0d7b5c38f338446a.ctex"]
 
 [params]

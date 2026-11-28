@@ -1,5 +1,7 @@
 # **Research paper rework — audit against the implemented program**
 
+> **Implementation update (28 November 2026).** The harness backlog is now implemented: batch runner, tidy export, assignment/route views, cumulative solver time, hysteresis, first-solve policy, scenario fixtures, coverage, and analysis script. Hysteresis **is** implemented, contrary to the historical correction below; the current manuscript describes it. This file is retained as the 24 November audit trail. The current work order is `IMPROVEMENTS NEEDED.md`.
+
 **Revision date:** 24 November 2026
 **Audited files:** `docs/Research paper/Group 7 CAPSTONE STEM.md`, this file, and the program documentation/code listed in §2.
 **Scope of this revision:** Chapters 1 and 2 were rewritten in full. Chapters 3–5 are now specified as blueprints (what each must contain) rather than filled with invented prose. A separate backlog lists the program work required to support the study: `Program additions required (research support).md`.

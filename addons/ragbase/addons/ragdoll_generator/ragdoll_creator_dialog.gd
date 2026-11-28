@@ -514,9 +514,13 @@ func _classify_bone_to_slot(bone_name: String) -> String:
 	if side.is_empty():
 		if clean in ["hips", "hip", "pelvis", "root"]:
 			return "pelvis"
-		if clean in ["spine1", "spine01", "spine", "spine0", "chest", "spine2", "spine02", "abdomen", "torso"]:
+		if clean in [
+			"spine1", "spine01", "spine001", "spine002", "spine003",
+			"spine", "spine0", "spine00", "chest", "spine2", "spine02",
+			"abdomen", "torso",
+		]:
 			return "middle_spine"
-		if clean in ["head", "skull", "cranium"]:
+		if clean in ["head", "skull", "cranium", "neck"]:
 			return "head"
 		return ""
 

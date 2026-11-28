@@ -11,7 +11,7 @@ metadata={
 
 [deps]
 
-source_file="res://Arts/godot-prototype-texture/PNG/grid_512x512/grid_black_512x512.png"
+source_file="res://addons/ragbase/Arts/godot-prototype-texture/PNG/grid_512x512/grid_black_512x512.png"
 dest_files=["res://.godot/imported/grid_black_512x512.png-b768c5379ab500bfd3f177634bc953ee.s3tc.ctex"]
 
 [params]

@@ -45,8 +45,24 @@ const LIVE_POLL_INTERVAL: float = 0.5
 ## created the agents the plan refers to. A plan can also be applied manually.
 const PLAN_APPLY_DELAY: float = 0.5
 
+## Re-solve policy. `single` keeps the first accepted assignment for the whole
+## run; `periodic` uses only the timer; `triggered` uses only queue/spawn/exit
+## events; `continuous` uses both. The experiment manifest sets this per
+## scenario so the primary comparison can isolate the assignment method.
+const SOLVE_MODE_SINGLE := "single"
+const SOLVE_MODE_PERIODIC := "periodic"
+const SOLVE_MODE_TRIGGERED := "triggered"
+const SOLVE_MODE_CONTINUOUS := "continuous"
+const SOLVE_MODES: Array[String] = [
+	SOLVE_MODE_SINGLE,
+	SOLVE_MODE_PERIODIC,
+	SOLVE_MODE_TRIGGERED,
+	SOLVE_MODE_CONTINUOUS,
+]
+
 var enabled: bool = false
 var auto_solve: bool = true
+var solve_mode: String = SOLVE_MODE_CONTINUOUS
 ## Re-solve while a run is active so assignments follow queues and late arrivals.
 var re_solve_enabled: bool = true
 ## Periodic interval in seconds. Ignored when `re_solve_enabled` is false.
@@ -165,6 +181,14 @@ func _apply_runtime_defaults() -> void:
 		re_solve_interval = clampf(
 			float(defaults["re_solve_interval"]), 5.0, 120.0
 		)
+	if defaults.has("solve_mode"):
+		var requested_mode := String(defaults["solve_mode"])
+
+		if SOLVE_MODES.has(requested_mode):
+			solve_mode = requested_mode
+			re_solve_enabled = requested_mode in [
+				SOLVE_MODE_CONTINUOUS, SOLVE_MODE_PERIODIC
+			]
 	if defaults.has("overlay_enabled"):
 		overlay_enabled = bool(defaults["overlay_enabled"])
 	if defaults.get("weights") is Dictionary:
@@ -246,30 +270,42 @@ func _spawners_complete() -> bool:
 
 
 func _should_re_solve(now: float) -> bool:
+	if solve_mode == SOLVE_MODE_SINGLE:
+		return false
+
 	if _last_solved_at > -INF and now - _last_solved_at < RESOLVE_MIN_GAP:
 		return false
 
-	if _disruption_pending and now >= _disruption_at:
-		return true
+	var allow_triggered := solve_mode in [
+		SOLVE_MODE_CONTINUOUS, SOLVE_MODE_TRIGGERED
+	]
 
-	if _pending_spawns >= SPAWN_BATCH_TRIGGER:
-		return true
+	if allow_triggered:
+		if _disruption_pending and now >= _disruption_at:
+			return true
 
-	# A spawn burst, or a quiet gap after any spawn, brings unassigned agents
-	# into a new solve. The previous 8 m rule left far spawners uncovered.
-	if _pending_spawns > 0 and now >= _spawn_solve_at:
-		return true
+		if _pending_spawns >= SPAWN_BATCH_TRIGGER:
+			return true
 
-	if GlobalData.environment_version != _last_solved_environment:
-		return true
+		# A spawn burst, or a quiet gap after any spawn, brings unassigned
+		# agents into a new solve. The previous 8 m rule left far spawners
+		# uncovered.
+		if _pending_spawns > 0 and now >= _spawn_solve_at:
+			return true
 
-	if _exit_signature_cached != _last_exit_signature:
-		return true
+		if GlobalData.environment_version != _last_solved_environment:
+			return true
 
-	if _queue_total_cached - _queue_baseline >= QUEUE_TRIGGER_DELTA:
-		return true
+		if _exit_signature_cached != _last_exit_signature:
+			return true
 
-	return re_solve_enabled and now >= _next_resolve_at
+		if _queue_total_cached - _queue_baseline >= QUEUE_TRIGGER_DELTA:
+			return true
+
+	var allow_periodic := solve_mode in [
+		SOLVE_MODE_CONTINUOUS, SOLVE_MODE_PERIODIC
+	]
+	return allow_periodic and re_solve_enabled and now >= _next_resolve_at
 
 
 # ---------------------------------------------------------------------------
@@ -756,7 +792,25 @@ func _cohorts_from_assignments(assignments: Array) -> Array:
 func set_re_solve_enabled(value: bool) -> void:
 	re_solve_enabled = value
 
+	if solve_mode != SOLVE_MODE_SINGLE:
+		solve_mode = SOLVE_MODE_CONTINUOUS if value else SOLVE_MODE_TRIGGERED
+
 	if value and enabled:
+		_next_resolve_at = GlobalData.sim_now() + re_solve_interval
+
+	_sync_recorder_configuration()
+
+
+func set_solve_mode(value: String) -> void:
+	var requested := value.strip_edges().to_lower()
+
+	if not SOLVE_MODES.has(requested):
+		return
+
+	solve_mode = requested
+	re_solve_enabled = requested in [SOLVE_MODE_CONTINUOUS, SOLVE_MODE_PERIODIC]
+
+	if re_solve_enabled and enabled:
 		_next_resolve_at = GlobalData.sim_now() + re_solve_interval
 
 	_sync_recorder_configuration()
@@ -1668,9 +1722,19 @@ func _sync_recorder_configuration() -> void:
 		"hysteresis_ratio": hysteresis_ratio,
 		"re_solve_enabled": re_solve_enabled,
 		"re_solve_interval": re_solve_interval,
+		"solve_mode": solve_mode,
 		"overlay_enabled": overlay_enabled,
 		"environment_version": GlobalData.environment_version,
 	})
+
+
+## Re-read the grid after an experiment fixture replaces the world grid.
+func refresh_grid_reference() -> void:
+	_disconnect_grid()
+	var tree := get_tree()
+
+	if tree != null:
+		_ensure_grid(tree)
 
 
 func _ensure_grid(tree: SceneTree) -> NavGridMap:

@@ -10,7 +10,7 @@ metadata={
 
 [deps]
 
-source_file="res://Arts/godot-prototype-texture/PNG/grid_1024x1024/grid_cyan_1024x1024.png"
+source_file="res://addons/ragbase/Arts/godot-prototype-texture/PNG/grid_1024x1024/grid_cyan_1024x1024.png"
 dest_files=["res://.godot/imported/grid_cyan_1024x1024.png-354287a335138c100ace16391e12d8c0.ctex"]
 
 [params]

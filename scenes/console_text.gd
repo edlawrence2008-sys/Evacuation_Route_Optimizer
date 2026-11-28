@@ -112,9 +112,11 @@ func _process_command(cmd_line: String) -> void:
 				out.print_to_console("  export [last|all|<id>]  - Writes tidy CSVs to user://exports.")
 				out.print_to_console("  experiment_start <file> - Runs a manifest-driven batch experiment.")
 				out.print_to_console("  experiment_dry_run <file> - Validates a manifest without running.")
+				out.print_to_console("  experiment_paper         - Runs the full paper batch (primary, repeats, sensitivity).")
+				out.print_to_console("  experiment_paper_plan    - Validates and counts the full paper batch.")
 				out.print_to_console("  experiment_status       - Prints the runner state.")
 				out.print_to_console("  experiment_abort        - Stops after the current cell.")
-				out.print_to_console("  fixture_build <s1|s2|s3|s4|clear> - Builds a deterministic test fixture.")
+				out.print_to_console("  fixture_build <s1|s2|s3|s4|tutorial|clear> - Builds a deterministic test fixture.")
 				out.print_to_console("  clear                   - Clears the console window.")
 
 				out.print_to_console("\n--- GlobalData Script Methods ---")
@@ -530,13 +532,63 @@ func _process_command(cmd_line: String) -> void:
 				out.print_to_console(
 					"Runner: %s %s (%d/%d) - %s"
 					% [
-						"running" if bool(status.get("running", false)) else "idle",
+						"running" if bool(status.get("running", false)) or bool(status.get("paper_running", false)) else "idle",
 						String(status.get("experiment", "")),
 						int(status.get("index", 0)),
 						int(status.get("total", 0)),
 						String(status.get("status", "")),
 					]
 				)
+
+		"experiment_paper":
+			var paper_status: Dictionary = ExperimentRunner.status()
+
+			if bool(paper_status.get("running", false)) or bool(paper_status.get("paper_running", false)):
+				if out:
+					out.print_to_console("An experiment is already running.")
+			else:
+				var resume := true
+
+				for arg: String in args:
+					if arg == "--no-resume":
+						resume = false
+					elif arg == "--resume":
+						resume = true
+
+				ExperimentRunner.call_deferred(
+					"start_paper_experiment",
+					{"resume": resume}
+				)
+
+				if out:
+					out.print_to_console(
+						"Paper experiment requested: primary + secondary comparison, "
+						+ "same-seed reliability, and 250 ms sensitivity. "
+						+ "Use experiment_status / experiment_abort."
+					)
+
+		"experiment_paper_plan", "experiment_paper_check":
+			var plan: Dictionary = ExperimentRunner.paper_plan()
+
+			if out:
+				if bool(plan.get("ok", false)):
+					out.print_to_console(
+						"Paper plan OK: %d cell(s) across %d manifests."
+						% [int(plan.get("cells", 0)), (plan.get("manifests", []) as Array).size()]
+					)
+
+					for entry_value: Variant in plan.get("manifests", []):
+						var entry: Dictionary = entry_value
+						out.print_to_console(
+							"  %s: %d cells - %s"
+							% [
+								String(entry.get("id", "")),
+								int(entry.get("cells", 0)),
+								String(entry.get("output_display", "")),
+							]
+						)
+				else:
+					out.print_to_console("Paper plan invalid: %s" % str(plan.get("error", "")))
 
 		"experiment_abort":
 			ExperimentRunner.abort()
@@ -547,7 +599,7 @@ func _process_command(cmd_line: String) -> void:
 		"fixture_build", "fixture":
 			if args.is_empty():
 				if out:
-					out.print_to_console("Usage: fixture_build <s1|s2|s3|s4|clear>")
+					out.print_to_console("Usage: fixture_build <s1|s2|s3|s4|tutorial|clear>")
 			else:
 				var result: Dictionary = ExperimentFixture.build_preset(String(args[0]))
 

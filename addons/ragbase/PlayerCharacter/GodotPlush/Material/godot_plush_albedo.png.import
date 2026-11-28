@@ -10,7 +10,7 @@ metadata={
 
 [deps]
 
-source_file="res://PlayerCharacter/GodotPlush/Material/godot_plush_albedo.png"
+source_file="res://addons/ragbase/PlayerCharacter/GodotPlush/Material/godot_plush_albedo.png"
 dest_files=["res://.godot/imported/godot_plush_albedo.png-deba2a7e0a7a6c5e1d8abf3b0a61e630.ctex"]
 
 [params]

@@ -10,7 +10,7 @@ metadata={
 
 [deps]
 
-source_file="res://PlayerCharacter/GodotPlush/Material/godot_plush_normal.png"
+source_file="res://addons/ragbase/PlayerCharacter/GodotPlush/Material/godot_plush_normal.png"
 dest_files=["res://.godot/imported/godot_plush_normal.png-d058157e3fcabe4f6ef468b50317645e.ctex"]
 
 [params]

@@ -189,7 +189,11 @@ with `--script res://tests/...`.
 - Exit throughput/capacity are policy models, not door geometry.
 - Procgen: **New Map -> World Type -> World Settings** creates a bounded
   `HeightmapTerrainGenerator` world (128/256/384) in both the main menu and the
-  pause menu. The cell store is packed 3D sections and the runtime GridMap mirror
+  pause menu. The same dialog can import a **PNG Map** (`PngMapGenerator`), using
+  the image as a brightness heightmap or a colour-to-block map, with a
+  configurable blocks-per-pixel scale, automatic nearest-block mapping for
+  photos, 90° rotation plus E-W/N-S flips, and an N/E/S/W image/block preview.
+  The cell store is packed 3D sections and the runtime GridMap mirror
   is dropped. Distance LOD (full <=8 chunks, 2x <=14, 4x beyond) with far-collision
   gating is **opt-in** via `/lod on`, so existing saves keep their full-detail
   look. Generation and the final save flush are still main-thread, so a Large

@@ -19,6 +19,7 @@ godot --headless --path . res://tests/recording_control_test.tscn
 godot --headless --path . --script res://tests/procgen_test.gd
 godot --headless --path . --script res://tests/chunk_store_test.gd
 godot --headless --path . --script res://tests/heightmap_generator_test.gd
+godot --headless --path . --script res://tests/png_map_generator_test.gd
 godot --headless --path . res://tests/optimizer_feedback_test.tscn
 godot --headless --path . res://tests/experiment_tools_test.tscn
 godot --headless --path . --script res://tests/optimizer_benchmark.gd
@@ -37,14 +38,16 @@ godot --headless --path . --script res://tests/water_pipe_benchmark.gd
 | `demo_restore_test.tscn` | Load State restore: serials/speeds/positions/pre-movement/counters, exit totals, evacuation-history replay, serial floor, and a spawner that keeps spawning within its restored quota; verifies the player row-index mirror | `checks=22 failures=0` |
 | `recording_control_test.tscn` | Runtime-export capture/restore (including Vector3 JSON round-trip), per-save manifest block, placeable child-script and Vector3 exports, continuation demo prefix copy, combined summary, manual start/stop and quota-completion auto-finalize | `checks=31 failures=0` |
 | `procgen_test.gd` | `VoxelSectionStore`: sparse and dense encodings, palette growth and >256 overflow, dense<->sparse hysteresis, negative/extreme Y, min/max, deterministic serialization, ZSTD round-trip, malformed blobs, memory ceilings; `FlatGenerator`'s 80-cell platform; `WorldRecipe` determinism and manifest | `checks=50 failures=0` |
-| `chunk_store_test.gd` | Real `NavGridMap` v2 section round-trip, v1 legacy load and upgrade-on-save, `WorldRecipe` -> `load_chunk`, `ChunkFileStore` disk round-trip, section-index memory, dropped runtime GridMap mirror, per-chunk collision body and physics ray, compressed section fast import (dense and sparse), cells+items read, and the `/slabs` retrofit (placement and idempotence) | `checks=38 failures=0` |
+| `chunk_store_test.gd` | Real `NavGridMap` v2 section round-trip, v1 legacy load and upgrade-on-save, `WorldRecipe` -> `load_chunk`, `ChunkFileStore` disk round-trip, section-index memory, dropped runtime GridMap mirror, per-chunk collision body and physics ray, compressed section fast import (dense and sparse), cells+items read, the `/slabs` retrofit (placement and idempotence), and cheap streamed-navigation removal/rebuild | `checks=43 failures=0` |
 | `heightmap_generator_test.gd` | Heightmap terrain: hard one-block-per-cell slope guarantee, half-step bottom-slab placement on every lower side of a step, footprint bounds, determinism across instances and repeated calls, `get_params`/`apply_params` round-trip, 256x256 generation cost, store size, per-chunk collision cost on a real grid, render LOD levels and far-collision gating, cross-chunk navigation, and end-to-end `ChunkStreamer.world_recipe` generation | `checks=36 failures=0`; prints generation, store and collision timings |
+| `png_map_generator_test.gd` | PNG map generator: pixel colour to block mapping, automatic block-colour fallback for photos, alpha holes, brightness heights, blocks-per-pixel scaling, 90° rotation, E-W/N-S flips, centred footprints, colour tolerance, determinism, and `get_params`/`apply_params` round-trip | `checks=67 failures=0` |
+| `hazard_test.gd` | Wall-aware gas/smoke CA: solids reject injection, direct diffusion stops at a wall, ceilings stop smoke rise, water cannot occupy or cross a solid wall, and signed buoyancy (LPG sinks by default, methane rises when configured, hot smoke rises, cold smoke sinks) | `checks=16 failures=0` |
 | `optimizer_feedback_test.tscn` | Real agents/exits/bridge: auto-solve, overlay with one label per exit, periodic re-solve with unchanged skipping, far late-spawn queueing/assignment, and the console `opt_overlay` toggle | `checks=11 failures=0` |
 | `experiment_tools_test.tscn` | Live plan capture/save/reload/apply, reconstruction of a plan from a recording, and the six tidy tables + dictionary + raw copies | `checks=45 failures=0` |
 | `optimizer_benchmark.gd` | Timing only: 600 agents in 40 cohorts against 4 exits | Prints setup/algorithm timings; no assertions |
 | `water_pipe_benchmark.gd` | Timing only: proposed 2.5D pipe-model update over 1,024 / 4,096 / 16,384 / 65,536 packed cells (two-axis flux + two apply passes) | Prints ms/step and average ms/frame at 10 Hz; no assertions |
 
-Total: **587 assertions** across fourteen harnesses.
+Total: **675 assertions** across sixteen harnesses.
 
 Notes:
 

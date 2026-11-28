@@ -266,7 +266,12 @@ static func capture_layout_signature() -> Dictionary:
 	var used_cells: Array = []
 	var grid := tree.get_first_node_in_group("grid_map")
 
-	if grid != null and grid.has_method("get_used_block_cells"):
+	if grid != null and grid.has_method("get_nav_cells"):
+		# The walkable navigation layer is the layout that actually matters to
+		# routes. It is ~10x smaller than every solid block and does not include
+		# underground terrain that never changes.
+		used_cells = grid.call("get_nav_cells")
+	elif grid != null and grid.has_method("get_used_block_cells"):
 		used_cells = grid.call("get_used_block_cells")
 
 	return {

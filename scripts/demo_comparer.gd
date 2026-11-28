@@ -12,6 +12,7 @@ extends Node
 signal closed
 
 const FONT: Font = preload("res://font/dogicapixel.ttf")
+const CONSUL_GUIDE := preload("res://scenes/dialogue/consul_dialogue.tscn")
 const COLORS: Array[Color] = [
 	Color(1.0, 0.84, 0.34),
 	Color(0.36, 0.80, 1.0),
@@ -80,12 +81,14 @@ var _plan_routes_check: CheckBox = null
 
 var _ui_accum: float = 0.0
 var _chart_accum: float = 0.0
+var _consul_guide: Node = null
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	set_process(false)
 	_build_ui()
+	_build_consul_guide()
 	_ui.visible = false
 
 
@@ -192,6 +195,9 @@ func play(demo_ids: Array) -> bool:
 	_build_charts()
 	_update_scene()
 	_update_text(true)
+
+	if _consul_guide != null:
+		_consul_guide.call_deferred("maybe_start_demo_help", "comparer")
 	set_process(true)
 	return true
 
@@ -1534,6 +1540,10 @@ func _build_ui() -> void:
 	_state_label.add_theme_color_override("font_color", MUTED)
 	top_row.add_child(_state_label)
 
+	var ask_consul := _button("Ask Consul", _ask_consul)
+	ask_consul.tooltip_text = "Consul explains the shared clock, metrics, differences and verdict."
+	top_row.add_child(ask_consul)
+
 	var close_button := Button.new()
 	close_button.text = "Close"
 	close_button.pressed.connect(close)
@@ -1691,6 +1701,38 @@ func _section_label(text: String) -> Label:
 	label.add_theme_color_override("font_color", GOLD)
 	label.add_theme_font_size_override("font_size", 11)
 	return label
+
+
+func _build_consul_guide() -> void:
+	_consul_guide = CONSUL_GUIDE.instantiate()
+
+	if _consul_guide != null:
+		_consul_guide.name = "ConsulGuide"
+		_ui.add_child(_consul_guide)
+
+
+func _ask_consul() -> void:
+	if _consul_guide != null:
+		_consul_guide.call("start_demo_help", "comparer")
+
+
+func get_consul_target(target_name: String) -> Node:
+	match target_name:
+		"timeline":
+			return _timeline
+		"metrics":
+			return _values_box
+		"differences":
+			return _differences
+		"verdict":
+			return _verdict_label
+		"summary":
+			return _summary_box
+		"overlay":
+			return _plan_check
+		"inspector":
+			return _chart
+	return _ui
 
 
 func _style(color: Color) -> StyleBoxFlat:

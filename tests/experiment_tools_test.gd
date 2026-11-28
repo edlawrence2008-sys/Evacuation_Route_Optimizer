@@ -35,6 +35,7 @@ func _run() -> void:
 	await _test_export()
 	await _test_authored_route()
 	await _test_fixture()
+	_test_paper_plan()
 	_cleanup()
 
 	print("checks=%d failures=%d" % [_checks, _failures])
@@ -336,6 +337,10 @@ func _test_fixture() -> void:
 	_expect("fixture: built", bool(result.get("ok", false)), str(result.get("error", "")))
 	_expect("fixture: four exits", int(result.get("exits", 0)) == 4, str(result.get("exits", 0)))
 	_expect("fixture: floor cells", int(result.get("cells", 0)) == 600, str(result.get("cells", 0)))
+	_expect("fixture: capacity", int(result.get("capacity", 0)) >= 300, str(result.get("capacity", 0)))
+	_expect("fixture: s1 capacity helper", ExperimentFixture.preset_capacity("s1") >= 300)
+	_expect("fixture: s2 capacity helper", ExperimentFixture.preset_capacity("s2") >= 300)
+	_expect("fixture: s3 capacity helper", ExperimentFixture.preset_capacity("s3") >= 600)
 	await get_tree().process_frame
 
 	var live := 0
@@ -346,6 +351,17 @@ func _test_fixture() -> void:
 	_expect("fixture: exits registered", live >= 4, str(live))
 	ExperimentFixture.build_preset("clear")
 	await get_tree().process_frame
+
+
+func _test_paper_plan() -> void:
+	var plan: Dictionary = ExperimentRunner.paper_plan()
+	_expect("paper: plan valid", bool(plan.get("ok", false)), str(plan.get("error", "")))
+	_expect("paper: 358 cells", int(plan.get("cells", 0)) == 358, str(plan.get("cells", 0)))
+	_expect("paper: three manifests", (plan.get("manifests", []) as Array).size() == 3)
+	var tutorial: Dictionary = ExperimentFixture.build_preset("tutorial")
+	_expect("tutorial fixture: built", bool(tutorial.get("ok", false)), str(tutorial.get("error", "")))
+	_expect("tutorial fixture: two exits", int(tutorial.get("exits", 0)) == 2, str(tutorial.get("exits", 0)))
+	ExperimentFixture.build_preset("clear")
 
 
 func _test_authored_route() -> void:

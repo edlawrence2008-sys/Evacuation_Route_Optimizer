@@ -35,7 +35,7 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-mouse_filter = 1
+mouse_filter = 2
 script = ExtResource("1_hud")
 
 [node name="Inventory" parent="." unique_id=1199910590 instance=ExtResource("2_inventory")]

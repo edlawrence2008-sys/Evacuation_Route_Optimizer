@@ -10,7 +10,7 @@ metadata={
 
 [deps]
 
-source_file="res://addons/JehenoAdvancedFirstPersonController/Arts/StoreImages/logo.png"
+source_file="res://addons/ragbase/addons/JehenoAdvancedFirstPersonController/Arts/StoreImages/logo.png"
 dest_files=["res://.godot/imported/logo.png-d2aa86938f97a83220717d7ef232222d.ctex"]
 
 [params]

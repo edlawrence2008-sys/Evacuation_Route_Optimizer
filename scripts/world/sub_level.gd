@@ -21,6 +21,7 @@ const STRUCTURAL_STABILITY = preload("res://scripts/world/structural_stability.g
 const BLOCK_MATERIALS = preload("res://scripts/block_materials.gd")
 const ASH_SETTLER = preload("res://scripts/world/ash_settler.gd")
 const FIRE_TEXTURE: Texture2D = preload("res://textures/specialblocks/fire.png")
+const FIRE_SHADER = preload("res://shaders/fire_billboard.gdshader")
 const SMOKE_TEXTURE: Texture2D = preload("res://textures/particles/smoke_small.png")
 const ASH_TEXTURE: Texture2D = preload("res://textures/autoblocks/ash.png")
 const FIRE_FRAME_SIZE: int = 16
@@ -82,6 +83,9 @@ var origin_cell: Vector3i = Vector3i.ZERO
 var orientation_provider: Callable = Callable()
 var settled_for: float = 0.0
 var last_edit_at: float = 0.0
+## Set when cells are added/removed so the manager can split disconnected islands
+## into separate rigid bodies without a periodic full scan.
+var topology_dirty: bool = true
 ## Nav Bodifier state: frozen diagonal map piece plus the world nav markers it
 ## owns. Markers are invisible world cells; the body itself stays a diagonal
 ## static collider.
@@ -120,8 +124,7 @@ var _burning_cells: Dictionary = {}
 var _fire_accum: float = 0.0
 var _fire_visual: MultiMeshInstance3D = null
 var _fire_multimesh: MultiMesh = null
-var _fire_material: StandardMaterial3D = null
-var _fire_anim_accum: float = 0.0
+var _fire_material: ShaderMaterial = null
 var _smoke_anim_accum: float = 0.0
 var _fire_light: OmniLight3D = null
 var _smoke_visual: MultiMeshInstance3D = null
@@ -134,7 +137,6 @@ var _ash_points: Array[Transform3D] = []
 var _flammability_cache: Dictionary = {}
 ## item id -> anchored; avoids re-parsing names during collision-destruction scans.
 var _anchored_cache: Dictionary = {}
-static var _fire_frame_textures: Array[ImageTexture] = []
 var _burn_fuel: float = 6.0
 var _fire_damage_radius: float = 2.0
 var _fire_damage_per_tick: float = 6.0
@@ -172,6 +174,7 @@ func _exit_tree() -> void:
 
 func set_cells(data: Dictionary, apply_stability: bool = true) -> void:
 	cells.clear()
+	topology_dirty = true
 	stability_checked = false
 
 	for cell: Vector3i in data:
@@ -344,6 +347,7 @@ func add_cell(cell: Vector3i, item: int, orientation: int = 0) -> bool:
 		return false
 
 	cells[cell] = {"item": item, "orientation": orientation}
+	topology_dirty = true
 	last_edit_at = _now()
 
 	if stability_enabled:
@@ -356,6 +360,7 @@ func add_cell(cell: Vector3i, item: int, orientation: int = 0) -> bool:
 func remove_cell(cell: Vector3i) -> bool:
 	if not cells.erase(cell):
 		return false
+	topology_dirty = true
 
 	last_edit_at = _now()
 
@@ -438,7 +443,6 @@ func _physics_process(delta: float) -> void:
 	if collision_destruction_enabled:
 		_update_collision_destruction(delta)
 	if not _burning_cells.is_empty():
-		_animate_fire_visual(delta)
 		_update_fire(delta)
 
 
@@ -586,6 +590,7 @@ func _apply_local_stability() -> Array[Vector3i]:
 	for cell: Vector3i in removed:
 		cells.erase(cell)
 		_burning_cells.erase(cell)
+	topology_dirty = true
 
 	if shed_callback.is_valid():
 		shed_callback.call(removed, removed_data)
@@ -827,6 +832,7 @@ func carve_at_world(world_position: Vector3, radius: float) -> int:
 	for cell: Vector3i in removed:
 		cells.erase(cell)
 		_burning_cells.erase(cell)
+	topology_dirty = true
 
 	if cells.is_empty():
 		move_placeables_to(get_parent())
@@ -948,6 +954,7 @@ func _consume_cells(removed: Array[Vector3i]) -> void:
 	for cell: Vector3i in removed:
 		_burning_cells.erase(cell)
 		cells.erase(cell)
+	topology_dirty = true
 
 	_place_ash_panels(removed)
 
@@ -1089,33 +1096,6 @@ func _cell_flammability(cell: Vector3i) -> float:
 	return value
 
 
-static func _build_fire_frames() -> Array[ImageTexture]:
-	if not _fire_frame_textures.is_empty():
-		return _fire_frame_textures
-	var image := FIRE_TEXTURE.get_image()
-	var frames := maxi(1, image.get_height() / FIRE_FRAME_SIZE)
-	for index in frames:
-		var region := image.get_region(Rect2i(
-			0,
-			index * FIRE_FRAME_SIZE,
-			FIRE_FRAME_SIZE,
-			FIRE_FRAME_SIZE
-		))
-		_fire_frame_textures.append(ImageTexture.create_from_image(region))
-	return _fire_frame_textures
-
-
-func _animate_fire_visual(delta: float) -> void:
-	_fire_anim_accum += delta
-	if _fire_anim_accum >= 0.08:
-		_fire_anim_accum = 0.0
-		if _fire_material != null:
-			var frames := _build_fire_frames()
-			if not frames.is_empty():
-				var frame := int(Time.get_ticks_msec() / 80) % frames.size()
-				_fire_material.albedo_texture = frames[frame]
-
-
 func _animate_smoke() -> void:
 	var count := mini(_burning_cells.size(), MAX_BURNING_CELLS)
 	if count <= 0:
@@ -1169,6 +1149,7 @@ func _refresh_fire_visual() -> void:
 
 	_ensure_fire_visual()
 	var transforms: Array[Transform3D] = []
+	var phases: Array[float] = []
 	var t := Time.get_ticks_msec() * 0.01
 	var first_cell := Vector3i.ZERO
 	var has_first := false
@@ -1203,10 +1184,17 @@ func _refresh_fire_visual() -> void:
 			Basis.from_scale(Vector3(scale, scale, scale)),
 			flame_position
 		))
+		phases.append(
+			fposmod(float(cell.x * 37 + cell.y * 61 + cell.z * 19) * 0.017, 1.0)
+		)
 
 	_fire_multimesh.instance_count = transforms.size()
 	for index in transforms.size():
 		_fire_multimesh.set_instance_transform(index, transforms[index])
+		_fire_multimesh.set_instance_custom_data(
+			index,
+			Color(phases[index], 0.0, 0.0, 0.0)
+		)
 
 	if is_instance_valid(_smoke_visual):
 		_smoke_visual.visible = true
@@ -1271,22 +1259,19 @@ func _ensure_fire_visual() -> void:
 	)
 	_fire_multimesh = MultiMesh.new()
 	_fire_multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	_fire_multimesh.use_custom_data = true
 	var quad := QuadMesh.new()
 	quad.size = Vector2(0.7, 0.7)
 	_fire_multimesh.mesh = quad
 	_fire_visual.multimesh = _fire_multimesh
-	var frames := _build_fire_frames()
-	_fire_material = StandardMaterial3D.new()
-	_fire_material.albedo_texture = (
-		frames[0] if not frames.is_empty() else FIRE_TEXTURE
+	_fire_material = ShaderMaterial.new()
+	_fire_material.shader = FIRE_SHADER
+	_fire_material.set_shader_parameter("fire_texture", FIRE_TEXTURE)
+	_fire_material.set_shader_parameter(
+		"frame_count",
+		maxi(1, FIRE_TEXTURE.get_height() / FIRE_FRAME_SIZE)
 	)
-	_fire_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-	_fire_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_fire_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_fire_material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_fire_material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	_fire_material.no_depth_test = false
-	_fire_material.render_priority = 1
+	_fire_material.set_shader_parameter("frames_per_second", 12.5)
 	_fire_visual.material_override = _fire_material
 	add_child(_fire_visual)
 
@@ -1429,6 +1414,47 @@ func is_axis_aligned(tolerance: float = 0.01) -> bool:
 	return true
 
 
+## True when every addition is reachable from this body's existing cells by a
+## six-neighbour walk through host cells and additions. Host bodies are kept
+## connected, so this rejects a merge that would create a disconnected body.
+func _additions_connect_to_host(additions: Dictionary) -> bool:
+	var keys: Array = additions.keys()
+	var start: Vector3i = keys[0]
+	var visited: Dictionary = {start: true}
+	var stack: Array[Vector3i] = [start]
+	var visited_additions: int = 1
+	var touches_host: bool = false
+	var offsets: Array[Vector3i] = [
+		Vector3i.RIGHT,
+		Vector3i.LEFT,
+		Vector3i.UP,
+		Vector3i.DOWN,
+		Vector3i.FORWARD,
+		Vector3i.BACK,
+	]
+
+	while not stack.is_empty():
+		var cell: Vector3i = stack.pop_back()
+
+		for offset: Vector3i in offsets:
+			var neighbor: Vector3i = cell + offset
+
+			if visited.has(neighbor):
+				continue
+			if not cells.has(neighbor) and not additions.has(neighbor):
+				continue
+
+			visited[neighbor] = true
+			stack.append(neighbor)
+
+			if cells.has(neighbor):
+				touches_host = true
+			elif additions.has(neighbor):
+				visited_additions += 1
+
+	return touches_host and visited_additions >= keys.size()
+
+
 ## Welds `other` into this body. Returns the number of cells added; 0 when the
 ## two grids are not aligned closely enough to merge safely.
 func merge_guest(other: SubLevel) -> int:
@@ -1462,8 +1488,16 @@ func merge_guest(other: SubLevel) -> int:
 	if additions.is_empty():
 		return 0
 
+	# Welding is a cell merge, not just a physics touch. Two bodies whose AABBs
+	# overlap but whose cells are not face-connected must stay separate; merging
+	# them would recreate a disconnected body that the manager immediately has
+	# to split again (a weld/split loop).
+	if not _additions_connect_to_host(additions):
+		return 0
+
 	for cell: Vector3i in additions:
 		cells[cell] = additions[cell]
+	topology_dirty = true
 
 	# Furniture on the welded body follows the host instead of being freed with
 	# the guest.
@@ -1503,7 +1537,11 @@ func nav_bake_placement(grid: NavGridMap) -> Dictionary:
 		var top_world: Vector3 = to_global(
 			cell_center_local(cell) + Vector3.UP * half_y
 		)
-		var target: Vector3i = grid.world_to_cell(top_world)
+		# A full-block top can sit exactly on the cell boundary. Step just inside
+		# the solid cell so the marker belongs to the floor, not the air above it.
+		var target: Vector3i = grid.world_to_cell(
+			top_world - Vector3.UP * (cell_size.y * 0.01)
+		)
 		if target.y < grid.min_block_y or target.y > grid.max_block_y:
 			continue
 		if grid.has_block(target) and not grid.is_nav_marker_cell(target):

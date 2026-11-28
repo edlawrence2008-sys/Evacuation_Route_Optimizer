@@ -1,8 +1,8 @@
 [gd_scene format=3 uid="uid://oj3blpxqf1bl"]
 
-[ext_resource type="Material" uid="uid://cmlreoo2qwhp4" path="res://addons/JehenoAdvancedFirstPersonController/Map/Materials/floor_structure_material.tres" id="2_ivwfa"]
-[ext_resource type="PackedScene" uid="uid://dah8vfgmj812f" path="res://scene/Active_Ragdoll.tscn" id="3_ah7jx"]
-[ext_resource type="Material" uid="uid://3ub3li5nvjsw" path="res://addons/JehenoAdvancedFirstPersonController/Map/Materials/not_floor_structure_material.tres" id="4_ivwfa"]
+[ext_resource type="Material" path="res://addons/ragbase/addons/JehenoAdvancedFirstPersonController/Map/Materials/floor_structure_material.tres" id="2_ivwfa"]
+[ext_resource type="PackedScene" path="res://addons/ragbase/scene/Active_Ragdoll.tscn" id="3_ah7jx"]
+[ext_resource type="Material" path="res://addons/ragbase/addons/JehenoAdvancedFirstPersonController/Map/Materials/not_floor_structure_material.tres" id="4_ivwfa"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_fjbi6"]
 sky_horizon_color = Color(0.64625, 0.65575, 0.67075, 1)

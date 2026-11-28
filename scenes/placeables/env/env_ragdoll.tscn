@@ -1,0 +1,10 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="PackedScene" path="res://addons/ragbase/npc/procedural_ragdoll_npc.tscn" id="1_npc"]
+[ext_resource type="Script" path="res://addons/ragbase/npc/ragdoll_npc_placeable.gd" id="2_placeable"]
+
+[node name="RagdollNPC" instance=ExtResource("1_npc") groups=["env", "placeables", "ragdoll_npc", "kinesis"]]
+script = ExtResource("2_placeable")
+
+[node name="CharacterBody3D" parent="." index="0"]
+collision_mask = 17

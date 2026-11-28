@@ -10,6 +10,7 @@ const UI_FONT: Font = preload("res://font/dogicapixel.ttf")
 const MENU_FONT: Font = preload("res://font/Pixelta.ttf")
 const MAP_RENDERER := preload("res://scripts/map_renderer.gd")
 const WORLD_GENERATORS := preload("res://scripts/world/WorldGeneratorRegistry.gd")
+const PNG_MAP_GENERATOR := preload("res://scripts/world/PngMapGenerator.gd")
 
 const UI_SOUND_HOVER := preload("res://sounds/ui/menu_hover.wav")
 const UI_SOUND_CLICK := preload("res://sounds/ui/menu_click.wav")
@@ -157,6 +158,14 @@ var _new_map_world_type: String = "blank"
 var _new_map_generator_id: String = "heightmap_v1"
 var _new_map_world_size: String = "medium"
 var _new_map_seed: int = 0
+var _new_map_image_path: String = ""
+var _new_map_blocks_per_pixel: int = 1
+var _new_map_png_mode: int = 1
+var _new_map_color_map: Dictionary = {}
+var _new_map_auto_palette: bool = true
+var _new_map_image_rotation: int = 0
+var _new_map_flip_x: bool = false
+var _new_map_flip_z: bool = false
 var _pending_new_map_name: String = "New Map"
 
 
@@ -2390,6 +2399,13 @@ func _world_caption() -> String:
 	if WORLD_GENERATORS.supports_sizes(_new_map_generator_id):
 		return "World: %s %s" % [label, _world_size_short(_new_map_world_size)]
 
+	if _new_map_generator_id == "png_map_v1":
+		return "World: %s (%d block%s/px)" % [
+			label,
+			_new_map_blocks_per_pixel,
+			"" if _new_map_blocks_per_pixel == 1 else "s",
+		]
+
 	return "World: %s" % label
 
 
@@ -2968,6 +2984,7 @@ func _prompt_world_settings() -> void:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 8)
 	box.custom_minimum_size = Vector2(400.0, 0.0)
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 	var type_option := OptionButton.new()
 	type_option.add_item("Blank Platform", 0)
@@ -3009,6 +3026,293 @@ func _prompt_world_settings() -> void:
 	seed_edit.theme = _dialog_theme(16)
 	box.add_child(seed_edit)
 
+	var image_box := VBoxContainer.new()
+	image_box.add_theme_constant_override("separation", 8)
+	image_box.visible = (
+		_new_map_world_type == "procgen"
+		and _new_map_generator_id == "png_map_v1"
+	)
+
+	var image_row := HBoxContainer.new()
+	image_row.add_theme_constant_override("separation", 8)
+
+	var image_label := Label.new()
+	image_label.text = "Map PNG"
+	image_label.custom_minimum_size = Vector2(90.0, 0.0)
+	image_row.add_child(image_label)
+
+	var image_edit := LineEdit.new()
+	image_edit.text = _new_map_image_path
+	image_edit.placeholder_text = "res://maps/level.png"
+	image_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	image_edit.theme = _dialog_theme(16)
+	image_row.add_child(image_edit)
+
+	var browse_button := Button.new()
+	browse_button.text = "Browse..."
+	browse_button.theme = _dialog_theme(16)
+	image_row.add_child(browse_button)
+
+	var preview_button := Button.new()
+	preview_button.text = "Preview"
+	preview_button.theme = _dialog_theme(16)
+	image_row.add_child(preview_button)
+
+	image_box.add_child(image_row)
+
+	var mode_row := HBoxContainer.new()
+	mode_row.add_theme_constant_override("separation", 8)
+
+	var mode_label := Label.new()
+	mode_label.text = "Image mode"
+	mode_label.custom_minimum_size = Vector2(110.0, 0.0)
+	mode_row.add_child(mode_label)
+
+	var mode_option := OptionButton.new()
+	mode_option.add_item("Brightness = height", 0)
+	mode_option.add_item("Colours = blocks", 1)
+	mode_option.selected = clampi(_new_map_png_mode, 0, 1)
+	mode_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mode_option.theme = _dialog_theme(16)
+	mode_row.add_child(mode_option)
+
+	image_box.add_child(mode_row)
+
+	var color_row := HBoxContainer.new()
+	color_row.add_theme_constant_override("separation", 8)
+	color_row.visible = mode_option.selected == 1
+
+	var color_label := Label.new()
+	color_label.text = "Colours"
+	color_label.custom_minimum_size = Vector2(110.0, 0.0)
+	color_row.add_child(color_label)
+
+	var color_edit := LineEdit.new()
+	color_edit.text = _color_map_text(_new_map_color_map)
+	color_edit.placeholder_text = "#8b5a2b=concrete, #4caf50=grass_normal"
+	color_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	color_edit.theme = _dialog_theme(16)
+	color_row.add_child(color_edit)
+
+	image_box.add_child(color_row)
+
+	var auto_row := HBoxContainer.new()
+	auto_row.visible = mode_option.selected == 1
+
+	var auto_check := CheckBox.new()
+	auto_check.text = "Auto-map unmatched photo colours"
+	auto_check.button_pressed = _new_map_auto_palette
+	auto_check.theme = _dialog_theme(14)
+	auto_row.add_child(auto_check)
+
+	image_box.add_child(auto_row)
+
+	var transform_row := HBoxContainer.new()
+	transform_row.add_theme_constant_override("separation", 8)
+
+	var rotation_label := Label.new()
+	rotation_label.text = "Rotation"
+	rotation_label.custom_minimum_size = Vector2(110.0, 0.0)
+	transform_row.add_child(rotation_label)
+
+	var rotation_option := OptionButton.new()
+	rotation_option.add_item("0 deg", 0)
+	rotation_option.add_item("90 deg CW", 90)
+	rotation_option.add_item("180 deg", 180)
+	rotation_option.add_item("270 deg CW", 270)
+	rotation_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rotation_option.theme = _dialog_theme(16)
+
+	match _new_map_image_rotation:
+		90:
+			rotation_option.selected = 1
+		180:
+			rotation_option.selected = 2
+		270:
+			rotation_option.selected = 3
+		_:
+			rotation_option.selected = 0
+
+	transform_row.add_child(rotation_option)
+
+	var flip_x_check := CheckBox.new()
+	flip_x_check.text = "Flip E-W"
+	flip_x_check.button_pressed = _new_map_flip_x
+	flip_x_check.theme = _dialog_theme(14)
+	transform_row.add_child(flip_x_check)
+
+	var flip_z_check := CheckBox.new()
+	flip_z_check.text = "Flip N-S"
+	flip_z_check.button_pressed = _new_map_flip_z
+	flip_z_check.theme = _dialog_theme(14)
+	transform_row.add_child(flip_z_check)
+
+	image_box.add_child(transform_row)
+
+	var ratio_row := HBoxContainer.new()
+	ratio_row.add_theme_constant_override("separation", 8)
+
+	var ratio_label := Label.new()
+	ratio_label.text = "Blocks / pixel"
+	ratio_label.custom_minimum_size = Vector2(110.0, 0.0)
+	ratio_row.add_child(ratio_label)
+
+	var ratio_spin := SpinBox.new()
+	ratio_spin.min_value = 1
+	ratio_spin.max_value = 64
+	ratio_spin.step = 1
+	ratio_spin.value = _new_map_blocks_per_pixel
+	ratio_spin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ratio_spin.theme = _dialog_theme(16)
+	ratio_row.add_child(ratio_spin)
+
+	var ratio_hint := Label.new()
+	ratio_hint.text = "1 = one block per pixel"
+	ratio_hint.theme = _dialog_theme(12)
+	ratio_row.add_child(ratio_hint)
+
+	image_box.add_child(ratio_row)
+
+	var preview_row := HBoxContainer.new()
+	preview_row.add_theme_constant_override("separation", 16)
+
+	var source_column := VBoxContainer.new()
+	var source_caption := Label.new()
+	source_caption.text = "Image"
+	source_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	source_column.add_child(source_caption)
+	var source_preview := TextureRect.new()
+	source_preview.custom_minimum_size = Vector2(150.0, 150.0)
+	source_preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	source_preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	source_column.add_child(source_preview)
+	preview_row.add_child(source_column)
+
+	var blocks_column := VBoxContainer.new()
+	var blocks_caption := Label.new()
+	blocks_caption.text = "World (N up)"
+	blocks_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	blocks_column.add_child(blocks_caption)
+
+	var compass := GridContainer.new()
+	compass.columns = 3
+	compass.add_theme_constant_override("h_separation", 4)
+	compass.add_theme_constant_override("v_separation", 2)
+
+	compass.add_child(Control.new())
+	var north_label := Label.new()
+	north_label.text = "N (-Z)"
+	north_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	north_label.theme = _dialog_theme(11)
+	compass.add_child(north_label)
+	compass.add_child(Control.new())
+
+	var west_label := Label.new()
+	west_label.text = "W\n(-X)"
+	west_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	west_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	west_label.theme = _dialog_theme(11)
+	compass.add_child(west_label)
+
+	var block_preview := TextureRect.new()
+	block_preview.custom_minimum_size = Vector2(150.0, 150.0)
+	block_preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	block_preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	compass.add_child(block_preview)
+
+	var east_label := Label.new()
+	east_label.text = "E\n(+X)"
+	east_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	east_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	east_label.theme = _dialog_theme(11)
+	compass.add_child(east_label)
+
+	compass.add_child(Control.new())
+	var south_label := Label.new()
+	south_label.text = "S (+Z)"
+	south_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	south_label.theme = _dialog_theme(11)
+	compass.add_child(south_label)
+	compass.add_child(Control.new())
+
+	blocks_column.add_child(compass)
+	preview_row.add_child(blocks_column)
+
+	image_box.add_child(preview_row)
+
+	var preview_info := Label.new()
+	preview_info.text = "Choose a PNG to preview the imported map."
+	preview_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	preview_info.theme = _dialog_theme(12)
+	image_box.add_child(preview_info)
+
+	box.add_child(image_box)
+
+	var preview_controls: Dictionary = {
+		"path": image_edit,
+		"source": source_preview,
+		"blocks": block_preview,
+		"info": preview_info,
+		"mode": mode_option,
+		"ratio": ratio_spin,
+		"colors": color_edit,
+		"auto": auto_check,
+		"rotation": rotation_option,
+		"flip_x": flip_x_check,
+		"flip_z": flip_z_check,
+	}
+
+	browse_button.pressed.connect(func() -> void:
+		_browse_png(
+			image_edit,
+			func() -> void: _refresh_png_preview(preview_controls)
+		)
+	)
+	preview_button.pressed.connect(func() -> void:
+		_refresh_png_preview(preview_controls)
+	)
+	image_edit.text_submitted.connect(func(_text: String) -> void:
+		_refresh_png_preview(preview_controls)
+	)
+	color_edit.text_submitted.connect(func(_text: String) -> void:
+		_refresh_png_preview(preview_controls)
+	)
+	auto_check.toggled.connect(func(_pressed: bool) -> void:
+		_refresh_png_preview(preview_controls)
+	)
+	rotation_option.item_selected.connect(func(_index: int) -> void:
+		_refresh_png_preview(preview_controls)
+	)
+	flip_x_check.toggled.connect(func(_pressed: bool) -> void:
+		_refresh_png_preview(preview_controls)
+	)
+	flip_z_check.toggled.connect(func(_pressed: bool) -> void:
+		_refresh_png_preview(preview_controls)
+	)
+	mode_option.item_selected.connect(func(index: int) -> void:
+		color_row.visible = index == 1
+		auto_row.visible = index == 1
+		_refresh_png_preview(preview_controls)
+	)
+
+	if image_box.visible and not _new_map_image_path.strip_edges().is_empty():
+		_refresh_png_preview(preview_controls)
+
+	# Keep the Apply/Cancel bar reachable on short windows: the content scrolls
+	# inside a viewport-capped dialog instead of pushing the buttons off-screen.
+	var view_size := get_viewport().get_visible_rect().size
+	var png_scroll_height := clampf(view_size.y * 0.62, 180.0, 380.0)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(
+		520.0,
+		png_scroll_height if image_box.visible else 160.0
+	)
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.add_child(box)
+	dialog.add_child(scroll)
+
 	var procgen_selected := type_option.selected > 0
 	var supports_sizes := WORLD_GENERATORS.supports_sizes(
 		_new_map_generator_id
@@ -3023,9 +3327,20 @@ func _prompt_world_settings() -> void:
 		var sizes := WORLD_GENERATORS.supports_sizes(generator_id)
 		size_option.disabled = index == 0 or not sizes
 		seed_edit.editable = index > 0
-	)
+		var png_selected := index > 0 and generator_id == "png_map_v1"
+		image_box.visible = png_selected
+		var view := get_viewport().get_visible_rect().size
+		var png_height := clampf(view.y * 0.62, 180.0, 380.0)
+		scroll.custom_minimum_size.y = png_height if png_selected else 160.0
+		var target_height := 620 if png_selected else 300
+		dialog.size = Vector2i(
+			mini(560, int(view.x * 0.92)),
+			mini(target_height, int(view.y * 0.88))
+		)
 
-	dialog.add_child(box)
+		if png_selected:
+			_refresh_png_preview(preview_controls)
+	)
 
 	_dialog_layer.add_child(dialog)
 	dialog.confirmed.connect(func() -> void:
@@ -3048,16 +3363,32 @@ func _prompt_world_settings() -> void:
 
 		var value := seed_edit.text.strip_edges().to_int()
 		_new_map_seed = value if value != 0 else (randi() & 0x7FFFFFFF)
+		_new_map_image_path = image_edit.text.strip_edges()
+		_new_map_blocks_per_pixel = maxi(1, int(ratio_spin.value))
+		_new_map_png_mode = clampi(mode_option.selected, 0, 1)
+		_new_map_color_map = _color_map_from_text(color_edit.text)
+		_new_map_auto_palette = auto_check.button_pressed
+		_new_map_image_rotation = int(
+			rotation_option.get_item_id(rotation_option.selected)
+		)
+		_new_map_flip_x = flip_x_check.button_pressed
+		_new_map_flip_z = flip_z_check.button_pressed
 
 		dialog.queue_free()
 		_refresh_labels()
+		_set_status("World settings saved - use New Map to create it")
 	)
 	dialog.canceled.connect(func() -> void:
 		_dialog_open = false
 		_play_ui(UI_SOUND_CLICK, -11.0)
 		dialog.queue_free()
 	)
-	dialog.popup_centered(Vector2i(500, 280))
+	var view := get_viewport().get_visible_rect().size
+	var target_height := 620 if image_box.visible else 300
+	dialog.popup_centered(Vector2i(
+		mini(560, int(view.x * 0.92)),
+		mini(target_height, int(view.y * 0.88))
+	))
 
 
 func _prompt_new_map() -> void:
@@ -3081,6 +3412,16 @@ func _request_new_map_confirm(new_name: String) -> void:
 				_world_size_label(_new_map_world_size),
 				_new_map_seed,
 			]
+		elif _new_map_generator_id == "png_map_v1":
+			var image_name := _new_map_image_path.get_file()
+
+			world_line = "%s, %s (%d block%s per pixel), seed %d" % [
+				generator_label,
+				image_name if not image_name.is_empty() else "no image",
+				_new_map_blocks_per_pixel,
+				"" if _new_map_blocks_per_pixel == 1 else "s",
+				_new_map_seed,
+			]
 		else:
 			world_line = "%s, seed %d" % [generator_label, _new_map_seed]
 
@@ -3099,6 +3440,24 @@ func _finish_new_map() -> void:
 		_play_ui(UI_SOUND_NOTIF_SHARP, -8.0)
 		return
 
+	if (
+		_new_map_world_type == "procgen"
+		and _new_map_generator_id == "png_map_v1"
+	):
+		var map_path := _new_map_image_path.strip_edges()
+
+		if map_path.is_empty():
+			_set_status("Choose a PNG map first")
+			_play_ui(UI_SOUND_NOTIF_SHARP, -8.0)
+			return
+		if not (
+			FileAccess.file_exists(map_path)
+			or ResourceLoader.exists(map_path)
+		):
+			_set_status("PNG map not found: " + map_path)
+			_play_ui(UI_SOUND_NOTIF_SHARP, -8.0)
+			return
+
 	var world_options: Dictionary = {
 		"type": _new_map_world_type,
 		"generator": "",
@@ -3111,12 +3470,26 @@ func _finish_new_map() -> void:
 		if _new_map_seed == 0:
 			_new_map_seed = randi() & 0x7FFFFFFF
 
+		var generator_options: Dictionary = {}
+
+		if _new_map_generator_id == "png_map_v1":
+			generator_options = {
+				"image_path": _new_map_image_path.strip_edges(),
+				"blocks_per_pixel": maxi(1, _new_map_blocks_per_pixel),
+				"mode": clampi(_new_map_png_mode, 0, 1),
+				"color_map": _new_map_color_map.duplicate(true),
+				"auto_palette": _new_map_auto_palette,
+				"rotation": _new_map_image_rotation,
+				"flip_x": _new_map_flip_x,
+				"flip_z": _new_map_flip_z,
+			}
+
 		world_options = {
 			"type": "procgen",
 			"generator": _new_map_generator_id,
 			"seed": _new_map_seed,
 			"size": _new_map_world_size,
-			"options": {},
+			"options": generator_options,
 		}
 
 	if saves_only:
@@ -3387,6 +3760,224 @@ func _dialog_theme(font_size: int = 16) -> Theme:
 	theme.default_font_size = font_size
 	theme.default_base_scale = 1.0
 	return theme
+
+
+## Round-trips the PNG colour map through the compact "colour=block" text field.
+func _color_map_text(map: Dictionary) -> String:
+	var parts := PackedStringArray()
+
+	for key: Variant in map:
+		var key_text := String(key)
+
+		if key is Color:
+			key_text = "#" + (key as Color).to_html(false)
+
+		parts.append("%s=%s" % [key_text, String(map[key])])
+
+	return ", ".join(parts)
+
+
+func _color_map_from_text(text: String) -> Dictionary:
+	var result: Dictionary = {}
+	var normalised := text.replace(";", ",").replace("\n", ",")
+
+	for raw: String in normalised.split(",", false):
+		var entry := raw.strip_edges()
+		var separator := entry.find("=")
+
+		if separator <= 0:
+			continue
+
+		var key := entry.substr(0, separator).strip_edges()
+		var value := entry.substr(separator + 1).strip_edges()
+
+		if key.is_empty() or value.is_empty():
+			continue
+
+		result[key] = value
+
+	return result
+
+
+## Native file picker for the PNG Map generator. The chosen absolute path is
+## stored in the world options, so re-opening the save rebuilds the same map.
+func _browse_png(target: LineEdit, on_selected: Callable = Callable()) -> void:
+	if target == null or not is_instance_valid(target):
+		return
+
+	_ensure_dialog_layer()
+
+	var dialog := FileDialog.new()
+	dialog.title = "Choose PNG Map"
+	dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	dialog.access = FileDialog.ACCESS_FILESYSTEM
+	dialog.filters = PackedStringArray(["*.png ; PNG Image"])
+	dialog.use_native_dialog = true
+	dialog.process_mode = Node.PROCESS_MODE_ALWAYS
+	dialog.file_selected.connect(func(path: String) -> void:
+		target.text = path
+
+		if on_selected.is_valid():
+			on_selected.call()
+
+		dialog.queue_free()
+	)
+	dialog.canceled.connect(dialog.queue_free)
+	_dialog_layer.add_child(dialog)
+	dialog.popup_centered_ratio(0.6)
+
+
+## Source image plus the actual block-colour output, refreshed from the current
+## path/mode/ratio/colour options. Updates the texture rects and info label.
+func _refresh_png_preview(controls: Dictionary) -> void:
+	var source_rect := controls.get("source") as TextureRect
+	var block_rect := controls.get("blocks") as TextureRect
+	var info := controls.get("info") as Label
+
+	if source_rect == null or block_rect == null or info == null:
+		return
+
+	source_rect.texture = null
+	block_rect.texture = null
+
+	var path_edit := controls.get("path") as LineEdit
+	var path := path_edit.text.strip_edges() if path_edit != null else ""
+
+	if path.is_empty():
+		info.text = "Choose a PNG to preview the imported map."
+		return
+
+	var loaded := _load_preview_image(path, 220)
+
+	if loaded.is_empty():
+		info.text = "Could not load PNG: " + path
+		return
+
+	var source_image: Image = loaded["image"]
+	var original_size: Vector2i = loaded["size"]
+	source_rect.texture = ImageTexture.create_from_image(source_image)
+
+	if (
+		original_size.x * original_size.y
+		> PNG_MAP_GENERATOR.MAX_PREVIEW_PIXELS
+	):
+		info.text = "%d x %d px  -  block preview unavailable for this size" % [
+			original_size.x,
+			original_size.y,
+		]
+		return
+
+	var mode_option := controls.get("mode") as OptionButton
+	var ratio_spin := controls.get("ratio") as SpinBox
+	var color_edit := controls.get("colors") as LineEdit
+	var auto_check := controls.get("auto") as CheckBox
+	var rotation_option := controls.get("rotation") as OptionButton
+	var flip_x_check := controls.get("flip_x") as CheckBox
+	var flip_z_check := controls.get("flip_z") as CheckBox
+	var generator = PNG_MAP_GENERATOR.new()
+	generator.apply_params({
+		"image_path": path,
+		"mode": 0 if mode_option == null else mode_option.selected,
+		"blocks_per_pixel": (
+			1 if ratio_spin == null else maxi(1, int(ratio_spin.value))
+		),
+		"color_map": (
+			{} if color_edit == null else _color_map_from_text(color_edit.text)
+		),
+		"auto_palette": auto_check != null and auto_check.button_pressed,
+		"rotation": (
+			0
+			if rotation_option == null
+			else int(rotation_option.get_item_id(rotation_option.selected))
+		),
+		"flip_x": flip_x_check != null and flip_x_check.button_pressed,
+		"flip_z": flip_z_check != null and flip_z_check.button_pressed,
+		"surface_block": "grass_normal",
+		"subsurface_block": "dirt_normal",
+		"column_depth": 3,
+		"bedrock_enabled": true,
+	})
+
+	var image_size := generator.get_image_size()
+
+	if image_size.x <= 0:
+		info.text = "Could not decode PNG: " + path
+		return
+
+	var block_image := generator.build_preview(180)
+
+	if block_image != null:
+		block_rect.texture = ImageTexture.create_from_image(block_image)
+
+	var map_size := generator.get_map_size()
+	var chunks := generator.get_footprint_chunk_count()
+	var chunk_text := ("%d chunks" % chunks) if chunks > 0 else "large map"
+	var rotation_degrees := (
+		0
+		if rotation_option == null
+		else int(rotation_option.get_item_id(rotation_option.selected))
+	)
+	var flips := PackedStringArray()
+
+	if flip_x_check != null and flip_x_check.button_pressed:
+		flips.append("E-W")
+
+	if flip_z_check != null and flip_z_check.button_pressed:
+		flips.append("N-S")
+
+	var transform_text := "%d deg" % rotation_degrees
+
+	if not flips.is_empty():
+		transform_text += ", flip " + ", ".join(flips)
+
+	info.text = "%d x %d px  ->  %d x %d blocks  -  %s  -  %s" % [
+		image_size.x,
+		image_size.y,
+		map_size.x,
+		map_size.y,
+		chunk_text,
+		transform_text,
+	]
+
+	if block_image == null:
+		info.text += " (block preview unavailable for this size)"
+
+
+func _load_preview_image(path: String, max_size: int) -> Dictionary:
+	var image: Image = null
+
+	if path.begins_with("res://") and ResourceLoader.exists(path):
+		var resource: Resource = load(path)
+
+		if resource is Texture2D:
+			image = (resource as Texture2D).get_image()
+		elif resource is Image:
+			image = resource as Image
+
+	if image == null:
+		image = Image.load_from_file(path)
+
+	if image == null:
+		return {}
+
+	image = image.duplicate() as Image
+
+	if image.is_compressed() and image.decompress() != OK:
+		return {}
+
+	image.convert(Image.FORMAT_RGBA8)
+	var original_size := Vector2i(image.get_width(), image.get_height())
+	var max_dim := maxi(original_size.x, original_size.y)
+
+	if max_dim > max_size:
+		var scale := float(max_size) / float(max_dim)
+		image.resize(
+			maxi(1, int(original_size.x * scale)),
+			maxi(1, int(original_size.y * scale)),
+			Image.INTERPOLATE_BILINEAR
+		)
+
+	return {"image": image, "size": original_size}
 
 
 # ---------------------------------------------------------------------------

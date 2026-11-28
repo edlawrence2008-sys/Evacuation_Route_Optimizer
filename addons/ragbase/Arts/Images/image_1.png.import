@@ -10,7 +10,7 @@ metadata={
 
 [deps]
 
-source_file="res://Arts/Images/image_1.png"
+source_file="res://addons/ragbase/Arts/Images/image_1.png"
 dest_files=["res://.godot/imported/image_1.png-024ed22f497478734cb41b18e2f150f8.ctex"]
 
 [params]

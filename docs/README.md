@@ -49,19 +49,34 @@ and links to the code it describes.
 - Performance: a Large 384x384 fill now averages **~17.4 ms/frame (~57 FPS)**
   instead of ~39 ms; creation runs at 55-95 FPS. Empty generated worlds skip
   navigation entirely, and saved quality/radii settings are re-applied to New Map.
-  Chunk meshing rebuilds nearest-first.
+  Chunk meshing rebuilds nearest-first. Streamed chunks never build A* inline:
+  the budgeted nav pump adds one chunk (~10 ms) per frame, chunk removal repairs
+  only the ring outside the chunk, and an explicit population/setup step can call
+  `ensure_navigation_ready()`. The authored-route layout hash uses the walkable
+  nav layer instead of every solid block and is no longer invalidated by chunk
+  streaming, which removed multi-second re-hash stalls.
 - Water: the old cellular voxel system is **archived** in
   `addons/legacy_water/`. The core now has one **global** 2.5D pipe-model height
   field in `WaterWorld` (2 m cells, 32 x 32 m tiles, on-demand cross-tile links,
   10 Hz, top-quad tile meshes, `sample_water()`, save/load) with no per-body
   limits and no cloth/side-sheet layer. `HazardWorld` is a separate cheap block
   CA for LPG gas and smoke with visible translucent-cube MultiMeshes and fire
-  heat sampling. `Member` reads the shared environment sample for submerged
+  heat sampling. Both systems are **wall-aware**: gas/smoke only enter air cells,
+  cannot diffuse or be injected into world blocks, pool sideways when a floor or
+  ceiling blocks vertical motion, and return zero when sampled inside a wall;
+  water terrain cells across solid columns have zero capacity and cannot carry
+  flow across a wall. Buoyancy is **signed and per field**: LPG/propane sinks by
+  default (about 1.5x air density), methane/natural gas rises when configured,
+  hot smoke rises and cold smoke can be made to sink. Experiments can change
+  either value at runtime with `set_gas_buoyancy()` / `set_smoke_buoyancy()`.
+  `Member` reads the shared environment sample for submerged
   speed loss, flow drag, gas damage and a heat sample. The inventory has a new
   **Useables** tab with normal 60x60 **Water Tool** and **Gas Tool** cards:
   primary fire adds water height / releases LPG, secondary removes water height
   / releases smoke, and each tool's exports are edited in the Property tab.
-  Future held tools go in the same tab. Console equivalents: `water_lake`,
+  Future held tools go in the same tab. `HazardWorld` and `WaterWorld` are
+  created by the experiment fixture when a map does not already contain them, so
+  gas/smoke/water experiments run on any map. Console equivalents: `water_lake`,
   `water_fill`, `water_drain`, `water_clear`, `water_info`, `gas`, `smoke`,
   `gas_clear`.
 - Runtime exports are **per save**. Settings -> Gameplay -> **Simulation Defaults**
@@ -124,7 +139,9 @@ and links to the code it describes.
   under the crosshair, a second left click commits it, and right click erases.
   Painted cells are saved per save/layout and lower nav cost, so agents and the
   optimizer prefer the corridor. The overlay is visible only while the tool is
-  held. See [`EXPERIMENTS.md`](EXPERIMENTS.md).
+  held. See [`EXPERIMENTS.md`](EXPERIMENTS.md). The layout key hashes the walkable
+  nav layer, not every solid block; a save with a single old-format layout is
+  reused and rewritten under the new key on the next paint.
 
 ## Conventions
 

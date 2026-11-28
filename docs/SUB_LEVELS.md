@@ -187,9 +187,15 @@ fight.
 - **Sub-level ↔ sub-level (weld).** When both bodies have been settled for 0.5 s
   and their AABBs touch, the larger absorbs the smaller: the guest's cells are
   transformed into the host's local grid, checked for alignment (rounding error
-  under a quarter cell), and non-overlapping cells are added. The host rebuilds
+  under a quarter cell), and non-overlapping cells are added. The merge is only
+  accepted when the added cells are face-connected to the host, so two split
+  fragments whose boxes merely overlap (for example diagonal neighbours) stay
+  separate instead of being welded and split again every check. The host rebuilds
   its mesh/collision; the guest is freed. Rotated bodies keep colliding but do
   not weld until they settle axis-aligned.
+  Bodies that lose cells to fire, carving or an edit are scanned for six-neighbour
+  connectivity; every disconnected island becomes its own rigid body (nav-baked
+  bodies are exempt because their markers would be stale).
 - **Sub-level ↔ world (auto-dock).** Controlled by **Settings -> Gameplay ->
   Auto Dock** (`auto_dock_sublevels`, default **Off**):
   - Off: settled sub-levels stay moving/editable bodies;
@@ -296,11 +302,13 @@ structural settings:
   vertically adjacent thin ash pieces merge into a normal `Auto_ash` block, so
   burned structures form a compact ash pile instead of a ladder of floating
   panels. The Ash group in inventory exposes Block, Slab, Stairs and Panel
-  variants. Fire damages health targets, uses the 1-column `fire.png` strip
-  split into 16×16 frames at runtime with flames on the cell's exposed face
-  (top, or the camera-facing side on a wall), and feeds smoke into the same
-  `HazardWorld` block CA used by the smoke tool. The fire extinguisher clears
-  sub-level and world fire.
+  variants. Fire damages health targets, uses the 1-column `fire.png` strip as
+  a GPU flipbook atlas (`shaders/fire_billboard.gdshader`) with quantized 16×16
+  frames and a per-flame phase offset, so there are no per-frame texture swaps
+  and all flames for one body render in one draw call. Flames sit on the cell's
+  exposed face (top, or the camera-facing side on a wall), and smoke feeds into
+  the same `HazardWorld` block CA used by the smoke tool. The fire extinguisher
+  clears sub-level and world fire.
 
 The shared cell-host adapter (`scripts/world/voxel_cell_host.gd`) now provides
 cell reads, world/local conversion and the Surface/Cluster flood fills for both
@@ -323,9 +331,9 @@ RigidBody3D).
 - Collision destruction is capped at 48 cells per impact, requires a minimum
   peak speed and skips anchored bedrock. It runs at 5 Hz, not every physics tick.
 - World fire uses `WorldFire` on the grid; sub-level fire stays local to the
-  body. Both use the same `fire.png` billboard/light treatment, feed the shared
-  `HazardWorld` smoke CA, and leave ash panel blocks. Ash is the only material
-  with the settling/merging pass; ash panels/slabs compact downward and merge
+  body. Both use the same GPU `fire.png` flipbook/light treatment, feed the
+  shared `HazardWorld` smoke CA, and leave ash panel blocks. Ash is the only
+  material with the settling/merging pass; ash panels/slabs compact downward and
   into normal ash blocks, while other materials keep normal block behaviour.
   Fire is capped at 96 world / 64 sub-level burning cells and damages one
   clustered physics query per 3 m cell instead of one per flame. It does not
@@ -349,7 +357,7 @@ entity damage, collision destruction (direct carve and moving-body AABB sweep),
 and sub-level/world fire (flammability gating, smoke visual, ash points and the
 auto-detected frame count, surface-fire self-extinguishing, ash panels and
 ash settling/merging, Static Bodifier conversion, dupe-gun duplication and
-Nav Bodifier baking). It is **96/96**. Useables is **47/47** including the Fire
+Nav Bodifier baking). It is **97/97**. Useables is **47/47** including the Fire
 Tool, Static Bodifier, Nav Bodifier, Dupe Gun, generated useable icons, and
 physics-gun collision/reach exports.
 

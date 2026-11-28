@@ -257,6 +257,13 @@ func _process(delta: float) -> void:
 	for node: Variant in sublevels.duplicate():
 		if not is_instance_valid(node):
 			continue
+		if node.topology_dirty and not node.nav_baked:
+			node.topology_dirty = false
+			split_disconnected(node)
+
+	for node: Variant in sublevels.duplicate():
+		if not is_instance_valid(node):
+			continue
 		if node.is_settled():
 			node.settled_for += step
 			if (
@@ -554,6 +561,106 @@ func unbake_nav(node: SubLevel) -> int:
 	node.gravity_scale = 1.0
 	node.sleeping = false
 	return removed
+
+
+## Splits a body into separate rigid bodies for every disconnected cell island.
+## Called from the manager when an edit/carve/fire marks topology dirty.
+func split_disconnected(node: SubLevel) -> int:
+	if grid == null or host == null:
+		return 0
+	if node == null or not is_instance_valid(node) or node.nav_baked:
+		return 0
+	if node.cells.size() < 2:
+		return 0
+
+	var seen: Dictionary = {}
+	var components: Array = []
+	for cell_value: Variant in node.cells.keys():
+		var start: Vector3i = cell_value
+		if seen.has(start):
+			continue
+		var component: Array[Vector3i] = []
+		var stack: Array[Vector3i] = [start]
+		seen[start] = true
+		while not stack.is_empty():
+			var cell: Vector3i = stack.pop_back()
+			component.append(cell)
+			for offset: Vector3i in [
+				Vector3i(1, 0, 0),
+				Vector3i(-1, 0, 0),
+				Vector3i(0, 1, 0),
+				Vector3i(0, -1, 0),
+				Vector3i(0, 0, 1),
+				Vector3i(0, 0, -1),
+			]:
+				var neighbour: Vector3i = cell + offset
+				if not node.cells.has(neighbour) or seen.has(neighbour):
+					continue
+				seen[neighbour] = true
+				stack.append(neighbour)
+		components.append(component)
+
+	if components.size() <= 1:
+		return 0
+
+	components.sort_custom(
+		func(a: Array, b: Array) -> bool:
+			return a.size() > b.size()
+	)
+
+	var created := 0
+	for index in range(1, components.size()):
+		var component: Array = components[index]
+		var data: Dictionary = {}
+		for cell_value: Variant in component:
+			var cell: Vector3i = cell_value
+			data[cell] = (node.cells[cell] as Dictionary).duplicate()
+
+		for cell_value: Variant in component:
+			var cell: Vector3i = cell_value
+			node.cells.erase(cell)
+			node._burning_cells.erase(cell)
+
+		var child := SUB_LEVEL.new()
+		child.name = "SubLevel"
+		child.configure(
+			grid.mesh_library,
+			grid.cell_size,
+			node.origin_cell,
+			Callable(grid, "get_orientation_basis")
+		)
+		child.ctm_grid = grid
+		_apply_grid_rules(child)
+		child.shed_callback = Callable(
+			self,
+			"_shed_sublevel_cells"
+		).bind(child)
+		host.add_child(child)
+		child.global_transform = node.global_transform
+		child.set_cells(data, false)
+		child.linear_velocity = node.linear_velocity
+		child.angular_velocity = node.angular_velocity
+		child.freeze = node.freeze
+		child.gravity_scale = node.gravity_scale
+		child.settled_for = 0.0
+		child.topology_dirty = false
+
+		for placeable in node.get_children():
+			if not placeable is Node3D or not placeable.is_in_group("placeables"):
+				continue
+			var local := node.local_cell_at_world(
+				(placeable as Node3D).global_position
+			)
+			if data.has(local):
+				(placeable as Node3D).reparent(child, true)
+
+		sublevels.append(child)
+		created += 1
+
+	node.topology_dirty = false
+	node.stability_checked = false
+	node.call("_rebuild")
+	return created
 
 
 func _touches_world(placement: Dictionary) -> bool:

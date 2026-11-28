@@ -1,19 +1,21 @@
 # Procedural world generation - storage and generator contract
 
-> **Status:** 2026-11-21 - **P0 + P0b + P0c + P1 (opt-in LOD) + P2 (heightmap) +
-> save/menu integration implemented.** Packed 3D section storage, the v2 chunk
-> format, the `WorldGenerator` / `WorldRecipe` contract, flat and heightmap
-> generators, half-step slab risers, per-chunk trimesh collision with the runtime
-> GridMap mirror dropped, opt-in distance LOD with far-collision gating,
-> compressed section import, and procgen New Map in the shared saves page all
-> exist and are covered by headless tests plus MCP smoke runs. Building and river
-> generators and generation threading are not implemented yet.
+> **Status:** 2026-11-28 - **P0 + P0b + P0c + P1 (opt-in LOD) + P2 (heightmap) +
+> PNG map import + save/menu integration implemented.** Packed 3D section
+> storage, the v2 chunk format, the `WorldGenerator` / `WorldRecipe` contract,
+> flat, heightmap and PNG-map generators, half-step slab risers, per-chunk
+> trimesh collision with the runtime GridMap mirror dropped, opt-in distance LOD
+> with far-collision gating, compressed section import, and procgen New Map in
+> the shared saves page all exist and are covered by headless tests plus MCP
+> smoke runs. Building and river generators and generation threading are not
+> implemented yet.
 > **Code:** `scripts/world/VoxelSectionStore.gd`,
 > `scripts/world/WorldGenerator.gd`, `scripts/world/WorldRecipe.gd`,
 > `scripts/world/FlatGenerator.gd`, `scripts/world/HeightmapTerrainGenerator.gd`,
-> `scripts/gridmap.gd`, `scripts/world/ChunkStreamer.gd`, `ChunkMesher.gd`.
+> `scripts/world/PngMapGenerator.gd`, `scripts/gridmap.gd`,
+> `scripts/world/ChunkStreamer.gd`, `ChunkMesher.gd`.
 > **Tests:** `tests/procgen_test.gd`, `tests/chunk_store_test.gd`,
-> `tests/heightmap_generator_test.gd`.
+> `tests/heightmap_generator_test.gd`, `tests/png_map_generator_test.gd`.
 
 ## 1. Why 3D sections
 
@@ -245,6 +247,53 @@ Consequences:
   ~3.3 ms/chunk is ~42 s plus store insertion. Generation must move to worker
   threads and far chunks need LOD/proxies before the radius grows.
 - Collision is cheap at this scale: under 1 ms per chunk, ~10 ms for 16 chunks.
+
+## 4.2 PNG map generator (`png_map_v1`)
+
+`PngMapGenerator` imports a PNG from `res://`, `user://` or an absolute path and
+turns it into a bounded world.
+
+- **Blocks per pixel.** `blocks_per_pixel` (default **1**) expands every pixel to
+  that many blocks on both axes. The footprint is `image size * blocks_per_pixel`
+  and is centred on the origin unless `center_on_origin` is off, in which case
+  `origin` is the top-left world cell.
+- **BLOCKS mode** (default). Every pixel is one flat surface block at
+  `base_height`; the colour picks the block through `color_map`. This is the
+  literal "1 pixel = 1 block" behaviour.
+- **HEIGHT mode.** Pixel brightness maps black to `base_height` and white to
+  `base_height + height_range`. A greyscale PNG is a classic heightmap.
+- **Colour map.** Keys are hex strings (`"#8b5a2b"`, `"8b5a2b"`) or named
+  colours; values are block names or item ids. Matched pixels use that block.
+  `color_tolerance` is the maximum per-channel RGB difference accepted.
+- **Auto palette.** In BLOCKS mode, pixels that miss `color_map` fall back to
+  the nearest normal block colour in the project library (one representative
+  per block group, averaged from its albedo texture). This is what makes an
+  aerial photo or satellite image produce a varied map instead of one flat
+  default block. Turn `auto_palette` off to keep the explicit map exact and use
+  `default_block` for everything else.
+- **Transparency.** Pixels with alpha below `alpha_threshold` are holes. Row 0
+  maps to the lowest Z by default, so an image authored north-up reads correctly.
+- **Rotation and flips.** `rotation` accepts 0, 90, 180 or 270 degrees clockwise
+  and swaps the footprint width/height at 90/270. `flip_x` mirrors east-west and
+  `flip_z` mirrors north-south; both are applied after rotation, so the labels
+  match what the preview shows. The New Map preview puts **N (-Z)** at the top,
+  **S (+Z)** at the bottom, **W (-X)** on the left and **E (+X)** on the right.
+- **Depth.** Each column emits `column_depth` blocks (default 3) and the shared
+  bedrock rule. The image is decoded once into packed per-pixel caches, so chunk
+  generation is a pure lookup and safe on worker threads. Call `invalidate()`
+  after assigning exported fields directly.
+- **Large maps.** `get_footprint_chunk_count()` counts only chunks that contain a
+  non-transparent pixel. Above 1,024 of them it returns 0, which skips the
+  SaveManager full-footprint wait; the rest of the map generates as the player
+  reaches it, exactly like any other procgen chunk outside the load radius.
+
+The New Map -> World Settings dialog exposes the PNG path, the image mode, the
+blocks-per-pixel value, a compact `#rrggbb=block_name, ...` colour map, the
+auto-palette toggle and the rotation/E-W/N-S flip controls; all are stored in
+the world `options` dictionary so a loaded save rebuilds the same map. A
+**Preview** button (also refreshed when the path, mode, ratio, colour map or
+transform changes) shows the source image beside the transformed block-colour
+output, an N/E/S/W compass and the resulting block/chunk count.
 
 ## 5. Streamer integration
 

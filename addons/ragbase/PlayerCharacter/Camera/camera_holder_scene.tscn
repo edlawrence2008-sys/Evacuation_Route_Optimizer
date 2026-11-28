@@ -1,6 +1,6 @@
 [gd_scene format=3 uid="uid://c0b71d2b1hdp6"]
 
-[ext_resource type="Script" uid="uid://c46lj0jmqn7io" path="res://Godot-State-Machine-Third-Person-Controller/addons/JehenoThirdPersonController/PlayerCharacter/Camera/camera_holder_script.gd" id="1_t4ta4"]
+[ext_resource type="Script" path="res://addons/ragbase/PlayerCharacter/Camera/camera_holder_script.gd" id="1_t4ta4"]
 
 [node name="CameraHolder" type="Node3D" unique_id=2104106370]
 script = ExtResource("1_t4ta4")

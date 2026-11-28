@@ -1,0 +1,42 @@
+{
+	"experiment": "smoke_300",
+	"scenarios": [
+		{
+			"id": "S1_smoke300",
+			"fixture_preset": "s1",
+			"expected_exits": 4,
+			"expected_exit_ids": ["E1", "E2", "E3", "E4"],
+			"expected_service_rates": {"E1": 1.2, "E2": 1.2, "E3": 1.2, "E4": 1.2},
+			"population": 300,
+			"prepopulate": true,
+			"agent_cap": 700,
+			"quota": 300,
+			"horizon_s": 15,
+			"clean_scene": true,
+			"solve_mode": "single",
+			"first_solve_delay": 0.0,
+			"expected_solves": 1
+		}
+	],
+	"conditions": ["baseline", "greedy"],
+	"seeds": [7],
+	"repeat": 1,
+	"objective": "balanced",
+	"cohort_size": 4.0,
+	"max_cohorts": 60,
+	"time_budget_ms": 250,
+	"horizon_s": 15,
+	"sampling_interval": 0.25,
+	"prepopulate": true,
+	"population_count": 300,
+	"agent_cap": 700,
+	"quota": 300,
+	"pre_movement_mean": 6.0,
+	"pre_movement_sigma": 0.7,
+	"pre_movement_max": 45.0,
+	"spawn_clearance": 1.0,
+	"abort_on_failure": false,
+	"require_complete": false,
+	"resume": false,
+	"output_root": "user://experiments_smoke"
+}

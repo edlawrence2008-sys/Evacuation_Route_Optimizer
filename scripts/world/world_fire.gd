@@ -12,6 +12,7 @@ extends Node
 
 const BLOCK_MATERIALS = preload("res://scripts/block_materials.gd")
 const FIRE_TEXTURE: Texture2D = preload("res://textures/specialblocks/fire.png")
+const FIRE_SHADER = preload("res://shaders/fire_billboard.gdshader")
 const FIRE_FRAME_SIZE: int = 16
 const NEIGHBOURS_6: Array[Vector3i] = [
 	Vector3i(0, 1, 0),
@@ -51,15 +52,12 @@ var burning_cells: Dictionary = {}
 var _accum: float = 0.0
 var _visual: MultiMeshInstance3D = null
 var _multimesh: MultiMesh = null
-var _material: StandardMaterial3D = null
-var _anim_accum: float = 0.0
+var _material: ShaderMaterial = null
 var _light: OmniLight3D = null
 
 ## item id -> flammability; avoids re-parsing material names every spread roll.
 var _flammability_cache: Dictionary = {}
 var _ash_item: int = -2
-
-static var _fire_frame_textures: Array[ImageTexture] = []
 
 
 func setup(grid_ref: NavGridMap) -> void:
@@ -151,7 +149,6 @@ func _physics_process(delta: float) -> void:
 	if burning_cells.is_empty():
 		return
 
-	_animate_visual(delta)
 	_accum += delta
 	if _accum < TICK_INTERVAL:
 		return
@@ -315,36 +312,6 @@ func _inject_smoke(cells: Array) -> void:
 		index += 1
 
 
-static func _build_fire_frames() -> Array[ImageTexture]:
-	if not _fire_frame_textures.is_empty():
-		return _fire_frame_textures
-	var image := FIRE_TEXTURE.get_image()
-	var frames := fire_frame_count()
-	for index in frames:
-		var region := image.get_region(Rect2i(
-			0,
-			index * FIRE_FRAME_SIZE,
-			FIRE_FRAME_SIZE,
-			FIRE_FRAME_SIZE
-		))
-		_fire_frame_textures.append(ImageTexture.create_from_image(region))
-	return _fire_frame_textures
-
-
-func _animate_visual(delta: float) -> void:
-	if _material == null:
-		return
-	_anim_accum += delta
-	if _anim_accum < 0.08:
-		return
-	_anim_accum = 0.0
-	var frames := _build_fire_frames()
-	if frames.is_empty():
-		return
-	var frame := int(Time.get_ticks_msec() / 80) % frames.size()
-	_material.albedo_texture = frames[frame]
-
-
 func _cell_world(cell: Vector3i) -> Vector3:
 	if grid == null or not is_instance_valid(grid):
 		return Vector3.ZERO
@@ -361,6 +328,7 @@ func _refresh_visual() -> void:
 
 	_ensure_fire_visual()
 	var transforms: Array[Transform3D] = []
+	var phases: Array[float] = []
 	var first := Vector3.ZERO
 	var has_first := false
 	var t := Time.get_ticks_msec() * 0.01
@@ -391,10 +359,17 @@ func _refresh_visual() -> void:
 			Basis.from_scale(Vector3(scale, scale, scale)),
 			flame_position
 		))
+		phases.append(
+			fposmod(float(cell.x * 37 + cell.y * 61 + cell.z * 19) * 0.017, 1.0)
+		)
 
 	_multimesh.instance_count = transforms.size()
 	for index in transforms.size():
 		_multimesh.set_instance_transform(index, transforms[index])
+		_multimesh.set_instance_custom_data(
+			index,
+			Color(phases[index], 0.0, 0.0, 0.0)
+		)
 
 	_visual.visible = not transforms.is_empty()
 	if is_instance_valid(_light):
@@ -449,20 +424,16 @@ func _ensure_fire_visual() -> void:
 	_visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_multimesh = MultiMesh.new()
 	_multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	_multimesh.use_custom_data = true
 	var quad := QuadMesh.new()
 	quad.size = Vector2(0.7, 0.7)
 	_multimesh.mesh = quad
 	_visual.multimesh = _multimesh
-	var frames := _build_fire_frames()
-	_material = StandardMaterial3D.new()
-	_material.albedo_texture = frames[0] if not frames.is_empty() else FIRE_TEXTURE
-	_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-	_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	_material.no_depth_test = false
-	_material.render_priority = 1
+	_material = ShaderMaterial.new()
+	_material.shader = FIRE_SHADER
+	_material.set_shader_parameter("fire_texture", FIRE_TEXTURE)
+	_material.set_shader_parameter("frame_count", fire_frame_count())
+	_material.set_shader_parameter("frames_per_second", 12.5)
 	_visual.material_override = _material
 	_add_to_scene(_visual)
 

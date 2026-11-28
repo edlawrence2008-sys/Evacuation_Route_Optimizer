@@ -2,8 +2,7 @@
 
 **Audit date:** 28 November 2026  
 **Auditor scope:** `docs/Research paper/Group 7 CAPSTONE STEM.md`, the supporting research-planning documents, the implemented optimizer/experiment code, the checked-in experiment manifests, and the existing smoke exports.  
-**Status:** analysis and work order only. **No manuscript, code, experiment manifest, or water/hazard file was changed by this audit.** The only file created is this document.  
-**Coordination:** another workstream is editing water/hazard and related documentation. Items that touch those areas are marked **[coordinate]** and are deliberately excluded from the recommended actions.
+**Status:** audit plus implementation update. The original audit was written before changes; the fixes in §13 were implemented on 28 November 2026. **Coordination:** another workstream is editing water/hazard and related documentation. Items that touch those areas are marked **[coordinate]** and were deliberately excluded.
 
 > **Line references** are to the files as they exist on 28 November 2026. If the manuscript is edited, use the section heading rather than the line number.
 
@@ -70,6 +69,8 @@ The audit deliberately did **not** inspect or modify the in-progress water/hazar
 3. **Spawn S1/S2 in waves** instead of pre-populating. This changes the primary comparison (late spawns, coverage, re-solve) and is not recommended.
 
 **Recommendation:** enlarge the primary fixture to at least 44 × 32 m and keep the 1.5 m clearance. It preserves the paper's stated design and avoids retuning the crowd model. Add a fixture-capacity assertion to the test suite.
+
+**Implemented alternative (28 November 2026):** the primary fixture stays 30 × 20 m and uses a 1.0 m clearance, which admits all 600 cells and fits 300 agents at 0.5 persons/m². This was chosen to avoid a larger world and keeps the initial crowd realistic. See §13.
 
 **Acceptance test:** a headless or in-game preflight populates 300/300 agents on S1 and S2, records `agents_active = 300` at Start, and fails if the count is short.
 
@@ -663,4 +664,33 @@ The manuscript's argument is sound, but the experiment is not yet runnable as wr
 
 ---
 
-*End of audit. This document is the only file created; no manuscript, code, manifest, or water/hazard file was modified.*
+*End of the original 28 November audit. The implementation status follows below.*
+
+---
+
+## 13. Implementation status — 28 November 2026
+
+The following audit items were implemented after this document was first written. The code avoids the water/hazard and other-agent-owned files.
+
+| Item | Status | Evidence |
+|---|---|---|
+| B1 fixture capacity | **Fixed** | S1/S2/S4 30 × 20 m, S3 40 × 24 m; 1.0 m clearance; `ExperimentFixture.grid_spawn_capacity()` and `minimum_population` check; 300/300 and 600 capacities verified. |
+| B2 single-solve policy | **Fixed** | `OptimizerBridge.solve_mode` (`single`/`periodic`/`triggered`/`continuous`); S1/S2 manifest uses `single`; `expected_solves` check; smoke run reported 1 solve for greedy. |
+| B3 per-scenario conditions | **Fixed** | Runner supports scenario `conditions`; S3 and S4 manifests list four conditions; dry run reports 280 cells. |
+| B4 prediction alignment | **Fixed (program)** | First-accepted-solve remaining, predicted completion from start, measured remaining, and aligned error exported; paper sign is `measured − predicted`. |
+| B5 run-relative timestamps | **Fixed** | Peak density and first/last assignment are run-relative; absolute counterparts retained. Smoke export confirmed values inside the run. |
+| B6 pre-movement/first solve | **Fixed** | `first_solve_delay = 0` for S1/S2; 6.0 s pre-movement recorded; random populator and spawner apply the configured distribution. |
+| B7 statistical power | **Fixed (paper + script)** | Nine pre-specified C0 contrasts with Holm; 45-pairwise set exploratory; exact Wilcoxon minimum p stated; MDE method specified. |
+| B8 analysis script | **Implemented** | `experiments/analyze_export.py`: complete-case handling, 0 = missing, per-condition/scenario descriptives, bootstrap CI, ICC(2,1), aligned prediction, Friedman, nine C0 contrasts, effect sizes, MDE, exits, optional figures. |
+| B9 scale pilot | **Partially** | A 300-agent two-cell smoke run was completed (300 spawned; S1 baseline and greedy; 0 failures); full 300 s pilot and storage measurement still required. |
+| B10 fixture provenance | **Fixed** | Fresh isolated grid hides the open save's grid; existing exits/spawners cleared; hazard/water opt-in; fixture capacity and expected exits validated. |
+| Resume bookkeeping | **Fixed** | Incomplete cells are not marked completed when `require_complete` is true. |
+| Build field | **Fixed** | `config/version = 0.1.0`; export now records it. |
+| Paper abstract/front matter | **Added** | Abstract, keywords, definition of terms, data availability, feasibility table. |
+| Consul tutorial | **Implemented** | Consul now sets up a tutorial room, starts a run, enables the optimizer, solves once, exports, starts the paper batch, and answers typed keywords. |
+| One-command paper batch | **Implemented** | `experiment_paper` validates and runs the 280-cell comparison, 18 repeat cells and 60 sensitivity cells; `experiment_paper_plan` counts/validates; bundle writes `paper_run.json` and `ANALYSIS.md`. |
+| Figure 1 | **Open** | Caption now states the image must be regenerated; the diagram itself still shows the old five-method IPO. |
+| Scale pilot / full data | **Open** | Not yet run; 280 cells + repeats/sensitivity remain. |
+| Full-text reference audit | **Open** | New references were DOI/OpenAlex checked; full-text verification remains. |
+
+**Still required before submission:** regenerate Figure 1; run the scale pilot and record wall-clock/storage; run the 280-cell design and repeats; fill Chapter 4; verify the reference full texts; remove tags and appendices.

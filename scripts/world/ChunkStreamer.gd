@@ -30,7 +30,9 @@ const BLOCK_IDS = preload("res://scripts/world/block_ids.gd")
 @export_group("Budgets")
 @export var max_chunk_loads_per_frame: int = 3
 @export var max_chunk_unloads_per_frame: int = 8
-@export var max_nav_builds_per_frame: int = 2
+## One nav chunk build is already ~10-15 ms on a real chunk. Do one per frame
+## so streamed navigation never pairs two builds into a single dropped frame.
+@export var max_nav_builds_per_frame: int = 1
 @export var load_budget_usec: int = 2000
 ## Extra budget and per-frame allowance for procedural worlds, where a chunk
 ## may need generation before it can load. Keeps a bounded footprint from
@@ -98,6 +100,9 @@ var _desired: Dictionary = {}
 var _load_queue: Array[Vector2i] = []
 var _unload_queue: Array[Vector2i] = []
 var _nav_queue: Array[Vector2i] = []
+## Chunks already waiting in `_nav_queue`, so a re-scan or a chunk load cannot
+## queue the same build twice.
+var _nav_pending: Dictionary = {}
 
 var _last_center: Vector2i = Vector2i.ZERO
 var _view_initialized: bool = false
@@ -490,6 +495,7 @@ func reset_streaming() -> void:
 	_load_queue.clear()
 	_unload_queue.clear()
 	_nav_queue.clear()
+	_nav_pending.clear()
 	_last_center = Vector2i.ZERO
 	_view_initialized = false
 	_scan_timer = 0.0
@@ -677,14 +683,25 @@ func _rebuild_unload_queue(center: Vector2i) -> void:
 
 func _rebuild_nav_queue(center: Vector2i) -> void:
 	_nav_queue.clear()
+	_nav_pending.clear()
 	var radius_sq: int = nav_radius_chunks * nav_radius_chunks
 
 	for chunk: Vector2i in _loaded:
 		if _chunk_distance_sq(chunk, center) > radius_sq:
 			continue
 
-		if not _grid.is_chunk_navigation_loaded(chunk):
-			_nav_queue.append(chunk)
+		if _grid.is_chunk_navigation_loaded(chunk):
+			continue
+
+		_nav_queue.append(chunk)
+		_nav_pending[chunk] = true
+
+	# Nearest-first: local navigation is ready within the first few frames of a
+	# load instead of after the whole ring has been built.
+	_nav_queue.sort_custom(
+		func(a: Vector2i, b: Vector2i) -> bool:
+			return _chunk_distance_sq(a, center) < _chunk_distance_sq(b, center)
+	)
 
 
 func _fill_protected_floors(center: Vector2i) -> void:
@@ -730,6 +747,7 @@ func _pump_loads() -> void:
 	var loaded_count: int = 0
 	var budget: int = load_budget_usec
 	var limit: int = max_chunk_loads_per_frame
+	var nav_radius_sq: int = nav_radius_chunks * nav_radius_chunks
 
 	if world_recipe != null:
 		budget = maxi(budget, generated_load_budget_usec)
@@ -762,19 +780,17 @@ func _pump_loads() -> void:
 
 		var build_navigation: bool = false
 
-		# Generated worlds defer A* construction to the budgeted nav pump. A
-		# chunk load would otherwise pay generation + decode + insert + a
-		# multi-thousand-cell nav expansion in one frame.
-		if world_recipe == null:
-			build_navigation = (
-				_chunk_distance_sq(chunk, _last_center)
-				<= nav_radius_chunks * nav_radius_chunks
-			)
-
+		# Never build A* inline here. A real chunk used to spend ~135 ms in
+		# `_refresh_nav_region`, and up to four such loads landed in one frame.
+		# The budgeted nav pump builds the same ring with the batched
+		# `build_chunk_navigation` path (~10-15 ms per chunk) instead.
 		_grid.load_chunk(data, false, build_navigation)
 		_loaded[chunk] = true
 		_notify_chunk_npcs_streamed(chunk, true)
 		loaded_count += 1
+
+		if _chunk_distance_sq(chunk, _last_center) <= nav_radius_sq:
+			_queue_nav(chunk)
 
 		if Time.get_ticks_usec() - start_usec >= budget:
 			break
@@ -814,6 +830,7 @@ func _pump_unloads() -> void:
 		_loaded.erase(chunk)
 		_generated.erase(chunk)
 		_floor_filled.erase(chunk)
+		_nav_pending.erase(chunk)
 		count += 1
 
 
@@ -836,11 +853,23 @@ func _notify_chunk_npcs_streamed(chunk: Vector2i, loaded: bool) -> void:
 			npc.call("set_chunk_streamed", loaded)
 
 
+func _queue_nav(chunk: Vector2i) -> void:
+	if _nav_pending.has(chunk):
+		return
+	if _grid == null or _grid.is_chunk_navigation_loaded(chunk):
+		return
+	_nav_pending[chunk] = true
+	_nav_queue.append(chunk)
+
+
 func _pump_nav() -> void:
 	if defer_navigation:
 		return
 
-	if not _navigation_needed():
+	# Saved maps always get their navigation ring: tools and the populator need
+	# walkable cells even before anything is spawning. Generated worlds still
+	# skip A* when nothing can path, because exploring costs one build per chunk.
+	if world_recipe != null and not _navigation_needed():
 		return
 
 	var start_usec: int = Time.get_ticks_usec()
@@ -852,6 +881,7 @@ func _pump_nav() -> void:
 
 	while not _nav_queue.is_empty() and count < nav_limit:
 		var chunk: Vector2i = _nav_queue.pop_front()
+		_nav_pending.erase(chunk)
 
 		if not _loaded.has(chunk):
 			continue
@@ -871,9 +901,57 @@ func _pump_nav() -> void:
 			break
 
 
-## Navigation is only worth building when something can path: live NPCs,
-## spawners that will create them, or an exit. Exploring an empty generated
-## world otherwise pays ~25 ms per nav chunk for nothing.
+## True when no chunk load or nav build is still queued. Setup steps that need a
+## complete walkable layout (routes, population) can wait for this instead of
+## forcing a synchronous build.
+func is_navigation_settled() -> bool:
+	if world_recipe != null and not _navigation_needed():
+		# Nothing can path yet, so the queued ring will never be built by the
+		# budgeted pump. Setup steps must not wait on it forever.
+		return _load_queue.is_empty()
+	return (
+		_load_queue.is_empty()
+		and _nav_queue.is_empty()
+		and _nav_pending.is_empty()
+	)
+
+
+## Builds every pending nav chunk immediately. Explicit population/setup steps
+## use this so their candidate scan is not empty while the budgeted pump is still
+## working through the ring. Ordinary play keeps the one-per-frame budget.
+func ensure_navigation_ready(max_chunks: int = -1) -> int:
+	if _grid == null:
+		return 0
+	if _grid.cell_to_id_map.size() > 0 and _nav_pending.is_empty():
+		return 0
+
+	_rebuild_nav_queue(_last_center)
+	var built: int = 0
+	var built_cells: Array[Vector3i] = []
+
+	while not _nav_queue.is_empty():
+		if max_chunks > 0 and built >= max_chunks:
+			break
+
+		var chunk: Vector2i = _nav_queue.pop_front()
+		_nav_pending.erase(chunk)
+
+		if not _loaded.has(chunk) or _grid.is_chunk_navigation_loaded(chunk):
+			continue
+
+		built_cells.append_array(_grid.build_chunk_navigation(chunk))
+		built += 1
+
+	if not built_cells.is_empty():
+		# Tell the route painter and agent path caches that the walkable layout
+		# has just become complete for this ring.
+		_grid.navigation_changed.emit(built_cells)
+
+	return built
+
+
+## Navigation is only worth building for a generated world when something can
+## path: live NPCs, spawners that will create them, or an exit.
 func _navigation_needed() -> bool:
 	var tree := get_tree()
 

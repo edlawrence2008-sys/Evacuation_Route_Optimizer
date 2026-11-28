@@ -8,7 +8,7 @@ path="res://.godot/imported/godot_plush_model.glb-6dd3b847cade256e77364eea06a9bc
 
 [deps]
 
-source_file="res://PlayerCharacter/GodotPlush/godot_plush_model.glb"
+source_file="res://addons/ragbase/PlayerCharacter/GodotPlush/godot_plush_model.glb"
 dest_files=["res://.godot/imported/godot_plush_model.glb-6dd3b847cade256e77364eea06a9bcfc.scn"]
 
 [params]

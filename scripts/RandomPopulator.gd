@@ -16,6 +16,13 @@ extends Node
 ## and the physics depenetration launches them upward.
 @export var spawn_clearance: float = 1.5
 
+@export_group("Behaviour")
+## Pre-movement distribution applied to every spawned member. Kept in the
+## experiment manifest so the controlled input is auditable.
+@export var pre_movement_mean: float = 6.0
+@export var pre_movement_sigma: float = 0.7
+@export var pre_movement_max: float = 45.0
+
 @export_group("Scene")
 @export var member_scene: PackedScene = preload("res://scenes/npcs/Member.tscn")
 
@@ -52,7 +59,15 @@ func populate() -> Dictionary:
 		return {"spawned": 0, "reason": "No member scene assigned."}
 
 	if freeze_until_start:
-		GlobalData.population_frozen = true
+		# Only hold a pre-start population. Populating during an already-running
+		# simulation must not freeze the existing spawner crowd.
+		if not GlobalData.is_spawning_enabled:
+			GlobalData.population_frozen = true
+	else:
+		GlobalData.population_frozen = false
+
+	var run_started: bool = GlobalData.is_spawning_enabled
+	var run_frozen: bool = GlobalData.population_frozen
 
 	var evac_positions: Array[Vector3] = []
 	var use_pathfind_filter := only_pathfindable_blocks
@@ -72,9 +87,16 @@ func populate() -> Dictionary:
 			)
 
 	var candidates: Array[Vector3i] = []
-	for cell: Vector3i in grid.get_used_block_cells():
-		if grid.is_nav_cell_valid(cell):
-			candidates.append(cell)
+
+	# Navigation streams in one budgeted chunk per frame. An explicit populate
+	# must see the whole local ring now, otherwise a freshly loaded map has no
+	# walkable candidates yet.
+	var streamer := tree.get_first_node_in_group("chunk_streamer")
+	if streamer != null and streamer.has_method("ensure_navigation_ready"):
+		streamer.call("ensure_navigation_ready")
+
+	for cell: Vector3i in grid.get_nav_cells():
+		candidates.append(cell)
 
 	if candidates.is_empty():
 		return {"spawned": 0, "reason": "No walkable navigation cells."}
@@ -99,9 +121,14 @@ func populate() -> Dictionary:
 			break
 
 		var cell: Vector3i = candidates.pick_random()
-		var spawn_position: Vector3 = grid.to_global(
-			grid.map_to_local(cell) + Vector3(0.0, grid.cell_size.y * 0.5, 0.0)
+		var nav_point: Vector3 = grid.get_nav_point_world(cell)
+		var ground_value: Variant = _find_spawn_ground(
+			nav_point,
+			grid.cell_size.y
 		)
+		if ground_value == null:
+			continue
+		var spawn_position: Vector3 = ground_value
 
 		if use_pathfind_filter:
 			var reachable: bool = false
@@ -120,8 +147,14 @@ func populate() -> Dictionary:
 		if member == null:
 			continue
 
+		_apply_member_parameters(member)
 		parent.add_child(member)
-		member.global_position = spawn_position
+		var foot_offset := 0.25
+		if "_foot_offset" in member:
+			foot_offset = float(member.get("_foot_offset"))
+		member.global_position = spawn_position - Vector3.UP * foot_offset
+		if run_started and member.has_method("mark_run_start"):
+			member.call("mark_run_start")
 
 		if member.has_method("set_evacuation_mode"):
 			member.set_evacuation_mode(start_evacuating)
@@ -146,7 +179,46 @@ func populate() -> Dictionary:
 		"attempts": attempts,
 		"reason": reason,
 		"warning": warning,
+		"frozen": run_frozen,
 	}
+
+
+## Finds the physical walkable surface at a nav point. A short downward ray
+## against world + sub-level collision avoids spawning on invisible nav markers
+## or on the raw cell top when the real floor is a slab/stair/diagonal piece.
+func _apply_member_parameters(member: Node3D) -> void:
+	if "pre_movement_mean" in member:
+		member.set("pre_movement_mean", pre_movement_mean)
+	if "pre_movement_sigma" in member:
+		member.set("pre_movement_sigma", pre_movement_sigma)
+	if "pre_movement_max" in member:
+		member.set("pre_movement_max", pre_movement_max)
+
+
+func _find_spawn_ground(nav_point: Vector3, cell_height: float) -> Variant:
+	var viewport := get_viewport()
+	if viewport == null:
+		return null
+	var world: World3D = viewport.find_world_3d()
+	if world == null:
+		return null
+
+	var reach: float = maxf(cell_height, 0.1)
+	var query := PhysicsRayQueryParameters3D.create(
+		nav_point + Vector3.UP * reach * 0.55,
+		nav_point - Vector3.UP * reach * 0.9
+	)
+	query.collision_mask = 1 | SubLevel.SUBLEVEL_LAYER
+	query.collide_with_areas = false
+	query.collide_with_bodies = true
+
+	var hit: Dictionary = world.direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		return null
+	var point: Vector3 = hit.get("position", nav_point)
+	if absf(point.y - nav_point.y) > maxf(reach * 1.5, 1.0):
+		return null
+	return point
 
 
 func _is_spawn_position_clear(

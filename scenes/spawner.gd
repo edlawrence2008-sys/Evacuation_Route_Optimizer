@@ -22,6 +22,13 @@ const GROUP_MEMBERS := &"Members"
 ## Reject spawn candidates closer than this to another NPC or batch slot.
 @export var spawn_clearance: float = 1.5
 
+@export_group("Behaviour")
+## Pre-movement distribution applied to every spawned NPC. The experiment
+## fixture/manifest records these values as controlled inputs.
+@export var pre_movement_mean: float = 6.0
+@export var pre_movement_sigma: float = 0.7
+@export var pre_movement_max: float = 45.0
+
 @onready var spawn_area: Area3D = $Area3D
 
 var _spawn_timer: float = 0.0
@@ -128,6 +135,7 @@ func _spawn_one(spawn_pos: Vector3) -> void:
 	else:
 		npc.position = spawn_pos
 
+	_apply_npc_parameters(npc)
 	container.add_child(npc)
 
 	if spawn_section.is_empty():
@@ -139,6 +147,15 @@ func _spawn_one(spawn_pos: Vector3) -> void:
 
 	if _evacuation_manager:
 		_evacuation_manager.register_npc(npc)
+
+
+func _apply_npc_parameters(npc: Node) -> void:
+	if "pre_movement_mean" in npc:
+		npc.set("pre_movement_mean", pre_movement_mean)
+	if "pre_movement_sigma" in npc:
+		npc.set("pre_movement_sigma", pre_movement_sigma)
+	if "pre_movement_max" in npc:
+		npc.set("pre_movement_max", pre_movement_max)
 
 
 func _find_spawn_position(claimed: Array[Vector3]) -> Vector3:

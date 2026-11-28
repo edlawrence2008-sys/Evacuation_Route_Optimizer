@@ -70,6 +70,15 @@ var _grab_immediate: ImmediateMesh = null
 ## Useables physics gun. A rigid, axis-locked hold with a beam from the gun
 ## model's emitter and a freeze toggle. It never shares state with the G grab.
 var _gun_body: RigidBody3D = null
+## CharacterBody3D kinesis targets (the cheap animals) held by the same gun.
+var _gun_character: CharacterBody3D = null
+var _gun_character_prev_target: Vector3 = Vector3.ZERO
+var _gun_character_throw: Vector3 = Vector3.ZERO
+## True active-ragdoll target. Its bones are PhysicalBone3D, so the gun ray
+## lands on a bone and the grab is forwarded to the ragdoll controller.
+var _gun_ragdoll: Node3D = null
+var _gun_ragdoll_prev_target: Vector3 = Vector3.ZERO
+var _gun_ragdoll_throw: Vector3 = Vector3.ZERO
 var _gun_local_point: Vector3 = Vector3.ZERO
 var _gun_distance: float = 4.0
 var _gun_beam: MeshInstance3D = null
@@ -338,10 +347,10 @@ func _input(event: InputEvent) -> void:
 
 	if _held_use_component != null and not inventory_open:
 		# The physics gun's hold distance is adjustable with the scroll keys.
-		if _gun_body != null and event.is_action_pressed("scroll_up"):
+		if (_gun_body != null or _gun_character != null or _gun_ragdoll != null) and event.is_action_pressed("scroll_up"):
 			_gun_distance = clampf(_gun_distance + 0.5, 2.5, 11.0)
 			return
-		if _gun_body != null and event.is_action_pressed("scroll_down"):
+		if (_gun_body != null or _gun_character != null or _gun_ragdoll != null) and event.is_action_pressed("scroll_down"):
 			_gun_distance = clampf(_gun_distance - 0.5, 2.5, 11.0)
 			return
 		if event.is_action_pressed("primary_use"):
@@ -465,12 +474,25 @@ func _process(_delta: float) -> void:
 				_gun_body.get_global_transform_interpolated() * _gun_local_point
 			)
 			_update_gun_beam(_gun_muzzle_position(), gun_point)
+		elif _gun_character != null and is_instance_valid(_gun_character):
+			var character_point: Vector3 = (
+				_gun_character.get_global_transform_interpolated()
+				* _gun_local_point
+			)
+			_update_gun_beam(_gun_muzzle_position(), character_point)
+		elif _gun_ragdoll != null and is_instance_valid(_gun_ragdoll):
+			var ragdoll_point: Vector3 = _gun_ragdoll.call(
+				"kinesis_anchor_point"
+			)
+			_update_gun_beam(_gun_muzzle_position(), ragdoll_point)
 
 	if player.is_dead:
 		_cancel_build_drag()
 		_hide_placeable_ghost()
 		_hide_ghost_block()
 		_hide_stability_readout()
+		if _held_use_component != null:
+			_held_use_component.tool_preview_hidden()
 		_stop_grab()
 		end_gun_hold()
 		_primary_use_held = false
@@ -482,6 +504,13 @@ func _process(_delta: float) -> void:
 		_update_face_indicator()
 		_update_ghost_block()
 		_update_stability_readout(_delta)
+
+		if _held_use_component != null and _camera != null:
+			_held_use_component.tool_preview(
+				player,
+				_camera.global_position,
+				-_camera.global_transform.basis.z
+			)
 
 		if (
 			player.movement_enabled
@@ -496,6 +525,8 @@ func _process(_delta: float) -> void:
 		_hide_face_indicator()
 		_hide_stability_readout()
 		_cancel_build_drag()
+		if _held_use_component != null:
+			_held_use_component.tool_preview_hidden()
 
 	if not player.movement_enabled:
 		_cancel_build_drag()
@@ -3248,12 +3279,54 @@ func begin_gun_hold(
 
 	if _gun_body != null and is_instance_valid(_gun_body):
 		return true
+	if _gun_character != null and is_instance_valid(_gun_character):
+		return true
+	if _gun_ragdoll != null and is_instance_valid(_gun_ragdoll):
+		return true
 
 	var hit := _get_build_hit()
 	if hit.is_empty():
 		return false
 
 	var collider: Variant = hit.get("collider")
+
+	# Same reach as the build ray by default; a tool can override it.
+	var reach: float = build_reach if reach_override <= 0.0 else reach_override
+	var distance: float = _camera.global_position.distance_to(hit.position)
+	if distance > reach:
+		return false
+
+	# Kinesis characters (the cheap animals and the ragdoll NPC) expose a
+	# small grab interface instead of being RigidBody3D.
+	if collider is CharacterBody3D and collider.has_method("kinesis_grab"):
+		var character := collider as CharacterBody3D
+		if character == player:
+			return false
+		_stop_grab()
+		_gun_character = character
+		_gun_local_point = character.to_local(hit.position)
+		_gun_distance = clampf(distance, 2.5, 11.0)
+		_gun_character_prev_target = hit.position
+		_gun_character_throw = Vector3.ZERO
+		character.call("kinesis_grab", hit.position, ignore_collision)
+		_update_gun_beam(_gun_muzzle_position(), hit.position)
+		return true
+
+	# True active ragdolls are simulated physical bones, not a CharacterBody3D.
+	# The ray hits a bone; climb to the controller that owns it.
+	if collider is PhysicalBone3D:
+		var ragdoll := _find_kinesis_target(collider as Node)
+		if ragdoll == null:
+			return false
+		_stop_grab()
+		_gun_ragdoll = ragdoll
+		_gun_distance = clampf(distance, 2.5, 11.0)
+		_gun_ragdoll_prev_target = hit.position
+		_gun_ragdoll_throw = Vector3.ZERO
+		ragdoll.call("kinesis_grab", hit.position, ignore_collision)
+		_update_gun_beam(_gun_muzzle_position(), hit.position)
+		return true
+
 	if not collider is RigidBody3D:
 		return false
 
@@ -3261,12 +3334,6 @@ func begin_gun_hold(
 	if body == player:
 		return false
 	if body is SubLevel and (body as SubLevel).nav_baked:
-		return false
-
-	# Same reach as the build ray by default; a tool can override it.
-	var reach: float = build_reach if reach_override <= 0.0 else reach_override
-	var distance: float = _camera.global_position.distance_to(hit.position)
-	if distance > reach:
 		return false
 
 	_stop_grab()
@@ -3303,6 +3370,25 @@ func begin_gun_hold(
 
 func end_gun_hold() -> void:
 	_stop_gun_rotate()
+
+	if _gun_ragdoll != null:
+		var ragdoll := _gun_ragdoll
+		_gun_ragdoll = null
+		if is_instance_valid(ragdoll):
+			ragdoll.call("kinesis_release", _gun_ragdoll_throw)
+		if is_instance_valid(_gun_beam):
+			_gun_beam.visible = false
+		return
+
+	if _gun_character != null:
+		var character := _gun_character
+		_gun_character = null
+		if is_instance_valid(character):
+			character.call("kinesis_release", _gun_character_throw)
+		if is_instance_valid(_gun_beam):
+			_gun_beam.visible = false
+		return
+
 	var body := _gun_body
 	_gun_body = null
 
@@ -3331,13 +3417,60 @@ func get_gun_body() -> RigidBody3D:
 	return _gun_body
 
 
+## Walk up from a physical bone to the node that implements the kinesis grab.
+func _find_kinesis_target(node: Node) -> Node3D:
+	var current := node
+	while current != null:
+		if (
+			current is Node3D
+			and current.has_method("kinesis_grab")
+			and current.has_method("kinesis_hold")
+		):
+			return current as Node3D
+		current = current.get_parent()
+	return null
+
+
 ## Keeps the UseComponent contract; the controller owns the gun spring in
 ## `_physics_process`, so the tool must not apply a second force here.
 func hold_gun(_delta: float) -> void:
 	pass
 
 
-func _update_gun_hold(_delta: float) -> void:
+func _update_gun_hold(delta: float) -> void:
+	if _gun_ragdoll != null:
+		if not is_instance_valid(_gun_ragdoll) or _camera == null:
+			end_gun_hold()
+			return
+		var ragdoll_target: Vector3 = (
+			_camera.global_position
+			- _camera.global_transform.basis.z * _gun_distance
+		)
+		_gun_ragdoll.call("kinesis_hold", ragdoll_target, delta)
+		_gun_ragdoll_throw = (
+			(ragdoll_target - _gun_ragdoll_prev_target)
+			/ maxf(delta, 0.001)
+		).limit_length(18.0)
+		_gun_ragdoll_prev_target = ragdoll_target
+		return
+
+	if _gun_character != null:
+		if not is_instance_valid(_gun_character) or _camera == null:
+			end_gun_hold()
+			return
+		var target: Vector3 = (
+			_camera.global_position
+			- _camera.global_transform.basis.z * _gun_distance
+		)
+		if _gun_character.has_method("kinesis_hold"):
+			_gun_character.call("kinesis_hold", target, delta)
+		_gun_character_throw = (
+			(target - _gun_character_prev_target)
+			/ maxf(delta, 0.001)
+		).limit_length(20.0)
+		_gun_character_prev_target = target
+		return
+
 	if _gun_body == null:
 		return
 
@@ -4357,6 +4490,7 @@ func _refresh_held_use_component() -> void:
 	_held_use_scene = _selected_placeable_scene
 
 	if is_instance_valid(_held_use_component):
+		_held_use_component.tool_preview_hidden()
 		_held_use_component.queue_free()
 	_held_use_component = null
 

@@ -7,7 +7,7 @@ path="res://.godot/imported/jingles_SAX15.ogg-e3e9bc754ffe5e1d8deb6745d6321318.o
 
 [deps]
 
-source_file="res://PlayerCharacter/Sounds/jingles_SAX15.ogg"
+source_file="res://addons/ragbase/PlayerCharacter/Sounds/jingles_SAX15.ogg"
 dest_files=["res://.godot/imported/jingles_SAX15.ogg-e3e9bc754ffe5e1d8deb6745d6321318.oggvorbisstr"]
 
 [params]

@@ -7,7 +7,7 @@ path="res://.godot/imported/Ticketing.ttf-1f6cb4fdee042568fe9fe103c9d99f1d.fontd
 
 [deps]
 
-source_file="res://Arts/Fonts/Ticketing.ttf"
+source_file="res://addons/ragbase/Arts/Fonts/Ticketing.ttf"
 dest_files=["res://.godot/imported/Ticketing.ttf-1f6cb4fdee042568fe9fe103c9d99f1d.fontdata"]
 
 [params]

@@ -2445,6 +2445,11 @@ func _collect_experiment_metadata(exit_catalog: Array) -> Dictionary:
 		"experiment_horizon_s": float(context.get("horizon_s", 0.0)),
 		"repeat_index": int(context.get("repeat_index", 0)),
 		"cell_id": String(context.get("cell_id", "")),
+		"spawn_clearance": float(context.get("spawn_clearance", 0.0)),
+		"pre_movement_mean": float(context.get("pre_movement_mean", 0.0)),
+		"pre_movement_sigma": float(context.get("pre_movement_sigma", 0.0)),
+		"pre_movement_max": float(context.get("pre_movement_max", 0.0)),
+		"experiment_solve_mode": String(context.get("solve_mode", "")),
 	}
 
 

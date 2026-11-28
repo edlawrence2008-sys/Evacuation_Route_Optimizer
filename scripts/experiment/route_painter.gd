@@ -551,6 +551,20 @@ func _load_for_current_world(force_signature: bool = false) -> void:
 		return
 
 	_layout_dirty = false
+
+	# Hashing a partial walkable layer would apply routes to the wrong cells.
+	# Wait for the budgeted nav pump; this returns next frame until it drains.
+	if not force_signature and has_routes:
+		var streamer := get_tree().get_first_node_in_group("chunk_streamer")
+
+		if (
+			streamer != null
+			and streamer.has_method("is_navigation_settled")
+			and not bool(streamer.call("is_navigation_settled"))
+		):
+			_layout_dirty = true
+			return
+
 	var layout := String(EvacuationPlan.capture_layout_signature().get("signature", ""))
 	var key := "%s|%s" % [slug, layout]
 
@@ -568,6 +582,17 @@ func _load_for_current_world(force_signature: bool = false) -> void:
 	var data := _read_json(file_path)
 	var layouts: Dictionary = data.get("layouts", {})
 	var entry: Variant = layouts.get(layout, {})
+
+	# Migration for older files whose signature hashed every solid cell. If a
+	# save has exactly one authored layout, keep using it; the next save writes it
+	# under the walkable-cell signature.
+	if (
+		(not (entry is Dictionary) or (entry as Dictionary).is_empty())
+		and layouts.size() == 1
+	):
+		for value: Variant in layouts.values():
+			entry = value
+			break
 
 	if entry is Dictionary:
 		for value: Variant in (entry as Dictionary).get("cells", []):
@@ -674,8 +699,6 @@ func _connect_layout_signals(grid: NavGridMap) -> void:
 		&"block_placed",
 		&"block_removed",
 		&"navigation_changed",
-		&"chunk_loaded",
-		&"chunk_unloaded",
 	]:
 		if (
 			grid.has_signal(signal_name)
@@ -683,6 +706,9 @@ func _connect_layout_signals(grid: NavGridMap) -> void:
 		):
 			grid.connect(signal_name, _on_layout_changed)
 
+	# Chunk streaming is NOT a layout change. The walkable layout hash now uses
+	# navigation cells, and reacting to every `chunk_loaded` made the route
+	# painter re-hash the whole world after each stream burst.
 	_layout_dirty = true
 	_layout_dirty_at_msec = Time.get_ticks_msec()
 

@@ -230,6 +230,8 @@ func _on_populate_pressed() -> void:
 		var warning: String = String(result.get("warning", ""))
 		if not warning.is_empty():
 			status += " " + warning
+		if bool(result.get("frozen", false)):
+			status += " Frozen until Start."
 		status_label.text = status
 	else:
 		status_label.text = "Populate failed: %s" % reason

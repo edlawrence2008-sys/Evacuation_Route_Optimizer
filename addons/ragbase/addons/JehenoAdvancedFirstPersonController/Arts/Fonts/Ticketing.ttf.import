@@ -7,7 +7,7 @@ path="res://.godot/imported/Ticketing.ttf-3f5c3a6aae0f6d3150b9f14b70e629de.fontd
 
 [deps]
 
-source_file="res://addons/JehenoAdvancedFirstPersonController/Arts/Fonts/Ticketing.ttf"
+source_file="res://addons/ragbase/addons/JehenoAdvancedFirstPersonController/Arts/Fonts/Ticketing.ttf"
 dest_files=["res://.godot/imported/Ticketing.ttf-3f5c3a6aae0f6d3150b9f14b70e629de.fontdata"]
 
 [params]

@@ -743,6 +743,16 @@ func _generator_params(world: Dictionary) -> Dictionary:
 			"bedrock_enabled": true,
 			"bedrock_block": "bedrock",
 		}
+	elif generator_id == "png_map_v1":
+		params = {
+			"noise_seed": int(world.get("seed", 0)),
+			"base_height": 0,
+			"column_depth": 3,
+			"surface_block": "grass_normal",
+			"subsurface_block": "dirt_normal",
+			"bedrock_enabled": true,
+			"bedrock_block": "bedrock",
+		}
 
 	var options: Variant = world.get("options", {})
 

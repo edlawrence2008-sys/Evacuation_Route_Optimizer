@@ -1,6 +1,6 @@
 [gd_scene format=3 uid="uid://drnkbt6yv0ns8"]
 
-[ext_resource type="PackedScene" uid="uid://dah8vfgmj812f" path="res://scene/Active_Ragdoll.tscn" id="1_cf262"]
+[ext_resource type="PackedScene" path="res://addons/ragbase/scene/Active_Ragdoll.tscn" id="1_cf262"]
 
 [sub_resource type="Environment" id="Environment_yf5fn"]
 

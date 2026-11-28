@@ -13,6 +13,13 @@
 > `experiments/analyze_export.py`. The exact feature map, commands and output
 > layout are in [`../EXPERIMENTS.md`](../EXPERIMENTS.md). Remaining work is data
 > collection/analysis, not harness construction.
+>
+> **Update (2026-11-28).** The blocking gaps found in the audit were fixed:
+> fixture capacity (1.0 m clearance, 30×20/40×24), fresh-grid isolation,
+> true single-solve mode, per-scenario conditions, aligned prediction error,
+> run-relative timestamps, pre-movement/clearance recording, resume bookkeeping,
+> build version, and analysis v2. `IMPROVEMENTS NEEDED.md` records what remains
+> (scale pilot, paper figure, full data collection).
 
 ---
 

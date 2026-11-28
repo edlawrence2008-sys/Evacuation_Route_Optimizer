@@ -43,6 +43,8 @@ The pause menu's main list now has **DEMOS**, built like the Saves page:
 - A paged list of demos for the active save (folder prefix shown when the list
   is unfiltered).
 - **Play** opens the in-map Demo Player for the selected recording.
+- **Ask Consul** appears inside the Demo Player and Demo Comparer; he points at
+  the timeline, inspector, overlay, metric rows, differences and verdict.
 - **Compare** enters selection mode; press it again (**Start (N)**) to open the
   comparer for 2-6 selected demos.
 - **Rename** changes the display name.

@@ -7,7 +7,7 @@ path="res://.godot/imported/footstep_concrete_000.ogg-83f5243fc793514da212725e82
 
 [deps]
 
-source_file="res://PlayerCharacter/Sounds/footstep_concrete_000.ogg"
+source_file="res://addons/ragbase/PlayerCharacter/Sounds/footstep_concrete_000.ogg"
 dest_files=["res://.godot/imported/footstep_concrete_000.ogg-83f5243fc793514da212725e826f1b07.oggvorbisstr"]
 
 [params]

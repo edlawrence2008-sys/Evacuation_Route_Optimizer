@@ -105,6 +105,13 @@ var _idle_time_left: float = 0.0
 var _idle_roll_left: float = 1.0
 var _look_time_left: float = 0.0
 var _look_yaw: float = 0.0
+# Physics-gun / kinesis grab state.
+var _kinesis_held: bool = false
+var _kinesis_local_point: Vector3 = Vector3.ZERO
+var _kinesis_prev_layer: int = 0
+var _kinesis_prev_mask: int = 0
+var _kinesis_recover_left: float = 0.0
+var _kinesis_release_velocity: Vector3 = Vector3.ZERO
 
 # Shared across every animal instance: group name -> node list / refresh frame.
 static var _group_cache_nodes: Dictionary = {}
@@ -137,6 +144,17 @@ func _ready() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	# Physics gun / kinesis grabs take over the body completely.
+	if _kinesis_held:
+		return
+	if _kinesis_recover_left > 0.0:
+		_kinesis_recover_left -= delta
+		velocity = _kinesis_release_velocity
+		if not is_on_floor():
+			velocity += _gravity * delta
+		move_and_slide()
+		return
+
 	# Distance LOD: far animals solve at a lower rate, with the skipped time
 	# folded into this step. Physics interpolation keeps them visually smooth.
 	if _ticks_until_update > 0:
@@ -415,3 +433,42 @@ func _check_for_scary_objects() -> bool:
 				return true
 
 	return false
+
+
+# ---------------------------------------------------------------------------
+# Physics gun / kinesis interface (BuildController calls these on a
+# CharacterBody3D with this method).
+# ---------------------------------------------------------------------------
+
+func kinesis_grab(point: Vector3, _ignore_collision: bool = true) -> void:
+	if _kinesis_held:
+		return
+	_kinesis_held = true
+	_idle = false
+	_kinesis_local_point = to_local(point)
+	_kinesis_prev_layer = collision_layer
+	_kinesis_prev_mask = collision_mask
+	collision_layer = 0
+	collision_mask = 0
+	velocity = Vector3.ZERO
+
+
+func kinesis_hold(target: Vector3, delta: float) -> void:
+	if not _kinesis_held:
+		return
+	var desired := target - global_basis * _kinesis_local_point
+	global_position = global_position.lerp(
+		desired,
+		1.0 - exp(-18.0 * delta)
+	)
+
+
+func kinesis_release(exit_velocity: Vector3) -> void:
+	if not _kinesis_held:
+		return
+	_kinesis_held = false
+	collision_layer = _kinesis_prev_layer
+	collision_mask = _kinesis_prev_mask
+	_kinesis_release_velocity = exit_velocity.limit_length(20.0)
+	velocity = _kinesis_release_velocity
+	_kinesis_recover_left = 0.35

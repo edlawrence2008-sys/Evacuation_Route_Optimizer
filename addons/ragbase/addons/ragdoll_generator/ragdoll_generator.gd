@@ -468,7 +468,7 @@ static func _classify_bone(bone_name: String) -> String:
 
 	var clean = stripped.replace("_", "").replace(".", "").replace(" ", "").replace("-", "").replace(":", "")
 
-	if clean in ["hips", "hip", "pelvis", "root"]:
+	if clean in ["hips", "hip", "pelvis"]:
 		return "hips"
 	if clean in ["spine2", "spine02", "chest"]:
 		return "spine2"
@@ -476,6 +476,18 @@ static func _classify_bone(bone_name: String) -> String:
 		return "spine1"
 	if clean in ["spine", "spine0", "spine00", "abdomen"]:
 		return "spine"
+	# Rigify/Blender segmented spines: DEF-spine.001/.002/.003.
+	if clean == "spine001":
+		return "spine"
+	if clean == "spine002":
+		return "spine1"
+	if clean == "spine003":
+		return "spine2"
+	# The ragbase rig has a neck between the upper spine and head. The
+	# generator has no neck part, so drive the head body from the neck and let
+	# the head bone follow it.
+	if clean == "neck":
+		return "head"
 	if clean in ["head", "skull", "cranium"]:
 		return "head"
 

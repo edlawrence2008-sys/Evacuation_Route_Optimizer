@@ -2,12 +2,17 @@
 
 **Group 7 — STEM Capstone**
 
-> **Revision note (project tracking, 24 November 2026).** This is the revised manuscript. Headings carry one of five tags: **[REVISED]** (rewritten against the implemented program), **[EDITED]** (small corrections), **[UNCHANGED]** (retained as written), **[BLUEPRINT]** (a specification of what the section must contain; final prose depends on data that do not exist yet), or **[PROVISIONAL]** (a recommendation that must be confirmed after the experiment). The section-by-section status and the reason for every change are in **Appendix A** and **Appendix B**. Remove the tags and the appendices before submission.
+**Abstract.** {#abstract} Assigning evacuees to exits is not the same problem as finding a path to an exit. When many agents are sent to the same doorway, queueing and local congestion can make the collectively best assignment different from the individually shortest one. This study develops and evaluates a three-dimensional voxel-based evacuation simulation in the Godot engine to compare multi-exit assignment methods under one pedestrian model, one navigation layer, one objective, and one budget rule. The conditions are an unassisted logit baseline, nearest exit, equal split, capacity-aware greedy, congestion-aware greedy, local search, Ant Colony Optimization, Particle Swarm Optimization, static minimum-cost flow, and time-expanded minimum-cost flow. A Social Force movement layer and weighted A* navigation are held constant. The primary outcome is measured total evacuation completion time; secondary outcomes are individual-time distribution, exit shares, density, queue behaviour, contact-force exposure, route changes, computational cost, and the gap between the optimizer's predicted completion time and the simulator's measured outcome. The study is simulation-only and does not claim real-building validity. Its contribution is a controlled comparison protocol and a paired predicted-versus-measured analysis that shows whether a method that lowers its own estimated cost also improves the simulated evacuation.
+
+**Keywords:** evacuation simulation, multi-exit assignment, agent-based modelling, social force model, congestion-aware optimisation, predicted-versus-measured performance
+
+> **Revision note (project tracking, 28 November 2026).** This is the revised manuscript. Headings carry one of five tags: **[REVISED]** (rewritten against the implemented program), **[EDITED]** (small corrections), **[UNCHANGED]** (retained as written), **[BLUEPRINT]** (a specification of what the section must contain; final prose depends on data that do not exist yet), or **[PROVISIONAL]** (a recommendation that must be confirmed after the experiment). The section-by-section status and the reason for every change are in **Appendix A** and **Appendix B**. Remove the tags and the appendices before submission.
 
 ---
 
 # **TABLE OF CONTENTS** {#table-of-contents} [REVISED]
 
+- [Abstract](#abstract)
 - [Chapter 1 — Introduction](#chapter-1-introduction)
   - [1.1 Background of the Study](#background-of-the-study)
   - [1.2 Theoretical Background](#theoretical-background)
@@ -17,6 +22,7 @@
   - [1.6 Objectives of the Study](#objectives-of-the-study)
   - [1.7 Hypotheses](#hypothesis)
   - [1.8 Significance of the Study](#significance-of-the-study)
+  - [1.9 Definition of Terms](#definition-of-terms)
 - [Chapter 2 — Review of Related Literature and Studies](#chapter-2-review-of-related-literature-and-studies)
 - [Chapter 3 — Research Methodology](#chapter-3-research-methodology)
 - [Chapter 4 — Results and Discussion](#results-and-discussion)
@@ -113,7 +119,7 @@ Exit admission is a policy model, not door geometry. Each exit is a trigger volu
 - A lognormal pre-movement delay and a logit baseline for exit choice when the optimizer is off.
 - Weighted A\* navigation, with optional shared flow fields; no alternative-route enumeration.
 - Cohort-to-exit assignment with three predicted cost terms: makespan, congestion delay, and queue waiting.
-- Ten experimental conditions: one behavioural baseline and nine selectable assignment methods.
+- Ten experimental conditions: one behavioural baseline and nine experimental assignment conditions.
 - Measured outcomes recorded independently of the optimizer's prediction.
 - No hazard, route-level, or injury claims.
 
@@ -123,21 +129,21 @@ This study is guided by an Input–Process–Output–Feedback (IPO-F) model rat
 
 ![Conceptual framework](conceptualframework.png)
 
-**Figure 1.** Input–Process–Output–Feedback framework for the comparative evaluation of multi-exit assignment methods. The figure is the group's existing framework; the caption and the labels below have been aligned with the implemented system.
+**Figure 1.** Input–Process–Output–Feedback framework for the comparative evaluation of multi-exit assignment methods. The current image is the group's earlier framework and must be regenerated to show the ten conditions (C0–C9), the single-solve versus continuous-re-solve policies, and the predicted-versus-measured output. The labels in the table below define the implemented framework.
 
 | Component | Contents |
 |---|---|
-| **Input** | A fixed voxel environment with exits and spawn cells; 300 agents in the primary scenarios (600 in the scale replication); desired-speed and pre-movement distributions; exit admission rates; navigation graph and flow fields; assignment method and objective weights; cohort size and search budget; fixed random seed |
-| **Process** | Build spatial cohorts → bake one cost field per exit → evaluate candidate cohort-to-exit assignments with the common objective → validate and apply assignments → simulate Social Force movement and exit admission → re-solve on the configured schedule or disruption → record snapshots and events |
+| **Input** | A fixed 30 × 20 m voxel fixture with four exits and spawn cells (40 × 24 m and 600 agents in the scale replication); 300 agents in the primary scenarios; 1.0 m spawn clearance; desired-speed and pre-movement distributions (6.0 s mean); exit admission rates; navigation graph and flow fields; assignment method and objective weights; cohort size and search budget; solve policy; fixed random seed |
+| **Process** | Build spatial cohorts → bake one cost field per exit → evaluate candidate cohort-to-exit assignments with the common objective → validate and apply assignments → simulate Social Force movement and exit admission → re-solve on the configured policy or disruption → record snapshots and events |
 | **Output** | Measured evacuation time (total, average, median, P95, maximum), exit distribution, local density, queue behaviour, contact-force exposure, route changes, computational time, and the gap between predicted and measured completion time |
-| **Feedback** | Periodic and triggered re-solve (exit change, environment change, queue growth, spawn wave); assignment persistence, a 4 m commitment radius, and a 2 s minimum gap between solves |
+| **Feedback** | Single-solve for S1/S2; periodic and triggered re-solve for S3/S4; assignment persistence, a 4 m commitment radius, a 2 s minimum gap between solves, and a 10% hysteresis guard |
 
 The framework supports two comparisons. The **primary** comparison holds the environment fixed and compares assignment methods. The **secondary** comparison introduces one pre-registered disruption (an exit is disabled mid-run) to examine whether re-solving helps. These are different experiments and are not pooled.
 
 The framework also separates the research variables from the software workflow:
 
-- **Independent variable:** the assignment condition (ten levels: the unassisted logit baseline and nine selectable assignment methods).
-- **Controlled variables:** the map, exits and service rates, agent population, desired-speed and pre-movement distributions, navigation layer, objective weights, cohort size and cap, search budget, and seed.
+- **Independent variable:** the assignment condition (ten levels: the unassisted logit baseline and nine experimental assignment conditions).
+- **Controlled variables:** the map, exits and service rates, agent population, spawn clearance, desired-speed and pre-movement distributions, navigation layer, objective weights, cohort size and cap, search budget, solve policy (including hysteresis and first-solve delay), and seed.
 - **Dependent variables:** total evacuation completion time (primary), average/median/P95/maximum individual time, exit distribution, local density, queue behaviour, contact-force exposure, route changes, solver and pipeline time, and predicted-versus-measured error.
 - **Feedback:** periodic or triggered re-solve under the configured policy.
 
@@ -164,7 +170,7 @@ Exhaustive search is used only as an exact reference on small synthetic instance
 
 The study evaluates the conditions on total evacuation completion time (primary outcome), average and distributional individual evacuation time, exit distribution, local density, exit queue length and waiting time, contact-force exposure, route changes, and computational execution time. It also evaluates the agreement between the optimizer's predicted completion time and the measured completion time.
 
-The primary experiment consists of two fixed-environment scenarios (S1 symmetric and S2 asymmetric), each with 300 agents and four exits, and both use explicitly configured finite service rates. S3 (600-agent scale replication) and S4 (exit-disruption) are secondary experiments with their own analyses; they are not pooled with the primary comparison. If S3 or S4 is not completed, it will be reported as omitted rather than as a null result. All runs use the balanced objective preset, 4 m cohorts, a maximum of 60 cohorts, the same navigation and crowd parameters, and the same 2000 ms budget for the budgeted search methods. Because the primary scenarios use finite rates, the queue term is active; a zero rate would make queue-aware claims invalid.
+The primary experiment consists of two fixed-environment scenarios (S1 symmetric and S2 asymmetric), each with 300 agents, four exits, and explicitly configured finite service rates. The primary fixtures are 30 × 20 m and use 1.0 m spawn clearance (approximately two body diameters), giving an initial density of 0.5 persons/m². S1/S2 use a **single solve** policy: the first accepted assignment is retained for the whole run, and queue, spawn, environment, and periodic re-solve triggers are disabled. S3 (600-agent scale replication) and S4 (exit-disruption) are secondary experiments with their own analyses; they use the continuous re-solve policy and are not pooled with the primary comparison. If S3 or S4 is not completed, it will be reported as omitted rather than as a null result. All runs use the balanced objective preset, 4 m cohorts, a maximum of 60 cohorts, the same navigation and crowd parameters, the same 6.0 s pre-movement mean, and the same 2000 ms budget for the budgeted search methods. Because the primary scenarios use finite rates, the queue term is active; a zero rate would make queue-aware claims invalid.
 
 #### **Delimitations**
 
@@ -223,6 +229,24 @@ This study examines how different multi-exit assignment methods influence simula
 **4. Building Administrators and Emergency Planning Researchers.** The study may provide preliminary, simulation-only insights into how exit-assignment strategies affect modelled evacuation. The findings must not be interpreted as direct operational recommendations for real buildings without calibration and real-world validation.
 
 **5. The Community.** The study may promote awareness of evacuation planning and of the effects of crowd congestion during emergencies.
+
+### **1.9 Definition of Terms** {#definition-of-terms} [REVISED]
+
+The following terms are used operationally in this study.
+
+- **Assignment condition.** One of the ten experimental levels (C0–C9): the unassisted logit baseline or one of nine optimizer conditions.
+- **Cohort.** A group of agents sharing a spatial bucket (4 m edge) whose agents are assigned to the same exit. Cohorts reduce the per-agent search space; the assignment is applied to individual agents.
+- **Exit assignment.** The decision of which exit each agent or cohort should use. It is distinct from pathfinding, which decides how the agent travels to that exit.
+- **Pathfinding / navigation.** The weighted A* search over the voxel navigation graph that produces a route from an agent's position to an assigned exit.
+- **Predicted completion time.** The optimizer's model-based estimate of the remaining time to evacuate the accepted assignment. It is not a measurement.
+- **Measured completion time.** The last recorded admission minus the run start, from the simulator's event record. It is the primary outcome.
+- **Prediction error.** The aligned difference between the measured outcome and the prediction. This study reports both the from-start error and the remaining-time error; the sign convention is stated in Section 3.11.
+- **Finite service rate.** A modelled exit-admission policy in persons per second. A rate of zero means unlimited admission and makes the queue term zero by definition.
+- **Local density.** The number of same-floor agents within 1.4 m of an agent, including the agent itself, divided by the probe area π(1.4)².
+- **Contact-force exposure.** The integral of soft-body contact force above a threshold, in agent-seconds. It is a simulation diagnostic, not an injury measure.
+- **Run.** One simulation of one scenario, condition, seed, and repeat index. One run is one observation.
+- **Same-seed repeat.** A second run of the same cell with the same seed, used to estimate scheduling variance rather than seed variance.
+- **Stable (descriptive).** A condition whose across-seed coefficient of variation is below 10% and whose runs are complete. This is a descriptive convention, not a significance test.
 
 ---
 
@@ -284,7 +308,7 @@ Yang et al. (2025) developed an emergency evacuation route optimisation model fo
 
 Ishida and Miki (2026) developed a geographic evacuation route optimisation method for natural disasters. Their system uses geographic information, geocoding, disaster- and flood-risk mapping, road-network analysis, and route calculation toward shelters, and evaluates usability with the System Usability Scale. It addresses route planning at the geographic scale, not multi-exit assignment inside a building. It is relevant because it shows how environmental risk can be incorporated into routing, which is a natural extension of the present work but not part of its experiment.
 
-ACO (Dorigo & Gambardella, 1997) and PSO (Kennedy & Eberhart, 1995) are established metaheuristics for combinatorial search. Minimum-cost flow is a classical network optimisation problem (Ahuja et al., 1993). The present study includes these families not to claim that one family is universally superior, but to compare them under a common objective and simulator, with a common wall-clock limit for the budgeted search methods and reported effort for every condition.
+ACO (Dorigo & Gambardella, 1997) and PSO (Kennedy & Eberhart, 1995) are established metaheuristics for combinatorial search. Minimum-cost flow is a classical network optimisation problem (Ahuja et al., 1993); the time-expanded form is the quickest transshipment problem (Hoppe & Tardos, 2000). Local search is a standard stochastic local-search family (Hoos & Stützle, 2004). The present study includes these families not to claim that one family is universally superior, but to compare them under a common objective and simulator, with a common wall-clock limit for the budgeted search methods and reported effort for every condition.
 
 Two methodological points follow from the literature. First, the implemented ACO and PSO are **hybrids**: both are seeded by a local search that starts from the congestion-aware greedy assignment, and ACO also runs a final polish while PSO's global best starts at the seed. The study therefore compares implemented hybrid configurations, not pure textbook ACO or PSO. Seed cost and final cost must be reported separately. Second, a network-flow model is a **relaxation**: it may split a cohort between exits, and the result must be rounded to a feasible one-exit assignment. The rounding rule, the split count, and the kept-seed decision must be reported.
 
@@ -292,7 +316,7 @@ Two methodological points follow from the literature. First, the implemented ACO
 
 Congestion in crowd simulation is an emergent property of local interactions and exit capacity. Helbing et al. (2000) show how clogging and arching can appear at bottlenecks even when individuals are trying to move efficiently. Hoogendoorn and Daamen (2005) studied pedestrian behaviour at bottlenecks and showed that capacity and walking behaviour depend on the geometry and the composition of the crowd. Seyfried, Steffen, Klingsch, and Boltes (2005) revisited the pedestrian fundamental diagram, and Vanumu, Rao, and Tiwari (2017) reviewed fundamental diagrams across studies. Together they establish the density–speed–flow relationship that makes crowding a non-linear constraint rather than a simple count.
 
-This literature explains why balancing the **number** of people across exits does not necessarily balance evacuation performance. Two exits with equal counts can have different approach widths, queue disciplines, and walking speeds. A capacity-constrained assignment must consider flow, not only counts. Daamen and Hoogendoorn (2012) further show that emergency door capacity depends on door width, population composition, and stress level, which is why the present study treats exit service rates as modelled constraints rather than as measured door geometry.
+This literature explains why balancing the **number** of people across exits does not necessarily balance evacuation performance. Two exits with equal counts can have different approach widths, queue disciplines, and walking speeds. A capacity-constrained assignment must consider flow, not only counts. Queueing theory supplies the service-server view used for exit admission (Kendall, 1953). Daamen and Hoogendoorn (2012) further show that emergency door capacity depends on door width, population composition, and stress level, which is why the present study treats exit service rates as modelled constraints rather than as measured door geometry.
 
 In the present simulator, congestion is measured as local density (agents within 1.4 m on the same floor), and exit capacity is modelled as a single-server admission rate. These are different constructs from road-link congestion and from a fundamental-diagram measurement. The optimizer's congestion term is a demand-to-capacity prediction over candidate routes, and its queue term is a deterministic FIFO model. Neither is a measurement. The study therefore reports predicted and measured congestion separately.
 
@@ -312,13 +336,13 @@ The literature establishes four points. Evacuation simulation is sensitive to mo
 
 The gap is narrower than "no one has studied congestion". Within the studies reviewed here, the literature does not report a controlled comparison of several multi-exit assignment approaches inside **one pedestrian-level simulator**, using the same pedestrian model, navigation layer, objective, and defined budget rule, and reporting both the optimizer's predicted cost and the measured evacuation outcome. Some studies compare algorithms on abstract graphs; some optimise a layout or a guidance strategy; some evaluate one assignment rule inside a crowd model. Those are related contributions, but they do not provide the specific comparison this study proposes.
 
-This study addresses that gap. It does not claim that congestion-aware assignment is new, and it does not claim to be the first comparative study. It claims a comparative evaluation protocol: one simulator, one objective, multiple algorithm families, measured outcomes, and an explicit prediction-error analysis. The strongest contribution is the paired analysis of predicted and measured performance. A method can lower its internal objective while worsening the simulated evacuation; reporting both makes that visible.
+This study addresses that gap. It does not claim that congestion-aware assignment is new, and it does not claim to be the first comparative study. It claims a comparative evaluation protocol: one simulator, one objective, multiple algorithm families, measured outcomes, and an explicit prediction-error analysis. A central contribution is the paired analysis of predicted and measured performance. A method can lower its internal objective while worsening the simulated evacuation; reporting both makes that visible.
 
-The three claims of the study are therefore:
+The study makes three contributions:
 
-1. **Common environment (strong).** Comparing several assignment approaches under the same pedestrian model, navigation, map, objective, and seed set is a controlled experimental contribution.
-2. **Predicted versus measured performance (strong, and central).** Reporting both the optimizer's estimate and the simulator's outcome, and analysing their error, is more informative than ranking methods by their own objective.
-3. **Comparative algorithm evaluation (plausible, not a priority claim).** Comparing greedy, local-search, metaheuristic, and network-flow methods is useful, but the review does not establish that no closely related comparison exists. The study must not claim priority.
+1. **A controlled comparison protocol.** Comparing several assignment approaches under the same pedestrian model, navigation, map, objective, and seed set is a controlled experimental contribution.
+2. **A predicted-versus-measured analysis.** Reporting both the optimizer's estimate and the simulator's outcome, and analysing their error, is more informative than ranking methods by their own objective.
+3. **A comparative algorithm evaluation.** Comparing greedy, local-search, metaheuristic, and network-flow methods is useful, but the review does not establish that no closely related comparison exists. The study therefore claims a comparison protocol, not priority.
 
 **Table 1. Comparison matrix of related studies**
 
@@ -393,26 +417,27 @@ The design supports causal language about **differences among the implemented co
 | Secondary dependent | Contact exposure | Peak force; loaded P99; agent-seconds above 2 kN and 3 kN; non-zero sample fraction |
 | Secondary dependent | Stability | Route changes and route switches per agent; same-seed repeat differences |
 | Secondary dependent | Computational cost | Solver time per solve; cumulative pipeline time (capture + solve + apply) |
-| Secondary dependent | Prediction error | Measured minus predicted completion time; absolute and percentage error |
-| Controlled | Map, spawn cells, population, speed distribution, pre-movement distribution | Same save/layout and same seed across conditions |
+| Secondary dependent | Prediction error | Measured total minus predicted completion from run start; remaining-time error; absolute and percentage error |
+| Controlled | Map, spawn cells, population, speed distribution, pre-movement distribution | Same fixture/layout and same seed across conditions; 1.0 m spawn clearance; 6.0 s pre-movement mean |
 | Controlled | Crowd model and navigation parameters | Same Social Force, kinematic, graph, flow-field, and congestion-heat settings |
 | Controlled | Exit configuration | Same exits, positions, service rates, queue limits, retention policy |
 | Controlled | Objective and search settings | Balanced weights (1.0, 0.4, 0.3); 4 m cohorts; 60 cohort cap; 2000 ms wall-clock limit for C5–C7; actual effort reported for all |
-| Controlled | Measurement settings | 30 Hz physics; 0.25 s recording interval; same run horizon |
+| Controlled | Solve policy | S1/S2 single solve with first solve at start; S3/S4 continuous re-solve at 15 s; hysteresis 0.10; 2 s solve gap |
+| Controlled | Measurement settings | 30 Hz physics; 0.25 s recording interval; same run horizon; run-relative time fields |
 | Measured nuisance | Real-time scheduling | Same-seed repeat sub-study; report variance rather than assuming determinism |
 
 ### **3.3 Flow of the Study** [BLUEPRINT]
 
-1. Prepare and freeze the scenario save: map, exits, spawn cells, service rates, spawner quotas, and runtime exports.
-2. Verify the build: run the headless harnesses; confirm the scenario loads with no live agents and the expected exit set.
+1. Prepare and freeze the scenario fixture: 30 × 20 m floor for S1/S2/S4 or 40 × 24 m for S3, exits, spawn cells, service rates, spawner quotas, solve policy, and runtime exports. The experiment fixture creates a fresh isolated grid; it does not reuse the open save's terrain.
+2. Verify the build: run the headless harnesses and the experiment preflight; confirm the fixture builds with the expected exits and capacity, and that no live agents or stale exits remain.
 3. For each scenario, for each seed, for each condition:
-   1. load the frozen save and reset the run;
+   1. build/reset the frozen fixture and clear previous experiment placeables;
    2. set the seed and confirm the population parameters;
-   3. configure the condition (optimizer off, or optimizer on with the specified algorithm);
-   4. start the recording and the run;
+   3. configure the condition (optimizer off, or optimizer on with the specified algorithm and solve policy);
+   4. start the recording and the run; the first solve occurs at run start for S1/S2;
    5. run to completion or to the pre-registered horizon;
    6. stop/reset and label the demo with scenario, condition, seed, and build;
-   7. export the summary, per-agent records, per-exit records, and optimizer events.
+   7. export the summary, per-agent records, per-exit records, optimizer solves, convergence, and routes.
 4. Validate each run against the A/B checklist: same seed, same layout, same exit configuration, same objective and budget settings, no manual edits.
 5. Run the same-seed repeat sub-study on one condition to estimate scheduling variance.
 6. Analyse in external statistical software; produce tables and figures; do not analyse inside the engine.
@@ -425,18 +450,21 @@ The design supports causal language about **differences among the implemented co
 | Item | Value |
 |---|---|
 | Engine | Godot 4.7.2 stable |
+| Build | `config/version` 0.1.0 plus engine version/commit; record the manifest fingerprint |
 | Renderer | `mobile` |
 | Physics | 30 Hz, fixed timestep |
 | Operating system | Windows 11 (record exact build) |
 | Hardware | Record CPU, GPU, RAM, storage; pilot used an NVIDIA RTX 5060 Laptop GPU |
-| Scenario size | Four exits; 300 agents in S1/S2; 600 agents in S3 |
+| Scenario size | 30 × 20 m S1/S2/S4 with 300 agents; 40 × 24 m S3 with 600 agents; four exits |
+| Initial population | 1.0 m spawn clearance; 0.5 persons/m² in S1/S2, 0.625 persons/m² in S3 |
 | Exit geometry | 1 m radius, 2 m tall trigger cylinder; service rate as configured |
-| Recording | `SimRecorder`, 0.25 s sampling, paths recorded |
-| Analysis | Python (pandas, SciPy, statsmodels) or R; record versions |
+| Solve policy | S1/S2 single solve; S3/S4 continuous re-solve (15 s) with 0.10 hysteresis |
+| Recording | `SimRecorder`, 0.25 s sampling, paths recorded, run-relative timestamps |
+| Analysis | Python (standard library, pandas/SciPy optional) or R; record versions |
 
 The hardware is part of the environment because solver and pipeline times are wall-clock measurements. If the analysis machine differs from the experiment machine, only the recorded times are used.
 
-**System-level pilot (not a study result).** A 600-agent, four-exit baseline run of the simulator, used only to confirm that the scenario completes and to size the horizon, evacuated all 600 agents with 0 deaths and 0 failed paths. It produced an average evacuation time of 22.0 s, a median of 20.6 s, a P95 of 45.6 s, and a maximum of 75.4 s; exit shares were 29/27/23/20%; peak local density was 1.95 persons/m²; and the single-run peak contact force was 2.98 kN. The crowd solver cost 3.8–4.4 ms per 30 Hz tick. These are verification-run figures, not the algorithm comparison, and the contact peak is a single-run maximum rather than a stable statistic. They justify a 300 s horizon but must not be reported as findings.
+**System-level pilot (not a study result).** A 600-agent, four-exit baseline run of the simulator, used only to confirm that the scenario completes and to size the horizon, evacuated all 600 agents with 0 deaths and 0 failed paths. It produced an average evacuation time of 22.0 s, a median of 20.6 s, a P95 of 45.6 s, and a maximum of 75.4 s; exit shares were 29/27/23/20%; peak local density was 1.95 persons/m²; and the single-run peak contact force was 2.98 kN. The crowd solver cost 3.8–4.4 ms per 30 Hz tick. These are verification-run figures, not the algorithm comparison, and the contact peak is a single-run maximum rather than a stable statistic. They justify a 300 s primary horizon and a 360 s S3 horizon but must not be reported as findings.
 
 ### **3.5 Research Instruments** [BLUEPRINT]
 
@@ -445,6 +473,8 @@ The hardware is part of the environment because solver and pipeline times are wa
 | Instrument | What it provides | Role in the study |
 |---|---|---|
 | Simulation scene | Voxel map, exits, spawners/populator, agents | Runs the experiment |
+| Experiment fixture builder | Fresh isolated grid, exits, spawners, solve policy | Replaces the open save with the frozen scenario |
+| Batch experiment runner | Manifest-driven cells, seeds, repeats, resume, validation, export | Executes the design and records the run manifest |
 | Social Force solver | Pair forces, contact force, density | Produces the movement and congestion outcomes |
 | Navigation graph and flow fields | Weighted A\* paths; optional per-exit flow fields | Held constant; carries agents to assigned exits |
 | Optimizer panel | Condition, objective, cohort size, budget, solve controls, assignment overlay | Sets and monitors the treatment |
@@ -454,7 +484,7 @@ The hardware is part of the environment because solver and pipeline times are wa
 | Demo Comparer | Synchronized 2–6 run comparison, final summary, verdict, configuration diff | Cross-run checks and figures |
 | F4 results panel | Measured summary and predicted makespan | Quick verification of predicted-versus-measured |
 | Headless harnesses | Optimizer, navigation, recording, restore, scale tests | Software verification before data collection |
-| External statistics | Descriptive and inferential analysis | Treatment of data |
+| Analysis script | Tidy tables, descriptive/inferential summary, figures | Treatment of data and Chapter 4 tables |
 
 ### **3.6 Experimental Conditions** [BLUEPRINT]
 
@@ -475,11 +505,13 @@ The hardware is part of the environment because solver and pipeline times are wa
 | — | Exhaustive search | Exact reference | All cohort-to-exit combinations | Small synthetic instances only; not a main condition |
 | — | Flow assignment | Helper | Rounds and initialises the flow models | Not a separate condition |
 
-The experiment has **ten conditions** (C0–C9): one behavioural baseline and nine selectable assignment methods. The two rows marked “—” are references, not conditions. The paper does not call all ten conditions “optimization algorithms”.
+The experiment has **ten conditions** (C0–C9): one behavioural baseline and nine experimental assignment conditions. The program exposes ten selectable optimiser algorithms including exhaustive search, but exhaustive is used only as an exact reference on small instances. The two rows marked “—” are references, not conditions. The paper does not call all ten conditions “optimization algorithms”.
 
-All optimised conditions use the same balanced weights, cohort size (4 m), cohort cap (60), and search budget (2000 ms for local search, ACO, and PSO). The flow models are fixed two-pass models and do not use the budget. The budget is chosen so that local search is not starved while completing its seed; a 250 ms sensitivity check is reported separately for the three iterative methods.
+All optimised conditions use the same balanced weights, cohort size (4 m), cohort cap (60), and the same 2000 ms wall-clock limit for the budgeted search conditions (C5–C7). C0 has no solver; C1–C4 are deterministic or greedy and are reported at their actual time; C8–C9 are fixed two-pass models reported at their actual time. The budget is chosen so that local search is not starved while completing its seed; a 250 ms sensitivity check is reported separately for the three iterative methods.
 
-Algorithm settings are fixed and recorded: the standalone local-search condition uses four passes with single-cohort moves and pair swaps (the ACO/PSO seed uses two passes); ACO uses 16 ants, 40 iterations, ACS selection with *q*₀ = 0.7, α = 1, β = 2, evaporation 0.1, and a stagnation reset after 12 iterations; PSO uses 24 particles, 60 iterations, inertia 0.72, *c*₁ = *c*₂ = 1.49, and velocity clamp 0.35. ACO and PSO reserve 70% of the budget for their local-search seed; ACO uses the middle portion for ants and the last 15% for polish, while PSO uses the remainder for the swarm. Both use a private random stream seeded from the run seed and environment version, never the crowd's stream. The number of iterations completed, whether the budget stopped the search, the seed cost, the final cost, and the nearest-exit guard are recorded for every solve.
+Algorithm settings are fixed and recorded: the standalone local-search condition uses four passes with single-cohort moves and pair swaps (the ACO/PSO seed uses two passes); ACO uses 16 ants, 40 iterations, ACS selection with *q*₀ = 0.7, α = 1, β = 2, evaporation 0.1, and a stagnation reset after 12 iterations; PSO uses 24 particles, 60 iterations, inertia 0.72, *c*₁ = *c*₂ = 1.49, and velocity clamp 0.35. ACO and PSO cap the local-search seed at 70% of the budget; ACO runs ants until 85% of the budget and reserves 15% for polish, while PSO gives the swarm the remaining time. The reported split is the *actual* seed/ant/polish time, not the cap. Both use a private random stream seeded from the run seed and environment version, never the crowd's stream. The number of iterations completed, whether the budget stopped the search, the seed cost, the final cost, and the nearest-exit guard are recorded for every solve.
+
+**Solve policy.** S1/S2 use a single-solve policy: the first accepted solve is requested at run start, and the queue, spawn, environment, and periodic triggers are disabled for the rest of the run. S3/S4 use continuous re-solve at 15 s with a 0.10 hysteresis ratio and a 2 s minimum gap. The effective mode is recorded in every run.
 
 #### **3.6.1 Control Conditions and Their Information Sets**
 
@@ -510,30 +542,48 @@ The two flow models are relaxations: a cohort may split between exits. The resul
 
 **Table 7. Scenarios**
 
-| Scenario | Agents | Exits | Service rates (persons/s) | Solve policy | Purpose |
-|---|---:|---:|---|---|---|
-| S1 symmetric | 300 | 4 | 1.2 / 1.2 / 1.2 / 1.2 | Population at run start; one solve at t≈0; re-solve off | Primary comparison with balanced capacity |
-| S2 asymmetric | 300 | 4 | 1.6 / 1.1 / 0.7 / 0.4 | Population at run start; one solve at t≈0; re-solve off | Primary comparison with unequal capacity |
-| S3 scale | 600 | 4 | 1.2 / 1.2 / 1.2 / 1.2 | Auto-solve 1 s; re-solve every 15 s | Secondary scale and late-spawn coverage; four conditions only (C0, C1, C5, C9) |
-| S4 disruption | 300 | 4 | 1.2 / 1.2 / 1.2 / 1.2 | Auto-solve 1 s; re-solve every 15 s; one exit disabled at 20 s | Secondary dynamic-response check; four conditions only (C0, C1, C4, C6) |
+| Scenario | Agents | Floor (m) | Exits | Service rates (persons/s) | Solve policy | Purpose |
+|---|---:|---|---:|---|---|---|
+| S1 symmetric | 300 | 30 × 20 | 4 | 1.2 / 1.2 / 1.2 / 1.2 | Population at run start; single solve at start; no re-solve | Primary comparison with balanced capacity |
+| S2 asymmetric | 300 | 30 × 20 | 4 | 1.6 / 1.1 / 0.7 / 0.4 | Population at run start; single solve at start; no re-solve | Primary comparison with unequal capacity |
+| S3 scale | 600 | 40 × 24 | 4 | 1.2 / 1.2 / 1.2 / 1.2 | Spawners; first solve on spawn-quota completion; continuous re-solve at 15 s | Secondary scale and late-spawn coverage; C0, C1, C5, C9 |
+| S4 disruption | 300 | 30 × 20 | 4 | 1.2 / 1.2 / 1.2 / 1.2 | Population at run start; first solve at 1 s; continuous re-solve at 15 s; E4 disabled at 20 s | Secondary dynamic-response check; C0, C1, C4, C6 |
+
+All scenarios use a 1.0 m spawn clearance, a 6.0 s mean pre-movement delay (lognormal, shape 0.7, 45 s truncation), four exits, and the same Social Force and navigation settings. The primary horizon is 300 simulation seconds; the S3 horizon is 360 s.
 
 Justification for finite service rates: with the default rate of zero, admission is unlimited and the queue term is zero, so queue-aware methods cannot be distinguished from distance-only methods. Finite rates make the assignment problem include a modelled bottleneck. The rates are declared as model inputs, not door measurements. All primary scenarios in Table 7 use finite rates; no primary run uses rate 0. If a run used rate 0, the queue term would be identically zero and the condition would not be described as queue-aware.
 
-Justification for 300 agents in S1/S2: the one-shot population tool enforces a 1.5 m spawn clearance, so 600 pre-populated agents do not fit the test floor. Creating the population at run start removes late-spawn confounding from the primary comparison. This requires the runner to create the population after the run starts (or to freeze agents until Start), so no agent moves before time zero; a pre-populated crowd that walks before Start would corrupt every time measurement. The 600-agent scale replication uses spawners and the re-solve policy, which is the intended deployment mode.
+Justification for 300 agents in S1/S2: the one-shot population tool enforces a 1.0 m spawn clearance, approximately two body diameters. A 30 × 20 m fixture has 600 one-metre cells and therefore fits 300 agents at an initial density of 0.5 persons/m². The 40 × 24 m S3 fixture has 960 cells and fits the 600-agent concurrent population at 0.625 persons/m². Populations are created at run start and frozen until Start, so no agent moves before time zero; a pre-populated crowd that walks before Start would corrupt every time measurement. The S3 scale replication uses spawners and the continuous re-solve policy, which is the intended deployment mode.
+
+**Table 7b. Run-count budget**
+
+| Block | Cells |
+|---|---:|
+| S1 (10 conditions × 10 seeds) | 100 |
+| S2 (10 conditions × 10 seeds) | 100 |
+| S3 (4 conditions × 10 seeds) | 40 |
+| S4 (4 conditions × 10 seeds) | 40 |
+| **Primary + secondary total** | **280** |
+| Same-seed repeats (C0, C1, C5 × 3 repeats × S1, S2) | 18 |
+| 250 ms sensitivity check (C5–C7 × 10 seeds × S1, S2) | 60 |
+| **Full planned budget** | **358** |
+
+The scale pilot must measure wall-clock time and storage per 300-agent cell before the full batch. If the budget is exceeded, reduce the sensitivity block or the secondary scenarios rather than the primary seeds.
 
 ### **3.8 Data-Gathering Procedure** [BLUEPRINT]
 
-1. **Freeze the build and scenario.** Record the project version, engine version, renderer, physics tick, map save, exit ids, and runtime exports. Do not edit placeables between runs.
-2. **Reset cleanly.** Confirm no live agents, no retained agents, and no queued agents before each run.
-3. **Set the seed.** Use the pre-registered seed list (for example, 1001–1010). The population tool reseeds only when no agents are alive, so reset first.
-4. **Set the condition.** For C0, leave the optimizer off. For C1–C9, enable the optimizer, select the condition, balanced mode, cohort size 4 m, max cohorts 60, 2000 ms budget, and the scenario's solve policy. In S1/S2, request the single solve immediately after Start (`Run once`) so that no agent walks under the logit choice before assignment; the solve still happens outside the physics tick.
-5. **Start recording and run.** Start the run, let it reach completion or the 300 s horizon, then stop/reset. A run that does not evacuate every spawned agent is marked incomplete; it is not treated as a fast run.
-6. **Label and export.** Name the demo `S1-C5-seed1001`, record the condition and seed in the description, and export the summary, per-agent records, per-exit records, optimizer solves, and convergence trace. If the export tool is not yet available, use a documented extraction script and record its version.
+1. **Freeze the build and fixture.** Record the project version, engine version, renderer, physics tick, fixture dimensions, exit ids, solve policy, and runtime exports. Do not edit placeables between runs.
+2. **Run the dry run, then the fixture preflight.** `experiment_dry_run` validates the manifest and cell grid; the runner then builds and validates the fixture before each cell. The builder refuses a population above its computed capacity and records the exit set, floor, clearance, and solve policy.
+3. **Set the seed.** Use the pre-registered seed list (1001–1010). The runner resets and reseeds before every cell.
+4. **Set the condition.** For C0, leave the optimizer off. For C1–C9, enable the optimizer, select the condition, balanced mode, cohort size 4 m, max cohorts 60, 2000 ms budget, and the scenario's solve policy. In S1/S2, set `solve_mode = single` and `first_solve_delay = 0`; the runner requests the first solve at run start and disables queue, spawn, environment, and periodic triggers.
+5. **Start recording and run.** Start the run, let it reach completion or the pre-registered horizon, then stop/reset. A run that does not evacuate every spawned agent is marked incomplete; it is not treated as a fast run.
+6. **Label and export.** The runner writes the cell id (`scenario|condition|seed|repeat`) and exports the summary, per-agent records, per-exit records, optimizer solves, convergence trace, routes, and data dictionary.
 7. **Repeat.** Run every condition with every seed. Do not skip a condition because it performs poorly.
-8. **Repeat a subset for reliability.** Run C0, C1, and C5 three times with the same seed (for example, 1001). C0's repeats estimate the combined choice-noise and scheduling variation of the behavioural baseline; C1 and C5 estimate scheduling variation for deterministic and search-based conditions.
-9. **Validate the run.** Check the manifest for the seed, layout, exit configuration, navigation/flow-field setting, objective weights, cohort settings, budget, and optimizer configuration. Reject any run with a changed map, a different objective, or a different service rate.
+8. **Repeat a subset for reliability.** Run C0, C1, and C5 three times with the same seed (for example, 1001) using the repeat manifest. C0's repeats estimate the combined choice-noise and scheduling variation of the behavioural baseline; C1 and C5 estimate scheduling variation for deterministic and search-based conditions.
+9. **Run the sensitivity check.** Run C5–C7 with a 250 ms budget using the sensitivity manifest; report the result separately.
+10. **Validate the run.** Check the manifest for the seed, layout signature, exit configuration, navigation/flow-field setting, objective weights, cohort settings, budget, solve mode, first-solve delay, hysteresis, spawn clearance, pre-movement distribution, and optimizer configuration. Reject any run with a changed map, a different objective, a different solve policy, or a different service rate.
 
-**Run horizon, completion, and incomplete runs.** The horizon is 300 simulation seconds. A run is **complete** when every spawned agent has an evacuation record. A run is **incomplete** when at least one spawned agent lacks an evacuation record at the horizon; it is retained in the descriptive table and is not treated as a fast run. The primary complete-case test uses complete runs only. A sensitivity analysis assigns the horizon as the completion time for incomplete runs and includes them; if the conclusion changes, both results are reported. Individual evacuation times are not imputed. A run aborted by a software error is excluded and logged separately; it is not counted as an incomplete evacuation.
+**Run horizon, completion, and incomplete runs.** The horizon is 300 simulation seconds for S1/S2/S4 and 360 s for S3. A run is **complete** when every spawned agent has an evacuation record and no spawned agent died. A run is **incomplete** when at least one spawned agent lacks an evacuation record or died before admission at the horizon; it is retained in the descriptive table and is not treated as a fast run. The primary complete-case test uses complete runs only. A sensitivity analysis assigns the horizon as the completion time for incomplete runs and includes them; if the conclusion changes, both results are reported. Individual evacuation times are not imputed. A run aborted by a software error is excluded and logged separately; it is not counted as an incomplete evacuation.
 
 ### **3.9 Measurement Definitions** [BLUEPRINT]
 
@@ -543,22 +593,27 @@ Justification for 300 agents in S1/S2: the one-shot population tool enforces a 1
 |---|---|---|---|
 | Total evacuation completion time | Last recorded admission minus run start; 0 if nobody evacuated, treated as missing/incomplete, not as fast | s | `summary.total_evacuation_time` |
 | Individual evacuation time | Spawn to admission for an evacuated agent; includes pre-movement | s | `evacuation.evacuation_time` |
-| Average / median / P95 / maximum | Summary statistics over evacuated agents; report the evacuated count | s | `summary` fields |
+| Average / median / P95 / maximum | Summary statistics over evacuated agents; P95 uses the nearest-rank method; report the evacuated count | s | `summary` fields |
 | Exit distribution | Accepted count and share per exit; assigned count at end | agents; % | exit rows and summary |
-| Local density | Same-floor agents within 1.4 m divided by π(1.4)² | agents/m² | per-agent density |
+| Local density | Same-floor agents within 1.4 m, **including the agent itself**, divided by π(1.4)² | agents/m² | per-agent density |
 | Peak density | Maximum local density over all agents and samples | agents/m² | `summary.global_max_density` |
+| Peak density time | Run-relative time of the peak sample; absolute time also exported | s | `summary.peak_density_time` |
 | Time-weighted mean density | Time-weighted mean of the per-sample mean local density | agents/m² | `summary.global_average_density` |
 | Queue length | Agents waiting at an exit | agents | exit current/peak queue |
 | Queue waiting time | Enqueue to service start for admitted agents; rejected agents counted separately | s | exit average/max wait |
-| Utilisation | Admission rate divided by configured service rate; undefined when rate = 0 | ratio / % | exit row |
-| Contact force | Soft-body force in newtons; report peak, loaded P99, and exposure above 2 kN and 3 kN | N; agent-s | contact statistics |
-| Route changes / switches | Number of route assignments and destination switches per agent | count | agent row, summary |
+| Utilisation | Admissions per second over the run divided by the configured service rate; undefined when rate = 0 | ratio / % | exit row |
+| Contact force | Soft-body force in newtons; report peak, loaded P99 (non-zero contact samples), and exposure above 2 kN and 3 kN | N; agent-s | contact statistics |
+| Route changes / switches | Number of route assignments and destination switches per agent; the initial assignment counts as a change | count | agent row, summary |
 | Solver time | `computation_time_ms` for the solve only | ms | optimizer result |
 | Pipeline time | Snapshot capture + solve + apply, measured at the bridge | ms | optimizer event `total_usec` |
 | Cumulative solver time | Sum over all solves in a run | ms | optimizer events |
-| Predicted completion time | Optimizer's FIFO/makespan estimate for the accepted assignment | s | optimizer result |
-| Prediction error | Measured total minus predicted; also absolute and percentage error | s; % | derived |
-| Run consistency | Across-seed coefficient of variation with 95% CI; same-seed absolute difference and ICC(2,1) | - | derived |
+| Predicted remaining time | Optimizer's FIFO/makespan estimate from the solve to completion; does not include pre-movement | s | `estimated_completion_time` |
+| Predicted completion (from start) | First accepted solve time plus predicted remaining time | s | derived |
+| Prediction error | Measured total minus predicted completion from start; the remaining-time error is also reported | s; % | derived |
+| Coverage | Assigned fraction, adopted agents, logit fallback, commitment-skipped, hysteresis-held, first/last assignment | agents; fraction; s | `summary.coverage` |
+| Solve count | Number of optimizer solves, including rejected and unchanged solves | count | `summary.optimizer` |
+| Run consistency | Across-seed CV with 95% bootstrap CI; same-seed absolute difference and ICC(2,1) | - | derived |
+| Complete run | Every spawned agent has an evacuation record and no spawned agent died | bool | summary |
 
 Two limitations must remain explicit: service rate is a modelled admission policy, not door geometry; and contact force is a simulation diagnostic, not an injury measure.
 
@@ -566,7 +621,11 @@ Two limitations must remain explicit: service rate is a modelled admission polic
 
 Two scores are reported and never conflated.
 
-**Optimizer score.** The optimizer minimises *J* = *w<sub>T</sub>T* + *w<sub>D</sub>(D/N)* + *w<sub>Q</sub>(Q/N)* plus violation penalties. *T* is the predicted makespan; *D* and *Q* are predicted congestion and queue agent-seconds, divided by the number of assigned agents. The balanced preset is used for all conditions. The raw totals, the normalised terms, and the weights are recorded. A lower *J* means a better **predicted** assignment under the model, not a better evacuation.
+**Optimizer score.** The optimizer minimises
+
+`J = (w_T·T + w_D·(D/N) + w_Q·(Q/N)) / T_ref + 1,000,000·V + 10,000·M`
+
+where *T* is the predicted makespan, *D* and *Q* are predicted congestion and queue agent-seconds divided by the number of assigned agents *N*, *V* is the number of hard-constraint violations, *M* is the number of unassigned agents, and *T_ref* is a reference-time divisor (1.0 when unset). The balanced preset is used for all conditions: *w<sub>T</sub>* = 1.0, *w<sub>D</sub>* = 0.4, *w<sub>Q</sub>* = 0.3. The raw totals, normalised terms, weights, violations, and missing count are recorded. A lower *J* means a better **predicted** assignment under the model, not a better evacuation.
 
 **Measured score.** The primary measured score is total evacuation completion time. Secondary measured scores are the outcomes in Table 8. The measured score is what the inferential analysis compares.
 
@@ -574,29 +633,29 @@ Two scores are reported and never conflated.
 
 ### **3.11 Predicted-versus-Measured Analysis** [BLUEPRINT]
 
-For each condition and scenario, compute:
+For each condition and scenario, compute both a from-start and a remaining-time comparison:
 
-- bias = mean(measured − predicted);
-- MAE and RMSE;
-- MAPE where the measured value is non-zero;
-- Pearson and Spearman correlations across seeds;
-- a Bland–Altman summary (bias and limits of agreement).
+- **From-start:** `prediction_error = measured total − (first accepted solve time + predicted remaining)`.
+- **Remaining at each solve:** `remaining_error = (measured total − solve time) − predicted remaining`. For a single first solve the two are algebraically the same; the per-solve rows show how the comparison changes when S3/S4 re-solve.
+- **Bias** = mean error; **MAE** and **RMSE**; **MAPE** where measured is non-zero; Pearson and Spearman correlations across seeds; a Bland–Altman summary (bias and limits of agreement) (Bland & Altman, 1986).
+- Report the first-solve, last-solve, and per-solve errors separately for S3/S4, where the plan changes during the run. The headline comparison uses the first accepted solve; it is not a mixture of later solves.
+- State that the optimizer's estimate excludes pre-movement and starts from the solve's positions; the from-start form adds the solve time but not the pre-movement delay. The measured total includes pre-movement, so part of a positive error is a known model omission, not necessarily a ranking error.
 
-Report the error by condition. A method that lowers predicted cost while increasing measured time is a substantive finding, not a nuisance.
+Report the error by condition and scenario. A method that lowers predicted cost while increasing measured time is a substantive finding, not a nuisance.
 
 ### **3.12 Treatment of Data** [BLUEPRINT]
 
 1. **Unit of analysis and design.** One simulation run is one observation. Each primary scenario is analysed separately because S1 and S2 use different service rates; pooling them would confound scenario with condition. Within each scenario, the design is a one-factor repeated-measures design: condition (ten levels) is within-subject and seed (ten levels) is the blocking/repeated unit. The primary test is run separately for S1 and S2. A pooled model with scenario as an additional within factor may be reported as a secondary descriptive check, but it is not the primary test.
 2. **Descriptive statistics.** For every condition and scenario: n, mean, standard deviation, median, interquartile range, minimum, maximum, and 95% confidence interval. Report the number of complete and incomplete runs and the number of non-evacuated agents.
-3. **Assumption checks and decision rule.** Inspect distributions and outliers. Use Shapiro–Wilk on the residuals and Mauchly's test for sphericity. If both assumptions are acceptable, use a one-way repeated-measures ANOVA with seed as the subject and Greenhouse–Geisser correction when sphericity is violated. Otherwise use the Friedman test. This rule is fixed before the data are analysed; the test is not chosen after seeing the p-value.
+3. **Assumption checks and decision rule.** Inspect distributions and outliers. Use Shapiro–Wilk on the residuals and Mauchly's test for sphericity. Shapiro–Wilk has low power at n = 10, so a non-significant result is not proof of normality; when in doubt, the Friedman test is the default (Friedman, 1937). If both assumptions are acceptable, use a one-way repeated-measures ANOVA with seed as the subject and Greenhouse–Geisser correction when sphericity is violated (Greenhouse & Geisser, 1959). Otherwise use the Friedman test. This rule is fixed before the data are analysed; the test is not chosen after seeing the p-value.
 4. **Primary test and effect size.** Report the test statistic, degrees of freedom, p-value, and effect size: partial η² for the ANOVA or Kendall's W for Friedman, with a 95% confidence interval where the method supports one.
-5. **Post-hoc comparisons.** There are 45 pairwise comparisons per scenario among ten conditions. Use Wilcoxon signed-rank tests with Holm–Bonferroni correction, or paired t-tests with Holm correction if the normality assumption holds. Report the raw mean difference in seconds, the percentage difference, the 95% confidence interval (or Hodges–Lehmann estimate for the median difference), the adjusted p-value, and a rank-biserial or Cohen's *d*<sub>z</sub> effect size. The family-wise alpha is .05, two-sided.
+5. **Post-hoc comparisons.** The pre-specified family is nine comparisons per scenario: each C1-C9 condition against C0, the system's default behaviour. Use Wilcoxon signed-rank tests (Wilcoxon, 1945) with Holm correction (Holm, 1979), or paired t-tests with Holm correction if the normality assumption holds. Report the raw mean difference in seconds, the percentage difference, the 95% confidence interval (or Hodges–Lehmann estimate for the median difference), the adjusted p-value, and a rank-biserial or Cohen's *d*<sub>z</sub> effect size. The family-wise alpha is .05, two-sided. **The full set of 45 pairwise comparisons is exploratory only**, because with ten seeds the smallest exact two-sided Wilcoxon p is 0.00195 while the smallest Holm threshold for 45 tests is 0.00111; a perfect separation cannot survive that correction. The nine-test C0 family has a threshold of 0.00556 and is attainable. The exact minimum p and the chosen family are stated before data collection.
 6. **Secondary outcomes.** Use the same procedure within each outcome family (time distribution, exit distribution, density, queue, contact, computation, prediction error), label the results exploratory, and apply Holm correction within the family. Do not claim confirmatory significance for a secondary outcome.
-7. **Consistency and stability.** Define the across-seed stability statistic as the coefficient of variation of total evacuation time (SD/mean) with its 95% confidence interval. For same-seed repeats, report the absolute differences and the ICC(2,1) absolute-agreement coefficient. A condition is described as "stable" only if its CV is below 10% and every run in the condition is complete; this threshold is a descriptive convention, not a significance test. C0's variation combines choice noise with scheduling noise and is reported separately from C1–C9.
-8. **Missing data and incomplete runs.** Do not impute individual evacuation times. The primary complete-case test uses complete runs only. A sensitivity analysis assigns the horizon (300 s) as the completion time for incomplete runs and includes them; if the conclusion changes, both results are reported. A run aborted by a software error is excluded and logged; it is not treated as an incomplete evacuation.
+7. **Consistency and stability.** Define the across-seed stability statistic as the coefficient of variation of total evacuation time (SD/mean) with a bootstrap 95% confidence interval (2,000 resamples). For same-seed repeats, report the absolute differences and the ICC(2,1) two-way random, absolute-agreement, single-measures coefficient (Shrout & Fleiss, 1979). A condition is described as "stable" only if its CV is below 10% and every run in the condition is complete; this threshold is a descriptive convention, not a significance test. C0's variation combines choice noise with scheduling noise and is reported separately from C1–C9.
+8. **Missing data and incomplete runs.** Do not impute individual evacuation times. The primary complete-case test uses complete runs only. A sensitivity analysis assigns the horizon (300 s for S1/S2/S4, 360 s for S3) as the completion time for incomplete runs and includes them; if the conclusion changes, both results are reported. A run aborted by a software error is excluded and logged; it is not treated as an incomplete evacuation.
 9. **Software and reproducibility.** Record the analysis software and versions; keep the extraction script and the exported tables with the manuscript. Report exact p-values, not only significance stars, and report all conditions, including those that perform poorly.
 
-**Sensitivity.** Ten seeds per condition is a small repeated-measures design. The study does not claim a priori statistical power. After the pilot, the observed standard deviation will be used to report the minimum detectable difference at α = .05 and power = .80 as a descriptive sensitivity check, so readers can judge precision. A non-significant result is reported as inconclusive, not as evidence of equivalence.
+**Sensitivity.** Ten seeds per condition is a small repeated-measures design. The study does not claim a priori statistical power. After the pilot, the observed paired-difference standard deviation will be used to report the minimum detectable difference for a paired t-test at α = .05 (two-sided) and power = .80: `MDE = (t_crit + t_power) · SD_diff / √n`. The Wilcoxon minimum attainable p is reported alongside it. A non-significant result is reported as inconclusive, not as evidence of equivalence.
 
 No statistical significance is claimed from a single run. No "best run" is reported as the condition's result.
 
@@ -629,7 +688,7 @@ The fixed crowd parameters are: *A* = 2000 N, *B* = 0.08 m, *λ* = 0.35, *k* = 1
 
 #### **3.13.2 Desired Speed, Pre-Movement, and Baseline Exit Choice**
 
-Desired speed is sampled once per agent from a truncated normal distribution with mean 1.34 m/s and standard deviation 0.26 m/s, clamped to 0.6–2.2 m/s (Weidmann, 1993). Pre-movement delay is lognormal with a configurable arithmetic mean (6.0 s default; 2.0 s in the test scenario), shape 0.7, and a 45 s truncation. These are literature-based priors, not a calibration to a specific building.
+Desired speed is sampled once per agent from a truncated normal distribution with mean 1.34 m/s and standard deviation 0.26 m/s, clamped to 0.6-2.2 m/s (Weidmann, 1993). Pre-movement delay is lognormal with a configurable arithmetic mean (6.0 s in all experiment scenarios; 45 s truncation) and shape 0.7. These are literature-based priors, not a calibration to a specific building.
 
 When the optimizer is off, exit choice is a multinomial logit draw over
 
@@ -637,7 +696,7 @@ When the optimizer is off, exit choice is a multinomial logit draw over
 U_j = -0.012 d_j - 3.0 rho_j + 1.5 visible_j + familiarity_j
 ```
 
-where *d<sub>j</sub>* is the baked route length (or 1.2 × straight-line distance when no cost field exists), *ρ<sub>j</sub>* is local density at the exit within 2.0 m, *visible<sub>j</sub>* is a line-of-sight test, and *familiarity<sub>j</sub>* is a stable per-agent, per-exit value. The temperature is 0.35. An assigned agent bypasses this draw until the assignment is cleared by rejection, path failure, exit unavailability, admission, or a mode change.
+where *d<sub>j</sub>* is the baked route length (or 1.2 × straight-line distance when no cost field exists), *ρ<sub>j</sub>* is local density at the exit within 2.0 m, *visible<sub>j</sub>* is a line-of-sight test, and *familiarity<sub>j</sub>* is a stable per-agent, per-exit value in [0, 0.8]. The temperature is 0.35. An assigned agent bypasses this draw until the assignment is cleared by rejection, path failure, exit unavailability, admission, or a mode change.
 
 #### **3.13.3 Navigation**
 
@@ -650,10 +709,12 @@ A reactive congestion heat is maintained from agents' stuck reports. Heat decays
 The implementation groups agents into spatial cohorts at a 4 m bucket edge, with a default cap of 60 cohorts. Per-agent enumeration would be *E<sup>N</sup>*; the cohort search is much smaller. The objective is
 
 ```
-J = w_T T + w_D (D/N) + w_Q (Q/N) + violation penalties
+J = (w_T T + w_D (D/N) + w_Q (Q/N)) / T_ref
+    + violation_penalty * violations
+    + missing_agent_penalty * missing_agents
 ```
 
-where *T* is the predicted makespan in seconds, *D* is predicted corridor congestion delay in agent-seconds, *Q* is predicted exit waiting in agent-seconds, and *N* is the number of assigned agents. *D* and *Q* are divided by *N* so that per-agent seconds are comparable to the makespan. The balanced preset used in all optimized conditions is *w<sub>T</sub>* = 1.0, *w<sub>D</sub>* = 0.4, *w<sub>Q</sub>* = 0.3. Contact-force, route-switching, and hazard terms are not implemented; the "safety" and "disruption" presets reweight only the three implemented terms.
+where *T* is the predicted makespan in seconds, *D* is predicted corridor congestion delay in agent-seconds, *Q* is predicted exit waiting in agent-seconds, and *N* is the number of assigned agents. *D* and *Q* are divided by *N* so that per-agent seconds are comparable to the makespan. *T_ref* is 1.0 when unset; the violation penalty is 1,000,000 and the missing-agent penalty is 10,000. The balanced preset used in all optimized conditions is *w<sub>T</sub>* = 1.0, *w<sub>D</sub>* = 0.4, *w<sub>Q</sub>* = 0.3. Contact-force, route-switching, and hazard terms are not implemented; the "safety" and "disruption" presets reweight only the three implemented terms.
 
 Exhaustive search is exact for small cohort counts. The two flow models are relaxations: a cohort may split between exits, and the result is rounded to the exit with the largest flow for that cohort, with travel time as the tie-break. The flow models are seeded with the congestion-aware greedy assignment, run a congestion-repricing pass from the rounded assignment, and return the better of the flow result and the seed. The split count, flow cost, seed cost, and kept-seed flag are recorded.
 
@@ -665,13 +726,15 @@ For each cell crossed by a candidate route, lane width is a heuristic count of o
 
 Each exit is a trigger cylinder (1 m radius, 2 m tall). With `exit_service_rate = 0`, admission is unlimited and the queue term is zero. With a finite rate *r*, arrivals enter a FIFO queue and are admitted one every 1/*r* simulation seconds; predicted completion is `max(arrival_i, completion_{i-1} + 1/r)`. A queue limit can reject over-limit arrivals, but it is modelled as a steep penalty rather than a hard constraint because a large crowd can make a hard limit infeasible. Receiving capacity binds only when evacuated agents are retained; it is therefore non-binding in the default configuration and is not a door width.
 
+**Re-solve policy.** A single-solve run disables all re-solve triggers after the first accepted assignment. A continuous run polls queue growth, pending spawns, the environment version, and the exit signature, and also uses the 15 s periodic interval. A 4 m commitment radius prevents late reroutes at the doorway, a 2 s minimum gap prevents back-to-back solves, and the hysteresis rule replaces an existing assignment only when the new estimated cost improves by at least 0.10 (unless the environment changed or the old exit is unavailable). The export records the solve mode, changed/unchanged/held counts, and the first and last assignment times.
+
 #### **3.13.7 Settings Held Constant**
 
-The experiment fixes the 30 Hz physics tick, the crowd parameters above, the desired-speed and pre-movement distributions, the navigation weights and flow-field setting, the objective weights, the 4 m cohort size, the 60-cohort cap, the 0.25 s recording interval, and the 2000 ms search budget for C5–C7. Scenario-specific values (agent count, exits, service rates) are declared in Table 7. Any deviation is recorded in the run manifest and invalidates the run.
+The experiment fixes the 30 Hz physics tick, the crowd parameters above, the desired-speed and pre-movement distributions (6.0 s mean), the navigation weights and flow-field setting, the objective weights, the 4 m cohort size, the 60-cohort cap, the 0.25 s recording interval, the 2000 ms search budget for C5-C7, the 1.0 m spawn clearance, the solve mode (single for S1/S2; continuous for S3/S4), the first-solve delay (0 s for S1/S2, 1 s for S4, spawn-complete for S3), the 15 s re-solve interval, and the 0.10 hysteresis ratio. Each fixture uses a fresh isolated navigation grid, not the terrain of whichever save is open. Scenario-specific values (agent count, floor size, exits, service rates) are declared in Table 7. Any deviation is recorded in the run manifest and invalidates the run.
 
 ### **3.14 Verification, Reliability, and Validity** [BLUEPRINT]
 
-**Software verification.** The implementation is checked by headless harnesses covering cohort construction, the objective, the FIFO queue model, congestion prediction, reachability, determinism, exactness on small instances, all algorithm registrations, application and recording, demo restore, and a 600-agent scale test. The exact-search reference is used to confirm that no heuristic returns a better-than-exact cost on small instances, and that ACO/PSO/flow never return worse than their own seed or the nearest-exit guard. These checks establish that the code behaves as specified; they do not establish real-world validity.
+**Software verification.** The implementation is checked by headless harnesses covering cohort construction, the objective, the FIFO queue model, congestion prediction, reachability, determinism, exactness on small instances, all algorithm registrations, application and recording, demo restore, and a 600-agent scale test. The experiment harness is additionally checked for fixture capacity (a 300-agent primary fixture and a 600-agent scale fixture), fresh-grid isolation, per-scenario condition subsets, single-solve enforcement, run-relative time fields, aligned prediction export, tidy tables, and resume behaviour. The exact-search reference is used to confirm that no heuristic returns a better-than-exact cost on small instances, and that ACO/PSO/flow never return worse than their own seed or the nearest-exit guard. These checks establish that the code behaves as specified; they do not establish real-world validity.
 
 **Internal consistency.** Same-seed repeats and across-seed repetitions quantify scheduling and seed variability. The study reports both rather than claiming bit-exact replay.
 
@@ -712,19 +775,27 @@ The final chapter must contain, at minimum:
 
 | Comparison | Test | Statistic | df | p | Effect size | Decision on H₀ |
 |---|---|---|---|---|---|---|
-| S1 and S2 separately: ten conditions, total time | Friedman or repeated-measures ANOVA | | | | | |
+| S1: ten conditions, total time | Friedman or repeated-measures ANOVA | | | | | |
+| S2: ten conditions, total time | Friedman or repeated-measures ANOVA | | | | | |
 
-**Table 11. Post-hoc differences from the best-performing condition**
+**Table 11. Pre-specified post-hoc differences from C0**
 
 | Condition | Mean difference (s) | % difference | 95% CI | Adjusted p | Effect size |
 |---|---:|---:|---|---:|---:|
-| | | | | | |
+| C1–C9 versus C0 | | | | | |
 
-**Table 12. Prediction error by condition**
+The full 45-pairwise set is reported separately as exploratory. It is not used for confirmatory claims.
 
-| Condition | Predicted mean (s) | Measured mean (s) | Bias (s) | MAE (s) | RMSE (s) | MAPE (%) | Correlation |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| | | | | | | | |
+**Table 12. Prediction error by condition and scenario**
+
+| Scenario | Condition | n | Predicted completion (s) | Measured total (s) | Bias (s) | MAE (s) | RMSE (s) | MAPE (%) | Correlation |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| | | | | | | | | | |
+
+**Table 13. Coverage and solve count (S3/S4)**
+
+| Scenario | Condition | Assigned fraction | Adopted | Logit fallback | Commitment skipped | Hysteresis held | Solves | First / last assignment (s) |
+|---|---|---:|---:|---:|---:|---:|---:|---|
 
 **Figures required.** Box or violin plots of total time by condition; survival/arrival curves; exit-share stacked bars; density and queue time series; predicted-versus-measured scatter with the identity line; Bland–Altman plot; convergence curves for local search, ACO, and PSO; screenshots of the assignment overlay from the live simulation, the Demo Player, and the Demo Comparer.
 
@@ -741,12 +812,15 @@ The discussion must answer, in this order:
 7. Did the scale replication reproduce the direction of the S1/S2 results?
 8. Did re-solving after an exit was disabled reduce the disruption's effect, and did assignment churn increase?
 9. Which differences are statistically supported, which are only descriptive, and which are inconclusive because of seed count or variance?
+10. Did the aligned predicted-versus-measured error correlate with measured benefit, or did a method lower its own objective while worsening the evacuation?
+11. Did single-solve enforcement hold (`solver_solves = 1` in S1/S2), and did any forced reroute or displacement occur before the first assignment?
+12. Did the S3 concurrent population reach 600, or only the total spawned, and did hysteresis or adoption reduce churn?
 
 The discussion must not treat a non-significant difference as proof of equivalence, and must not generalise beyond the implemented conditions.
 
 ### **4.3 Limitations of the Results** [BLUEPRINT]
 
-Report, at minimum: number of seeds and the descriptive minimum detectable difference; incomplete runs; same-seed scheduling variance; C0 choice-noise variance; single objective preset; exit-only decision space; finite service rates as a model; cohort granularity; one implementation per algorithm; one map family; absence of empirical validation; and hardware dependence of computational times.
+Report, at minimum: number of seeds and the descriptive minimum detectable difference; the exact Wilcoxon minimum p and the nine-test family; incomplete runs; same-seed scheduling variance; C0 choice-noise variance; single objective preset; exit-only decision space; finite service rates as a model; initial population/clearance and fixture dimensions; cohort granularity; one implementation per algorithm; one map family; absence of empirical validation; aligned prediction error (solve-time and pre-movement); and hardware dependence of computational times.
 
 ---
 
@@ -763,6 +837,13 @@ Report, at minimum: number of seeds and the descriptive minimum detectable diffe
 7. **Add hazard coupling only after the assignment loop is validated.** The simulator has separate gas/smoke/heat systems, but they are not in the optimizer's cost model; coupling them is future work.
 8. **Automate the experiment.** A batch runner, a tidy export, and an analysis script are required to make a ten-condition, ten-seed study reproducible. These are engineering prerequisites, not optional conveniences.
 9. **Validate externally when possible.** A bottleneck or door-flow calibration against published specific-flow data would strengthen the model; without it, keep the claims simulation-relative.
+10. **Pre-register the comparison family and the data freeze.** State the nine C0 contrasts, the seed list, the MDE method, and the dataset hash before analysis; report all deviations.
+11. **Archive the design and data.** Keep the manifest, tidy tables, analysis script, and build/hardware fingerprint with the manuscript so the comparison can be reproduced.
+12. **Report coverage and solve count.** In any re-solve condition, report what fraction of agents were actually governed by the optimizer and how many solves occurred; otherwise the treatment is not auditable.
+
+### **Data Availability** [REVISED]
+
+The experiment manifest, scenario fixtures, tidy exports (`runs.csv`, `agents.csv`, `exits.csv`, `solves.csv`, `convergence.csv`, `routes.csv`), analysis script, and build/hardware fingerprint will be archived with the manuscript. The analysis will use the frozen export hash stated in the final report. Raw `recording.jsonl` files are retained for audit; if storage requires a subset, the retention rule is stated in the report. The dataset contains simulated agents only and no personal data.
 
 ---
 
@@ -771,6 +852,8 @@ Report, at minimum: number of seeds and the descriptive minimum detectable diffe
 Abdelghany, A. F., Abdelghany, K. F., Mahmassani, H. S., & Alhalabi, W. S. (2014). Modeling framework for optimal evacuation of large-scale crowded pedestrian facilities. *European Journal of Operational Research, 237*(3), 1105–1118. https://doi.org/10.1016/j.ejor.2014.02.054
 
 Ahuja, R. K., Magnanti, T. L., & Orlin, J. B. (1993). *Network flows: Theory, algorithms, and applications*. Prentice Hall.
+
+Bland, J. M., & Altman, D. G. (1986). Statistical methods for assessing agreement between two methods of clinical measurement. *The Lancet, 327*(8476), 307–310. https://doi.org/10.1016/S0140-6736(86)90837-8
 
 Chen, X. W., & Zhan, F. B. (2008). Agent-based modelling and simulation of urban evacuation: Relative effectiveness of simultaneous and staged evacuation strategies. *Journal of the Operational Research Society, 59*(1), 25–33. https://doi.org/10.1057/palgrave.jors.2602321
 
@@ -786,7 +869,11 @@ Duives, D. C., Daamen, W., & Hoogendoorn, S. P. (2013). State-of-the-art crowd m
 
 Fu, Y., Shi, W., Zeng, Y., Zhang, H., Liu, X., & Liu, Y. (2021). Simulation study on pedestrian evacuation optimization in a multi-exit building. *Journal of Physics: Conference Series, 1780*(1), Article 012024. https://doi.org/10.1088/1742-6596/1780/1/012024
 
+Friedman, M. (1937). The use of ranks to avoid the assumption of normality implicit in the analysis of variance. *Journal of the American Statistical Association, 32*(200), 675–701. https://doi.org/10.1080/01621459.1937.10503522
+
 Godot Engine. (2026). *Godot Engine* (Version 4.7.2) [Computer software]. https://godotengine.org
+
+Greenhouse, S. W., & Geisser, S. (1959). On methods in the analysis of profile data. *Psychometrika, 24*(2), 95–112. https://doi.org/10.1007/BF02289823
 
 Guo, R.-Y. (2018). Potential-based dynamic pedestrian flow assignment. *Transportation Research Part C: Emerging Technologies, 91*, 263–275. https://doi.org/10.1016/j.trc.2018.04.011
 
@@ -802,11 +889,19 @@ Helbing, D., Farkas, I., & Vicsek, T. (2000). Simulating dynamical features of e
 
 Helbing, D., & Molnár, P. (1995). Social force model for pedestrian dynamics. *Physical Review E, 51*(5), 4282–4286. https://doi.org/10.1103/PhysRevE.51.4282
 
+Holm, S. (1979). A simple sequentially rejective multiple test procedure. *Scandinavian Journal of Statistics, 6*(2), 65–70.
+
+Hoppe, B., & Tardos, É. (2000). The quickest transshipment problem. *Mathematics of Operations Research, 25*(1), 36–62. https://doi.org/10.1287/moor.25.1.36.15211
+
+Hoos, H. H., & Stützle, T. (2004). *Stochastic local search: Foundations and applications*. Morgan Kaufmann.
+
 Hoogendoorn, S. P., & Daamen, W. (2005). Pedestrian behavior at bottlenecks. *Transportation Science, 39*(2), 147–159. https://doi.org/10.1287/trsc.1040.0102
 
 Ishida, T., & Miki, H. (2026). Development of an evacuation route optimization method in anticipation of natural disasters. In L. Barolli, E. G. M. Petrakis, & F. Hussain (Eds.), *Advances in Internet, Data & Web Technologies* (Lecture Notes on Data Engineering and Communications Technologies, Vol. 290, pp. 231–240). Springer. https://doi.org/10.1007/978-3-032-22795-9_21
 
 Kennedy, J., & Eberhart, R. (1995). Particle swarm optimization. In *Proceedings of ICNN'95 — International Conference on Neural Networks* (Vol. 4, pp. 1942–1948). IEEE. https://doi.org/10.1109/ICNN.1995.488968
+
+Kendall, D. G. (1953). Stochastic processes occurring in the theory of queues and their analysis by the method of the imbedded Markov chain. *The Annals of Mathematical Statistics, 24*(3), 338–354. https://doi.org/10.1214/aoms/1177728975
 
 Koo, J., Kim, Y. S., Kim, B.-I., & Christensen, K. (2013). A comparative study of evacuation strategies for people with disabilities in high-rise building evacuation. *Expert Systems with Applications, 40*(2), 408–417. https://doi.org/10.1016/j.eswa.2012.07.017
 
@@ -822,6 +917,8 @@ Senanayake, G., Kieu, M., Zou, Y., & Dirks, K. N. (2024). Agent-based simulation
 
 Seyfried, A., Steffen, B., Klingsch, W., & Boltes, M. (2005). The fundamental diagram of pedestrian movement revisited. *Journal of Statistical Mechanics: Theory and Experiment, 2005*(10), Article P10002. https://doi.org/10.1088/1742-5468/2005/10/P10002
 
+Shrout, P. E., & Fleiss, J. L. (1979). Intraclass correlations: Uses in assessing rater reliability. *Psychological Bulletin, 86*(2), 420–428. https://doi.org/10.1037/0033-2909.86.2.420
+
 Smažinka, D., Kavan, Š., Hrinko, M., Stýblová, E., & Ščurek, R. (2026). State-of-the-art review of evacuation simulation tools: Approaches, benefits and challenges. *International Journal of Safety and Security Engineering, 16*(3), 569–579. https://doi.org/10.18280/ijsse.160310
 
 Song, X., Sun, J., Xie, H., Li, Q., Wang, Z., & Han, D. (2018). Characteristic time based social force model improvement and exit assignment strategy for pedestrian evacuation. *Physica A: Statistical Mechanics and its Applications, 505*, 530–548. https://doi.org/10.1016/j.physa.2018.03.085
@@ -831,6 +928,8 @@ Vanumu, L. D., Rao, K. R., & Tiwari, G. (2017). Fundamental diagrams of pedestri
 Vermuyten, H., Beliën, J., De Boeck, L., Reniers, G., & Wauters, T. (2016). A review of optimisation models for pedestrian evacuation and design problems. *Safety Science, 87*, 167–178. https://doi.org/10.1016/j.ssci.2016.04.001
 
 Weidmann, U. (1993). *Transporttechnik der Fussgänger* (Schriftenreihe des IVT 90). ETH Zürich.
+
+Wilcoxon, F. (1945). Individual comparisons by ranking methods. *Biometrics Bulletin, 1*(6), 80–83. https://doi.org/10.2307/3001968
 
 Wu, P., Wang, Y., Jiang, J., Wang, J., & Zhou, R. (2021). Evacuation optimization of a typical multi-exit subway station: Overall partition and local railing. *Simulation Modelling Practice and Theory, 115*, Article 102425. https://doi.org/10.1016/j.simpat.2021.102425
 
@@ -858,7 +957,10 @@ Zheng, X., Zhong, T., & Liu, M. (2009). Modeling crowd evacuation of a building 
 | 1.6 Objectives | **REVISED** | Aligned one-to-one with the research questions |
 | 1.7 Hypotheses | **REVISED** | Kept the total-time null/alternative; labelled secondary outcomes exploratory; pointed to the statistical model and the ten-seed caveat |
 | 1.8 Significance | **REVISED** | Narrowed claims; removed operational recommendations that the design cannot support |
-| Chapter 2 — RRL | **REVISED** | Reorganised into eight themes; added directly related indoor multi-exit assignment, bottleneck, fundamental-diagram, exit-choice, and evacuation-optimisation literature; added a scoped gap statement and a purposive-review caveat; corrected the Yang et al. author list |
+| 1.9 Definition of Terms | **NEW** | Operational definitions for assignment, cohort, navigation, predicted/measured time, prediction error, finite rate, density, contact exposure, run, repeat, and stability |
+| Abstract / keywords | **NEW** | Proposal-style abstract and keywords; no results are claimed |
+| Data availability | **NEW** | Archive plan for manifests, exports, analysis script, and build/hardware fingerprint |
+| Chapter 2 - RRL | **REVISED** | Reorganised into eight themes; added directly related indoor multi-exit assignment, bottleneck, fundamental-diagram, exit-choice, and evacuation-optimisation literature; added a scoped gap statement and a purposive-review caveat; corrected the Yang et al. author list |
 | Chapter 3 — Methodology | **BLUEPRINT** | Added §3.6.1 control-condition information sets, §3.6.2 the operational definition of the common budget, §3.6.3 flow rounding, §3.12 the primary statistical model and incomplete-run rule, and §3.13 the implementation specification; renumbered verification and ethics |
 | Chapter 4 — Results | **BLUEPRINT** | Removed sentence fragments; added the required tables, figures, discussion questions, and limitations. No results were invented |
 | Chapter 5 — Recommendations | **PROVISIONAL** | Added nine provisional recommendations grounded in the implemented system and the literature |
@@ -874,7 +976,7 @@ Zheng, X., Zhong, T., & Liu, M. (2009). Modeling crowd evacuation of a building 
 
 ## B.1 Corrections that change the study's claims
 
-1. **A\* was removed from the assignment comparison.** A\* is the navigation layer, not an assignment method. The previous text listed A\*, ACO, PSO, local search, and network flow as if they were comparable. Keeping A\* in that list would have made the comparison invalid. The revised condition list has ten assignment conditions (the unassisted baseline plus nine selectable methods); exhaustive search is a separate exact reference, and A\* and flow fields are held constant.
+1. **A\* was removed from the assignment comparison.** A\* is the navigation layer, not an assignment method. The previous text listed A\*, ACO, PSO, local search, and network flow as if they were comparable. Keeping A\* in that list would have made the comparison invalid. The revised condition list has ten assignment conditions (the unassisted baseline plus nine experimental methods); exhaustive search is a separate exact reference, and A\* and flow fields are held constant.
 2. **The algorithm list is now the implemented list.** The implemented selectable methods are nearest, equal split, capacity-aware greedy, congestion-aware greedy, exhaustive, local search, ACO, PSO, static minimum-cost flow, and time-expanded minimum-cost flow. "Flow assignment" is a helper for the flow models, not a separate method. Exhaustive search is an exact reference for small instances, not a main condition.
 3. **ACO and PSO are described as hybrids.** Both are seeded by a local search that starts from the congestion-aware greedy assignment; ACO also runs a final polish, and PSO's global best starts at the seed. The previous draft implied a pure metaheuristic comparison. The revised text requires seed cost and final cost to be reported separately.
 4. **The objective is stated exactly.** Only time, congestion, and queue terms are implemented; contact force, route switching, and hazard terms are not. The "safety" and "disruption" presets reweight the three implemented terms, so the study does not claim a safety-optimised or hazard-aware result.
@@ -923,7 +1025,21 @@ Zheng, X., Zhong, T., & Liu, M. (2009). Modeling crowd evacuation of a building 
 | Controls were not interpretable | C0, C1, and C2 are defined as distinct reference policies with different information sets; C0's choice-noise variation is separated from search variation | §3.6.1, §3.8, §3.12 |
 | Repeated seeds were over-interpreted | Stability is defined as across-seed CV with a 95% CI and same-seed ICC(2,1); the 10% “stable” threshold is descriptive; ten seeds is explicitly not a power calculation | §1.7, §3.12 |
 | Incomplete runs and censoring were ambiguous | Completion, incomplete runs, complete-case primary analysis, horizon-censored sensitivity analysis, and software-error exclusion are pre-specified | §3.8, §3.12 |
-| Primary statistical question was underspecified | The unit of analysis, separate-by-scenario repeated-measures design, assumption-check decision rule, primary test, 45 pairwise post-hoc comparisons, Holm correction, effect sizes, and alpha are specified | §3.12 |
+| Primary statistical question was underspecified | The unit of analysis, separate-by-scenario repeated-measures design, assumption-check decision rule, primary test, nine pre-specified C0 contrasts with Holm correction, the 45-pairwise exploratory set, effect sizes, and alpha are specified | §3.12 |
 | Literature gap was too broad | The review is labelled purposive, not systematic; the gap is limited to the studies reviewed; the study claims a comparison protocol, not priority | §2.8 |
 | Queue-aware claims could be inconsistent | Every primary scenario uses finite service rates; no primary run uses rate 0; a zero rate would make the queue term zero and the condition would not be called queue-aware | §1.4, §3.7 |
 | Chapter 2 lacked directly relevant literature | Added indoor multi-exit assignment, multi-exit building/subway, exit placement, dynamic flow assignment, guidance, bottleneck, fundamental-diagram, door-capacity, exit-choice, and optimisation-review sources | §2.2–2.6, Table 1, References |
+
+## B.6 Implementation update — 28 November 2026
+
+The following program and paper corrections were made after the 24 November revision:
+
+1. **Fixture capacity.** S1/S2/S4 use a 30 × 20 m fresh-grid fixture with 1.0 m spawn clearance (600 cells; 300 agents at 0.5 persons/m²). S3 uses 40 × 24 m (960 cells; 600 agents at 0.625 persons/m²). The fixture builder refuses a declared population above its computed capacity.
+2. **Isolated fixture grid.** The experiment builds a fresh navigation grid and hides the open save's grid; it does not clear or mutate the live terrain. Hazard/water systems are opt-in and outside the experiment.
+3. **Single-solve policy.** S1/S2 use `solve_mode = single`, which disables periodic, queue, spawn, environment, and exit triggers after the first accepted solve. S3/S4 use continuous re-solve at 15 s with 0.10 hysteresis.
+4. **Per-scenario conditions.** The manifest now gives S3 (C0, C1, C5, C9) and S4 (C0, C1, C4, C6) their own condition lists; the primary scenarios use all ten conditions. The dry run reports 280 cells before repeats.
+5. **Prediction alignment.** The export now records first-solve remaining, predicted completion from start, measured remaining, and aligned errors. The paper's sign convention is `measured − predicted`.
+6. **Run-relative time.** Peak-density time and first/last assignment times are exported run-relative, with absolute values retained as separate fields.
+7. **Pre-movement and first solve.** The experiment records a 6.0 s pre-movement mean; S1/S2 request the first solve at run start.
+8. **Analysis.** `experiments/analyze_export.py` now uses complete runs only, treats 0 as missing, reports per-condition/scenario descriptives, CV bootstrap intervals, ICC(2,1), aligned prediction error, nine C0 contrasts with Holm, effect sizes, and optional figures. The 45-pairwise set is exploratory.
+9. **Build field.** `config/version` is 0.1.0, so exported `build` is populated.

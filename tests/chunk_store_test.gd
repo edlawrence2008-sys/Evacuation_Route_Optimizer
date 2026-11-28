@@ -28,6 +28,7 @@ func _run() -> void:
 	_test_v2_round_trip()
 	_test_v1_migration()
 	_test_recipe_to_grid()
+	_test_streamed_navigation()
 	_test_file_store()
 	_test_memory()
 	_test_step_slabs_retrofit()
@@ -210,6 +211,44 @@ func _test_recipe_to_grid() -> void:
 		"recipe: reload is idempotent",
 		grid.get_chunk_cell_count(Vector2i(0, 0)) == 25,
 		str(grid.get_chunk_cell_count(Vector2i(0, 0)))
+	)
+
+	grid.free()
+
+
+func _test_streamed_navigation() -> void:
+	var grid: NavGridMap = _make_grid()
+	var chunk := Vector2i(0, 0)
+
+	for x in 16:
+		for z in 16:
+			_place(grid, Vector3i(x, 0, z), 1, 0, {})
+
+	grid.mark_chunk_clean(chunk)
+
+	var built: Array[Vector3i] = grid.build_chunk_navigation(chunk)
+	_expect(
+		"nav: chunk build returns its cells",
+		built.size() == 256,
+		str(built.size())
+	)
+	_expect("nav: chunk marked as navigable", grid.is_chunk_navigation_loaded(chunk))
+	var before: int = grid.get_nav_cells().size()
+	var data: Dictionary = grid.serialize_chunk(chunk)
+
+	grid.unload_chunk(chunk, false, true)
+	_expect(
+		"nav: unload clears the chunk flag",
+		not grid.is_chunk_navigation_loaded(chunk)
+	)
+	_expect("nav: unload removes its points", grid.get_nav_cells().is_empty())
+
+	grid.load_chunk(data, false, false)
+	grid.build_chunk_navigation(chunk)
+	_expect(
+		"nav: rebuild restores the points",
+		grid.get_nav_cells().size() == before,
+		"%d vs %d" % [grid.get_nav_cells().size(), before]
 	)
 
 	grid.free()

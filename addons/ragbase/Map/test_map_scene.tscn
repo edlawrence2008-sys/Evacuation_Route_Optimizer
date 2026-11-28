@@ -1,7 +1,7 @@
 [gd_scene format=3 uid="uid://cla33c2qqx78a"]
 
-[ext_resource type="Texture2D" uid="uid://nu6btp05qtin" path="res://Arts/godot-prototype-texture/PNG/grid_1024x1024/grid_black_1024x1024.png" id="1_1ow5t"]
-[ext_resource type="PackedScene" uid="uid://dah8vfgmj812f" path="res://scene/Active_Ragdoll.tscn" id="3_mwha2"]
+[ext_resource type="Texture2D" path="res://addons/ragbase/Arts/godot-prototype-texture/PNG/grid_1024x1024/grid_black_1024x1024.png" id="1_1ow5t"]
+[ext_resource type="PackedScene" path="res://addons/ragbase/scene/Active_Ragdoll.tscn" id="3_mwha2"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_6f4by"]
 sky_horizon_color = Color(0.662243, 0.671743, 0.686743, 1)

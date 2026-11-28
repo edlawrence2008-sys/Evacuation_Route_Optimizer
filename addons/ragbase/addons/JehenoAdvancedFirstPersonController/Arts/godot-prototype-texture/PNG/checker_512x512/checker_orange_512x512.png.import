@@ -11,7 +11,7 @@ metadata={
 
 [deps]
 
-source_file="res://addons/JehenoAdvancedFirstPersonController/Arts/godot-prototype-texture/PNG/checker_512x512/checker_orange_512x512.png"
+source_file="res://addons/ragbase/addons/JehenoAdvancedFirstPersonController/Arts/godot-prototype-texture/PNG/checker_512x512/checker_orange_512x512.png"
 dest_files=["res://.godot/imported/checker_orange_512x512.png-3e51ae0a296764f9b592ca38e250c2c6.s3tc.ctex"]
 
 [params]

@@ -18,6 +18,7 @@ const NOCLIP_MIN_MULT := 0.2
 const NOCLIP_MAX_MULT := 10.0
 const NOCLIP_HOLD_RESET_TIME := 0.4
 const MEMBER_SCENE := preload("res://scenes/npcs/Member.tscn")
+const CONSUL_GUIDE := preload("res://scenes/dialogue/consul_dialogue.tscn")
 
 # Tick row indices, mirrored from SimRecorder.AGENT_FIELDS. Keep in sync.
 const AGENT_STATUS := 1
@@ -120,12 +121,15 @@ var _started_t: float = 0.0
 ## The run header's absolute start time. Unlike `_started_t` (the first tick),
 ## this is the true run start used when replaying evacuation history.
 var _run_start_t: float = -1.0
+var _export_button: Button = null
+var _consul_guide: Node = null
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	set_process(false)
 	_build_ui()
+	_build_consul_guide()
 	_ui.visible = false
 
 
@@ -197,6 +201,9 @@ func play(demo_id: String) -> bool:
 	_playing = true
 	_play_button.text = "Pause"
 	set_process(true)
+
+	if _consul_guide != null:
+		_consul_guide.call_deferred("maybe_start_demo_help", "player")
 	return true
 
 
@@ -1699,6 +1706,10 @@ func _build_ui() -> void:
 	_state_label.add_theme_color_override("font_color", MUTED)
 	top_row.add_child(_state_label)
 
+	var ask_consul := _button("Ask Consul", _ask_consul)
+	ask_consul.tooltip_text = "Consul explains the timeline, inspector, overlay and export."
+	top_row.add_child(ask_consul)
+
 	var close_button := Button.new()
 	close_button.text = "Close"
 	close_button.pressed.connect(close)
@@ -1855,12 +1866,47 @@ func _build_ui() -> void:
 	var export_button := _button("Export Data", _on_export_pressed)
 	export_button.tooltip_text = "Write tidy CSV tables for this recording to user://exports."
 	controls.add_child(export_button)
+	_export_button = export_button
 
 	_timeline = HSlider.new()
 	_timeline.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_timeline.custom_minimum_size = Vector2(0, 20)
 	_timeline.value_changed.connect(_on_timeline_changed)
 	root.add_child(_timeline)
+
+
+func _build_consul_guide() -> void:
+	_consul_guide = CONSUL_GUIDE.instantiate()
+
+	if _consul_guide != null:
+		_consul_guide.name = "ConsulGuide"
+		_ui.add_child(_consul_guide)
+
+
+func _ask_consul() -> void:
+	if _consul_guide != null:
+		_consul_guide.call("start_demo_help", "player")
+
+
+func get_consul_target(target_name: String) -> Node:
+	match target_name:
+		"timeline":
+			return _timeline
+		"play":
+			return _play_button
+		"inspector":
+			return _inspector
+		"overlay":
+			return _plan_check
+		"export":
+			return _export_button
+		"metrics":
+			return _inspector
+		"differences":
+			return _event_log
+		"verdict":
+			return _state_label
+	return _ui
 
 
 func _style(color: Color) -> StyleBoxFlat:

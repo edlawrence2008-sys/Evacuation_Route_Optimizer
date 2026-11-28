@@ -30,6 +30,12 @@
 			"scene": "res://scenes/placeables/env/env_false_boid_perch.tscn",
 			"viewmodel": "scene"
 		},
+		"res://scenes/placeables/env/env_ragdoll.tscn": {
+			"icon": "res://resources/voxel_items/env_ragdoll.tres",
+			"mesh": "",
+			"scene": "res://scenes/placeables/env/env_ragdoll.tscn",
+			"viewmodel": "scene"
+		},
 		"res://scenes/placeables/env/env_statue.tscn": {
 			"icon": "res://resources/voxel_items/env_statue.tres",
 			"mesh": "",

@@ -1,5 +1,11 @@
 A simple and complete third person controller asset, made in Godot 4.
 
+> **This copy also contains a consolidated active-ragdoll NPC base in
+> [`npc/`](npc/README.md).** It combines this addon's rig and physical-bone
+> ragdoll with procedural `TwoBoneIK3D` / `LookAtModifier3D` IK, and replaces
+> the player controller with a wandering NPC controller. Open
+> `npc/npc_demo.tscn` to test it.
+
 ![preview.png](https://raw.githubusercontent.com/Jeh3no/Godot-Third-Person-Controller/refs/heads/main/addons/JehenoThirdPersonController/Arts/StoreImages/preview.png)
 
 

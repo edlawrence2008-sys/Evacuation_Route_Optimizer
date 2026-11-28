@@ -10,7 +10,7 @@ metadata={
 
 [deps]
 
-source_file="res://Arts/godot-prototype-texture/PNG/logo_512x512/logo_cyan_512x512.png"
+source_file="res://addons/ragbase/Arts/godot-prototype-texture/PNG/logo_512x512/logo_cyan_512x512.png"
 dest_files=["res://.godot/imported/logo_cyan_512x512.png-cc1659c4084d758da8f98cad104388a1.ctex"]
 
 [params]

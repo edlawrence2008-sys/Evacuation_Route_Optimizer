@@ -33,6 +33,7 @@ func _initialize() -> void:
 func _run() -> void:
 	print("=== sub-levels ===")
 	await _test_spawn_and_edit()
+	await _test_split_disconnected()
 	await _test_weld()
 	await _test_dock()
 	await _test_collision()
@@ -96,6 +97,42 @@ func _test_spawn_and_edit() -> void:
 	_free_all()
 
 
+func _test_split_disconnected() -> void:
+	_begin()
+	var body = _manager.spawn(
+		[
+			Vector3i(0, 4, 0),
+			Vector3i(1, 4, 0),
+			Vector3i(4, 4, 0),
+			Vector3i(5, 4, 0),
+		],
+		{
+			Vector3i(0, 4, 0): CONCRETE,
+			Vector3i(1, 4, 0): CONCRETE,
+			Vector3i(4, 4, 0): CONCRETE,
+			Vector3i(5, 4, 0): CONCRETE,
+		},
+		{}
+	)
+	_expect("split: body spawned", body != null)
+	if body == null:
+		_free_all()
+		return
+	_expect("split: body starts as four cells", body.cells.size() == 4)
+
+	var created: int = _manager.split_disconnected(body)
+	_expect("split: one disconnected island detached", created == 1, str(created))
+	_expect("split: source keeps anchored island", body.cells.size() == 2)
+	_expect("split: manager now holds two bodies", _manager.sublevels.size() == 2)
+	var other_cells := 0
+	for node in _manager.sublevels:
+		if node != body and is_instance_valid(node):
+			other_cells = node.cells.size()
+	_expect("split: detached island keeps its cells", other_cells == 2)
+
+	_free_all()
+
+
 func _test_weld() -> void:
 	_begin()
 
@@ -119,6 +156,41 @@ func _test_weld() -> void:
 	_expect("weld: one cell added", added == 1, str(added))
 	_expect("weld: host now holds three cells", first.cells.size() == 3)
 	_expect("weld: host is still one editable body", _collision_count(first) > 0)
+
+	# Split fragments keep the same transform, so their AABBs overlap even
+	# though their cells are only diagonal neighbours. Welding those back would
+	# recreate a disconnected body and start a weld/split loop.
+	var diagonal = _manager.spawn(
+		[Vector3i(4, 4, 0), Vector3i(5, 4, 1)],
+		{
+			Vector3i(4, 4, 0): CONCRETE,
+			Vector3i(5, 4, 1): CONCRETE,
+		},
+		{Vector3i(4, 4, 0): 0, Vector3i(5, 4, 1): 0}
+	)
+	_expect("weld: diagonal body spawned", diagonal != null)
+	if diagonal != null:
+		var split_count: int = _manager.split_disconnected(diagonal)
+		_expect("weld: diagonal body splits", split_count == 1, str(split_count))
+		var fragment: Variant = null
+		for node: Variant in _manager.sublevels:
+			if node != diagonal and node != first and node != second:
+				fragment = node
+				break
+		_expect("weld: diagonal fragment exists", fragment != null)
+		if fragment != null:
+			var blocked: int = diagonal.merge_guest(fragment)
+			_expect(
+				"weld: diagonal AABB touch does not merge",
+				blocked == 0,
+				str(blocked)
+			)
+			diagonal.settled_for = 1.0
+			fragment.settled_for = 1.0
+			_expect(
+				"weld: manager keeps disconnected fragments apart",
+				not _manager.call("_weld_one")
+			)
 
 	_free_all()
 
@@ -694,6 +766,13 @@ func _test_nav_bake() -> void:
 	_expect(
 		"nav bodifier: world nav marker exists",
 		_grid.is_nav_marker_cell(marker_cell)
+	)
+	_expect(
+		"nav bodifier: marker sits on the body top, not the air above",
+		absf(
+			_grid.get_nav_point_world(marker_cell).y
+			- (body.global_position.y + _grid.cell_size.y * 0.5)
+		) < 0.02
 	)
 	_expect(
 		"nav bodifier: nav point count grew",

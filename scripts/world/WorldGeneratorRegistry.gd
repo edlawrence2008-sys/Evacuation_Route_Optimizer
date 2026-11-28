@@ -3,13 +3,16 @@ extends RefCounted
 
 ## Single source of truth for the world generators exposed by the UI.
 ##
-## Add a generator here and it appears in Extras > Generators and in the
-## World Settings dropdown automatically. A generator must extend
-## `WorldGenerator`, have a stable `get_id()` and support `apply_params()`.
+## Add a generator here and it appears in the New Map > World Settings
+## dropdown automatically. A generator must extend `WorldGenerator`, have a
+## stable `get_id()` and support `apply_params()`.
 
 const FLAT_GENERATOR = preload("res://scripts/world/FlatGenerator.gd")
 const HEIGHTMAP_GENERATOR = preload(
 	"res://scripts/world/HeightmapTerrainGenerator.gd"
+)
+const PNG_MAP_GENERATOR = preload(
+	"res://scripts/world/PngMapGenerator.gd"
 )
 
 const ENTRIES: Array[Dictionary] = [
@@ -25,6 +28,13 @@ const ENTRIES: Array[Dictionary] = [
 		"label": "Heightmap Terrain",
 		"description": "Bounded FBM/ridge terrain with a hard one-block slope and half-step risers.",
 		"sizes": true,
+		"default_size": "medium",
+	},
+	{
+		"id": "png_map_v1",
+		"label": "PNG Map",
+		"description": "Imports a PNG as terrain: pixel colours choose blocks or brightness sets height, with a configurable blocks-per-pixel scale.",
+		"sizes": false,
 		"default_size": "medium",
 	},
 ]
@@ -66,5 +76,7 @@ static func create(generator_id: String) -> WorldGenerator:
 			return FLAT_GENERATOR.new()
 		"heightmap_v1":
 			return HEIGHTMAP_GENERATOR.new()
+		"png_map_v1":
+			return PNG_MAP_GENERATOR.new()
 		_:
 			return null

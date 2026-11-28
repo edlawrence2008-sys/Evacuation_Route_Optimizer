@@ -1,224 +1,317 @@
-# Tutorial — draft and implementation requirements
+# Tutorial — Building, Simulating, and Running the Paper Experiment
 
-> **Status:** 2026-11-25 — **draft**. No tutorial controller is implemented yet.
-> This page specifies the tutorial we need, the exact flow, the data it must
-> persist, and the pieces that must exist in code. It is deliberately written
-> before the UI so the tutorial does not become a hard-coded sequence of labels.
-
----
-
-## 1. Why a tutorial is needed now
-
-The project now has four separate mental models a new user must discover:
-
-1. **Build mode / inventory** — blocks, placeables, Useables, hotbar, property
-   exports.
-2. **Simulation** — spawners vs. Random Populate, Start/Reset, quotas, seeds,
-   recording.
-3. **Optimizer** — cohorts, methods, objective, first solve, re-solve,
-   hysteresis, plans.
-4. **Analysis** — saved plans, route paint, Demo Player, Demo Comparer, exports,
-   experiments.
-
-The optimizer panel is only useful if the user knows that a *plan* is a saved
-decision, not the live run; the Route Paint tool is only useful if the user knows
-it changes navigation cost without placing blocks; exports are only useful if the
-user can find `user://exports`. A tutorial must teach those distinctions.
+> **Status:** 2026-11-28 — **complete user tutorial**. Consul is now the in-game guide: he explains the controls, sets up a demo, can start a run, enable the optimizer, export a result, and start the full paper batch. He also answers typed keywords in his textbox.
+>
+> This page is the written version of the same tutorial. Every action below exists in the current build.
 
 ---
 
-## 2. Proposed first-run flow (12 steps, 8–12 minutes)
+## 1. What Consul is for
 
-Each step has a **goal**, a **highlight target**, a **gate** (what must be true to
-continue), and **copy** (short, actionable). The tutorial pauses simulation and
-inventory where needed.
+Consul is the small character who appears from the right side of the screen when you ring his bell or press the summon input. He is not a modal tutorial that locks the game. He is a **help assistant with hands**:
 
-| # | Goal | Highlight | Gate | Copy |
-|---|---|---|---|---|
-| 1 | Look around | player view | mouse moved | "Look around. The floor is a voxel grid." |
-| 2 | Open inventory | `R` / inventory | inventory visible | "Press R. Everything you can place is here." |
-| 3 | Place a floor | Build tab, floor tool | ≥ 10 new cells | "Left click places; right click removes. Build a short corridor." |
-| 4 | Place exits | Placeables → Evac Point | ≥ 2 EvacPoints | "Place two exits at the ends of the corridor." |
-| 5 | Place a spawner | Placeables → Spawner | ≥ 1 spawner | "A spawner creates agents. Set its quota in the Property tab." |
-| 6 | Start a run | Simulation → Start | run started | "Start the crowd. Watch the statistics (F3)." |
-| 7 | Read the result | F4 / results | results visible | "F4 reports total, average and P95 evacuation time. The seed and parameters are saved with the run." |
-| 8 | Enable the optimizer | Optimizer button | optimizer panel open | "Enable the optimizer. A method decides which cohort walks to which exit." |
-| 9 | Run a solve | Run once | solve applied | "This is the plan: cohort colours and cohort → exit lines. Run once does not re-solve every frame." |
-| 10 | Save the plan | Saved plans → Save plan | plan file exists | "Name it and save. A green status line and the file path confirm it." |
-| 11 | Reuse the plan | Arm at Start | plan armed | "Arm it, Reset, then Start. The saved assignment is applied at the next run." |
-| 12 | Paint a corridor | Useables → Route Paint | ≥ 1 painted cell | "Hold the Route Paint tool. Left click a start block, left click the destination; right click erases. Painted cells cost less to path through." |
-| 13 | Show and export | Show / Export Last Run | export exists | "Show draws the saved plan. Export writes runs.csv and friends to the exports folder; Open Exports opens it." |
+- he explains what a control does;
+- he can build a small tutorial room for you;
+- he can start a run, enable the optimizer, run one solve, and export the result;
+- he can start the complete research-paper batch;
+- he answers typed keywords in his textbox.
 
-The last steps can be split into an "advanced" tutorial:
+Open the inventory and ring the **bell** in the top-right corner. The first summon shows the tutorial menu; later summons show the same menu with a shorter greeting.
 
-- batch experiment (`experiment_dry_run`, `experiment_start`);
-- Demo Player timeline and plan overlay;
-- Demo Comparer metrics/verdict;
-- authored route persistence and layout signature warning.
+### Consul menu
+
+| Choice | What happens |
+|---|---|
+| **Set up a demo** | Builds a 24 × 12 m room with two exits, one spawner, 30 agents and a clean navigation grid. Existing exits/spawners and the live crowd are cleared first. |
+| **Start the run** | Calls the same Start path as the Simulation panel. Record On Start is enabled. |
+| **Enable optimizer** | Enables the optimizer, selects congestion-aware greedy, opens the Optimizer panel and requests one solve. |
+| **Export last run** | Writes the tidy tables for the last demo to `user://exports`. |
+| **Paper experiment** | Explains and can start the full `experiment_paper` batch. |
+| **Ask a question** | Opens the keyword box. Type a word such as `optimizer`, `export`, `seed` or `paper`. |
+
+Consul asks whether you want to do each step yourself or have him do it. When he
+explains a control, he moves next to it and points at it; when you choose **You
+do it**, he performs the action (build the demo, start the run, enable the
+optimizer, solve once, export, or start the paper batch).
+
+Menu choices also accept the number keys **1–4**; **Enter** confirms the focused button. This is useful if the mouse is busy or the dialogue is moving.
+
+### Consul's personality and tips
+
+Consul introduces himself and the project before offering to do anything. He has
+an **About the project** option, occasional research tidbits, and a randomized
+summon line every time you ring ("You rang?", "Back again?", "I was counting
+cohorts."). Some summons add a natural tip; repeated ringing gets progressively
+more annoyed and eventually produces an easter egg.
+
+The textbox stretches its middle section horizontally as the line types, keeps
+the pixel-art side caps, and slides away from the screen edge when the line would
+otherwise be clipped. Choices use a grid that fits as much as possible inside
+the box, widening only as far as the labels and the line need. The whole panel
+eases to its new size instead of snapping, and the buttons squash in one at a
+time while the line is still typing.
+
+### Consul in the Demo Player and Demo Comparer
+
+The Demo Player and Demo Comparer each have an **Ask Consul** button in the
+top bar. Consul appears beside the window and **points at** the control he is
+explaining:
+
+- Demo Player: timeline, play/frame controls, agent inspector, assignment
+  overlay, and Export Data.
+- Demo Comparer: shared clock, metric rows, difference list, final summary, and
+  verdict.
+
+The first time you open each view, Consul offers a short guided tour
+automatically. Later, press **Ask Consul** or choose the topic from his menu. He
+uses the same textbox and keyword answers as in the main game.
+
+### Asking Consul a question
+
+The textbox has a **Type a keyword...** field when you choose **Ask a question** (or after an answer, **Ask another**). Press Enter or **Ask**. Consul matches the first keyword in his knowledge base and answers. If the answer has a **Do it** button, pressing it performs the action.
+
+Useful keywords:
+
+`inventory`, `build`, `block`, `place`, `route`, `paint`, `simulation`, `start`, `reset`, `seed`, `exit`, `evac`, `spawner`, `optimizer`, `assignment`, `cohort`, `greedy`, `aco`, `pso`, `flow`, `plan`, `save`, `apply`, `export`, `csv`, `analysis`, `experiment`, `paper`, `batch`, `repeat`, `statistics`, `results`, `density`, `queue`, `contact`, `water`, `hazard`, `consul`.
+
+If a word is not recognised, Consul lists the supported topics. He does not invent an answer.
 
 ---
 
-## 3. What the tutorial system needs
+## 2. The five-minute tour
 
-### 3.1 Controller
+1. Open the inventory, ring the bell, and choose **Set up a demo**.
+2. Choose **Start the run**. The spawner creates 30 agents and they walk to the two exits.
+3. Press **F4** to see total, average, P95 and maximum evacuation time.
+4. Summon Consul again and choose **Enable optimizer**. One solve is requested; cohorts change colour and lines show cohort → exit assignments.
+5. Choose **Export last run**. The Export button and `user://exports` contain the tidy tables.
+6. Open `docs/EXPERIMENTS.md` (or the console `export last`) to find the exact output folder.
 
-A lightweight `TutorialController` autoload or HUD-owned node:
+This is the same loop the paper experiment automates at scale.
 
-```gdscript
-class_name TutorialController
-extends Node
+---
 
-signal step_changed(index: int, step: Dictionary)
-signal tutorial_finished(completed: bool)
+## 3. Controls
 
-var steps: Array[Dictionary] = []
-var index: int = -1
-var active: bool = false
-var completed: bool = false
-var skipped: bool = false
+| Action | Default |
+|---|---|
+| Open/close inventory | `R` |
+| Open console | backquote / the console input action |
+| Toggle statistics | `F3` |
+| Toggle evacuation results | `F4` |
+| Place / remove | left click / right click |
+| Rotate placeable | `Q` |
+| Use / interact | `E` |
+| Noclip | console `noclip` or the configured action |
+| Ring for Consul | bell in the top-right of the inventory |
 
-func start(tutorial_id: String) -> void
-func next() -> void
-func previous() -> void
-func skip() -> void
-func complete() -> void
-func save_progress() -> void
-func load_progress() -> void
+The exact key names are in Settings → Controls. Consul inserts the current key name when he says `{console}`, `{statistics}` or `{results}`.
+
+---
+
+## 4. Building and inventory
+
+The inventory has five categories:
+
+- **Blocks** — full blocks, slabs, stairs and panels, grouped by material.
+- **Placeables** — simulation objects, devices and foliage.
+- **Useables** — tools such as Route Paint.
+- **Simulation** — Start, Reset, seed, quota, cap, recording and export.
+- **Agents** — per-agent parameters.
+
+Click a block or placeable to put it in the selected hotbar slot. Left click places; right click removes. Hold and drag to fill a rectangular area. The Property tab shows the selected item's stats and editable exports.
+
+**Route Paint** is a navigation-cost tool, not a block. Hold the tool, left click a start cell, left click a destination to commit the corridor, right click to erase. Painted cells cost less for A*, flow fields and the optimizer. They do not create buildings and they do not force an exit.
+
+---
+
+## 5. Simulation
+
+Open **Simulation**:
+
+- **Seed** — the run seed. The paper design uses seeds 1001–1010.
+- **Quota / Cap** — total spawn target and live-agent cap.
+- **Start** — applies the seed and limits, clears the pause, and starts the run.
+- **Reset** — stops the run and clears the crowd.
+- **Pause spawning** — pauses spawning without resetting the run.
+- **Record On Start** — records a demo whenever Start is pressed.
+- **Start Recording** — starts or stops a recording immediately.
+- **Populate / Random Populate** — creates a pre-populated crowd rather than a spawner wave.
+- **Export Last Run / Export All / Open Exports** — writes and opens the tidy tables.
+
+A run that does not evacuate everyone is **incomplete**, not fast. Do not use a single best run as a condition's result.
+
+---
+
+## 6. Optimizer
+
+Open **Optimizer** from the Simulation panel.
+
+- **Enable** turns the assignment layer on.
+- **Method** selects the condition: nearest, equal split, capacity-aware greedy, congestion-aware greedy, local search, ACO, PSO, static flow or time-expanded flow.
+- **Objective** selects balanced, fastest, congestion, safety or disruption weights. The paper uses balanced.
+- **Cohort size / max cohorts** control the search granularity.
+- **Run once** requests one solve immediately. It does not re-solve every frame.
+- **Auto-solve / Keep re-solving / interval** control the run policy. S1/S2 in the paper use a single solve.
+- **Hysteresis** prevents a cohort flipping between near-tied exits.
+- **Overlay** draws cohort → exit lines, agent colours and exit labels.
+- **Saved plans** captures a plan, applies it, arms it for the next Start, shows it, or loads it into Route Paint.
+
+The optimizer chooses **exits**, not corridors. A plan may include the routes the agents were walking, but the decision variable is still the exit assignment.
+
+---
+
+## 7. Plans, routes, and demos
+
+These are different objects:
+
+| Object | What it is |
+|---|---|
+| **Assignment** | The exit chosen for each cohort/agent. |
+| **Plan** | A saved assignment plus recorded route polylines. Reusable after a reset. |
+| **Painted route** | A navigation-cost preference. It does not assign exits. |
+| **Demo** | The recorded event stream of one run. Source of the measured outcomes. |
+
+A plan made on a different layout is refused. A flow-field run has no stored route polyline; the plan then stores the assignment and the UI draws an "assignment only" stem.
+
+---
+
+## 8. Results, statistics, and exports
+
+- **F4 / Evacuation Results** — total, average, median, P95, maximum, exit shares, queue and density summaries for the current run.
+- **F3 / Statistics** — live crowd, path and congestion view.
+- **Simulation → Export Last Run** — writes one demo to `user://exports/<demo_id>/`.
+- **Simulation → Export All** — writes every demo in the active save to one folder.
+- **Open Exports** — opens the folder in the system file browser.
+
+The tidy tables are:
+
+```
+runs.csv
+agents.csv
+exits.csv
+solves.csv
+convergence.csv
+routes.csv
+data_dictionary.md
+raw/<demo_id>/{recording.jsonl,manifest.json,summary.json}
+plans/<demo_id>.json
 ```
 
-Each step dictionary:
+Run-relative times are exported separately from absolute session times. Prediction fields use `measured − predicted`; see the data dictionary and `docs/EXPERIMENTS.md`.
 
-```gdscript
-{
-  "id": "place_exit",
-  "title": "Place an exit",
-  "body": "...",
-  "target": "Inventory/ItemCategoryScroll/ItemCategoryHbox/Placeables",
-  "target_kind": "control",           # control | world | console | menu
-  "highlight": Rect2 or Vector3,
-  "gate": Callable,                  # polled at low Hz
-  "on_enter": Callable,
-  "on_exit": Callable,
-  "pause": true,                     # freeze simulation while reading
-  "allow_skip": true,
-  "requires": ["inventory", "build_mode"],
-}
+---
+
+## 9. The full paper experiment — one command
+
+The console command is:
+
+```text
+experiment_paper
 ```
 
-### 3.2 Existing hooks the tutorial can use
+It runs, in order:
 
-- `HUDManager.blocks_button`, `placeables_button`, `useables_button`,
-  `simulation_button`, `agents_button` — category anchors.
-- `GlobalData.spawning_started`, `spawning_stopped`, `spawning_reset`,
-  `npc_spawned`, `npc_evacuated` — run gates.
-- `OptimizerBridge.state_changed`, `result_ready`, `solve_count` — solve gates.
-- `PlanStore.list_plans()` / `plan_path()` — save gate.
-- `RoutePainter.get_committed_cells()` — paint gate.
-- `SimRecorder.get_demo_id()` / `SimRecorder.get_last_summary()` — result gate.
-- `ExperimentExporter.output_root()` — export location.
-- `DemoPlayer.is_active()`, `DemoComparer` signals — playback gates.
+1. `assignment_comparison_v1.json` — 280 primary/secondary cells:
+   - S1 and S2: 10 conditions × 10 seeds each = 200
+   - S3 and S4: 4 conditions × 10 seeds each = 80
+2. `repeat_reliability.json` — 18 same-seed repeat cells.
+3. `sensitivity_250ms.json` — 60 cells for the 250 ms budget check.
 
-### 3.3 Missing hooks to add
+Total planned: **358 cells**.
 
-| Need | Owner | Notes |
-|---|---|---|
-| A stable highlighted-rect query for any Control | `HUDManager` | `get_control_rect(path) -> Rect2`, works with scrolling inventory. |
-| A world-space marker for "place here" | tutorial overlay | A ring/arrow at a target block; hidden when the gate is met. |
-| "Tutorial is open" input suppression | `BuildController`, `player` | Do not place/break while a tutorial step with `pause` is open. |
-| Completion persistence | `GlobalData` or a new `TutorialStore` | `user://tutorial_progress.json`, keyed by tutorial id. |
-| First-run detection | main menu / HUD | "Start tutorial" vs "Skip"; never auto-open on an existing save without asking. |
-| Reset tutorial | Saves/Settings | A "Replay tutorial" button. |
+What the command does automatically:
 
-### 3.4 UI pattern
+- validates all three manifests before starting;
+- builds the isolated fixtures;
+- sets the seed, condition and solve policy for every cell;
+- records and exports each run;
+- resumes completed cells when restarted;
+- writes `user://experiments/paper_experiment/paper_run.json` and `ANALYSIS.md`.
 
-- A small **top-left tutorial card** (not a modal): title, body, `Back`, `Next`,
-  `Skip`, step counter.
-- The rest of the UI stays usable; the card's anchor can be highlighted with a
-  pulsing outline.
-- For "do this" steps, the card sits bottom-left and a world marker points at
-  the target.
-- No voice-over; text is localisable later.
-- `Esc` opens the pause menu, not "cancel tutorial"; `Skip` is explicit.
+Check the plan without running:
 
-### 3.5 Safety
+```text
+experiment_paper_plan
+```
 
-- The tutorial must never run during a batch experiment.
-- The tutorial must not start with agents already spawned unless the step is a
-  "continue from current state" step.
-- The route paint step needs a small, safe map or a pre-built fixture; do not
-  ask the user to paint on a map with no walkable floor.
-- The tutorial must not overwrite the user's active save. Use a temporary
-  tutorial save or build in the current map and offer "Undo tutorial changes"
-  (clear placed placeables/blocks) when finished.
+Follow or stop it:
 
----
+```text
+experiment_status
+experiment_abort
+```
 
-## 4. Tutorial fixtures
+`experiment_abort` stops after the current cell; `resume` skips completed cells on the next run.
 
-The tutorial needs a deterministic, small map. Recommended:
+The command does **not** run Python. It writes `ANALYSIS.md` with the analysis commands. From the project root:
 
-- 24 × 12 floor, one corridor, two exits, one spawner, 30 agents.
-- No water/hazard distractions.
-- `ExperimentFixture` already knows how to build a floor and exits; add a
-  `tutorial` preset with one spawner and a fixed population.
-- Alternatively use `Maps/test.tscn` and let the tutorial build the corridor;
-  this teaches building but is slower and harder to recover from a mistake.
+```text
+python experiments/analyze_export.py "<export folder>" --figures
+```
 
-Recommended: **build-on-empty-floor** for steps 3–5, with a "fix my steps"
-reset that clears only tutorial-placed cells. It teaches the actual tools.
+There are three export folders, one per manifest, under `user://experiments/`.
+
+### What to do if the batch is interrupted
+
+1. Do not delete `completed.json`.
+2. Run `experiment_paper` again. Completed cells are skipped.
+3. Check `experiment_status` and `paper_run.json`.
+4. If a cell failed, fix the cause and run that manifest with `experiment_start <manifest>` and `only` filtering, or rerun the paper command.
 
 ---
 
-## 5. Copy draft
+## 10. Console quick reference
 
-Use short, imperative sentences. Avoid the word "simply".
-
-1. "Look around. This is the voxel floor the crowd will use."
-2. "Press R to open the inventory. Build, Placeables, Useables, Simulation."
-3. "Left click to place a floor block, right click to remove. Build a short corridor."
-4. "Open Placeables and place two Evac Points at the ends."
-5. "Place a Spawner and set its quota in the Property tab."
-6. "Open Simulation and press Start."
-7. "Press F4. Total time is the primary result; P95 and max show the tail."
-8. "Open Optimizer. Enable it and choose a method."
-9. "Press Run once. Colours are exits; lines are cohort assignments."
-10. "Name the plan and press Save plan. The green line shows the saved file path."
-11. "Arm at Start, Reset, then Start to reuse the plan."
-12. "Hold Route Paint from Useables. Left click start, left click destination; right click erases."
-13. "Press Show to see the plan. Export Last Run writes the analysis tables; Open Exports opens the folder."
-
----
-
-## 6. Implementation order
-
-1. `TutorialStore` progress persistence + `TutorialController` skeleton.
-2. Tutorial card UI + highlight rectangle helper.
-3. Steps 1–7 (build/simulate/results).
-4. Steps 8–11 (optimizer plan/save/reuse) after the plan UI feedback is stable.
-5. Step 12 (Route Paint) after the tool is usable.
-6. Step 13 (show/export).
-7. Tutorial fixture and reset/undo.
-8. Playtest with a user who has never opened the project; record every stall.
-
-## 7. Acceptance checklist
-
-- A new user can complete the tutorial without opening the console.
-- Every step's gate is observable, not just "click Next".
-- Skip leaves the project in a clean state.
-- Replaying the tutorial does not duplicate placed objects or overwrite a save.
-- The tutorial explains the difference between:
-  - **assignment** (exit choice),
-  - **plan** (saved assignment + routes),
-  - **painted route** (navigation cost preference),
-  - **recorded demo** (measured outcome).
-- A screenshot of each step is captured for the appendix.
+| Command | Purpose |
+|---|---|
+| `experiment_paper` | Run the full 358-cell paper batch. |
+| `experiment_paper_plan` | Validate and count the batch without running. |
+| `experiment_start <manifest>` | Run one manifest. |
+| `experiment_dry_run <manifest>` | Validate one manifest. |
+| `experiment_status` | Show runner/paper state. |
+| `experiment_abort` | Stop after the current cell. |
+| `fixture_build tutorial` | Build the 24 × 12 m Consul demo room. |
+| `fixture_build s1/s2/s3/s4` | Build a paper fixture. |
+| `fixture_build clear` | Remove the fixture and restore the previous grid. |
+| `export last` / `export all` | Write tidy tables. |
+| `plan_save` / `plan_apply` / `plan_render` | Save, apply or draw a plan. |
+| `route_paint_clear` | Clear the painted corridor for this layout. |
+| `help` | List console commands. |
 
 ---
 
-## 8. Current gaps (honest)
+## 11. Troubleshooting
 
-- No tutorial controller, card, highlight ring or progress file yet.
-- `HUDManager.get_control_rect()` does not exist.
-- The Route Paint tool exists at the code level; its tutorial copy must be
-  validated in the editor after the Useables card is visible.
-- The tutorial fixture preset still needs to be added to `ExperimentFixture`.
+| Symptom | Check |
+|---|---|
+| Start does nothing | There is no spawner or population. Run `fixture_build tutorial` or place a spawner. |
+| Consul does not appear | Open the inventory and press the bell; check the `ConsulDialogue` node is present. |
+| Consul's answer is wrong | He matches the first keyword; use a narrower word such as `plan` or `export`. |
+| `experiment_paper` says a manifest is invalid | Run `experiment_paper_plan` and fix the reported manifest. |
+| A cell fails with “populate spawned 0/N” | The fixture capacity is below the declared population; check the fixture dimensions and clearance. |
+| Export is empty | Start a recorded run first; Check `Record On Start` or press `Start Recording`. |
+| Plan refuses to apply | The layout/signature changed. Re-solve or use a plan saved on this layout. |
+| Results show incomplete | Some agents did not evacuate before the horizon or died. It is not a fast run. |
+
+---
+
+## 12. What the tutorial deliberately does not claim
+
+- It does not replace reading `docs/SIMULATION_MODEL.md`, `docs/OPTIMIZER.md`, `docs/EXPERIMENTS.md`, or the manuscript.
+- It does not claim the crowd model is behaviourally validated.
+- It does not claim hazard-aware, safety-optimized or real-building evacuation.
+- It does not run the paper analysis inside Godot; the analysis script is Python and must be run externally.
+
+---
+
+## 13. Acceptance checklist
+
+- [x] Consul can set up a tutorial room, start a run, enable the optimizer, solve once, and export.
+- [x] Consul can start the full paper batch.
+- [x] The textbox accepts keywords and returns a supported answer.
+- [x] Actions are real: they call the same fixture, simulation, optimizer and export paths as the UI.
+- [x] The written tutorial matches the implemented commands.
+- [x] The paper batch validates as 358 cells and writes its bundle.
+
+The tutorial is complete when a new user can finish the five-minute tour without opening the source code, and can start the paper batch with one command after reading this page.

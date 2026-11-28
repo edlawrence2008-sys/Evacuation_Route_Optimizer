@@ -647,6 +647,10 @@ func _prune_invalid_retained() -> void:
 
 
 ## A complete snapshot for the results panel.
+func get_death_count() -> int:
+	return _deaths
+
+
 func get_summary() -> Dictionary:
 	_prune_invalid_retained()
 	var now: int = _now_ms()

@@ -204,6 +204,9 @@ func remove_water_area(world_pos: Vector3, radius: float, amount_per_cell: float
 
 ## One agent-facing sample. Returns {} when the point is not inside water.
 func sample_water(world_pos: Vector3) -> Dictionary:
+	if _grid != null and is_instance_valid(_grid):
+		if _grid.has_block(_grid.world_to_cell(world_pos)):
+			return {}
 	var key := _tile_key(world_pos)
 	var tile: Tile = _tiles.get(key)
 	if tile == null:
@@ -233,6 +236,14 @@ func sample_water(world_pos: Vector3) -> Dictionary:
 func water_depth_at(world_pos: Vector3) -> float:
 	var sample := sample_water(world_pos)
 	return float(sample.get("depth", 0.0)) if not sample.is_empty() else 0.0
+
+
+func is_wall_at(world_pos: Vector3) -> bool:
+	return (
+		_grid != null
+		and is_instance_valid(_grid)
+		and _grid.has_block(_grid.world_to_cell(world_pos))
+	)
 
 
 func get_water_surface(world_pos: Vector3) -> float:

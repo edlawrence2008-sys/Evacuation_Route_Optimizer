@@ -154,6 +154,10 @@ var save_editor_world_action: Callable = save_editor_world
 
 @export_group("Baked Flow Fields")
 @export var enable_flow_fields: bool = true
+
+## Create the per-grid WaterSystem on _ready. Experiment fixtures disable it so
+## a batch of disposable grids does not leave water systems behind.
+@export var enable_water_system: bool = true
 @export var flow_field_max_cache: int = 32
 @export var flow_field_max_path_steps: int = 4096
 @export var flow_field_max_cells: int = 10000 # cap on cells per baked field
@@ -443,7 +447,8 @@ func _ready() -> void:
 
 	initialize_navigation()
 	_build_ctm_items()
-	_ensure_water_system()
+	if enable_water_system:
+		_ensure_water_system()
 
 	if enable_greedy_meshing:
 		_mesher = ChunkMesher.new(self)
@@ -798,8 +803,10 @@ func _connect_cell_neighbors(cell: Vector3i) -> void:
 		if not _can_move_between(cell, offset):
 			continue
 
-		if not astar.are_points_connected(point_id, neighbor_id):
-			astar.connect_points(point_id, neighbor_id, true)
+		# `connect_points` is idempotent and reports false when the edge already
+		# exists, so the extra `are_points_connected` round-trip is not needed
+		# on this hot path.
+		astar.connect_points(point_id, neighbor_id, true)
 
 
 ## Allows diagonal movement only when both orthogonal alternatives are walkable.
@@ -1338,6 +1345,12 @@ func _compute_wall_force(
 			distance += step
 
 	return force
+
+
+## World-space centre of a nav point (including slab/stair height). Spawn tools
+## should build from this instead of the raw cell top.
+func get_nav_point_world(cell: Vector3i) -> Vector3:
+	return to_global(_nav_point_position(cell))
 
 
 ## Resolves a world position to its navigation cell (NO_CELL when outside).
@@ -4208,6 +4221,18 @@ func get_used_block_cells() -> Array[Vector3i]:
 	return result
 
 
+## Every registered walkable navigation cell. Tools that need spawn/path
+## candidates should use this instead of scanning every solid block and testing
+## each one with `is_nav_cell_valid`.
+func get_nav_cells() -> Array[Vector3i]:
+	var result: Array[Vector3i] = []
+
+	for cell: Vector3i in cell_to_id_map:
+		result.append(cell)
+
+	return result
+
+
 ## In-memory estimate for the packed section index (excludes GridMap's own copy).
 func get_section_index_memory_bytes() -> int:
 	return _sections.memory_bytes()
@@ -4266,8 +4291,9 @@ func load_chunk(
 
 	if had_navigation and not build_navigation:
 		# Drop the old AStar points before replacing the cells with a
-		# non-navigable streaming version.
-		_refresh_nav_region(touched)
+		# non-navigable streaming version. Chunk-level removal is much cheaper
+		# than the generic edit path, which re-probes every touched cell.
+		clear_chunk_navigation(chunk, touched)
 		_nav_chunks.erase(chunk)
 
 	if version == LEGACY_CHUNK_DATA_VERSION:
@@ -4420,14 +4446,14 @@ func _load_section_cells(
 func build_chunk_navigation(
 	chunk: Vector2i,
 	emit_nav_signal: bool = false
-) -> void:
+) -> Array[Vector3i]:
 	if _nav_chunks.has(chunk):
-		return
+		return []
 
 	var cells: Array[Vector3i] = _sections.get_column_cell_list(chunk)
 
 	if cells.is_empty():
-		return
+		return []
 
 	# This is an initial build, not an edit: add the chunk's walkable cells and
 	# connect them to existing neighbours. Refreshing the full expanded region
@@ -4459,11 +4485,25 @@ func build_chunk_navigation(
 		):
 			border.append(cell)
 
+	# De-duplicate the weight refresh. Neighbouring border cells share almost
+	# all of their affected weight cells, so refreshing per border cell repeated
+	# the same ~12 probes many times.
+	var weights: Dictionary = {}
+
 	for cell: Vector3i in border:
-		_refresh_point_weights_around(cell)
+		weights[cell] = true
+
+		for dir: Vector3i in WALL_CHECK_DIRS:
+			weights[cell - Vector3i.UP - dir] = true
+			weights[cell - dir] = true
+
+	for cell: Vector3i in weights:
+		if cell_to_id_map.has(cell):
+			_apply_nav_point_weight(cell)
 
 	# Re-check connections for the first ring outside the new chunk: a new block
-	# at the border can invalidate a diagonal between two older nav points.
+	# at the border can invalidate a diagonal between two older nav points. Cells
+	# inside the chunk were already connected when they were added.
 	var outer: Dictionary = {}
 
 	for cell: Vector3i in border:
@@ -4474,6 +4514,16 @@ func build_chunk_navigation(
 			Vector3i.BACK,
 		]:
 			var neighbor: Vector3i = cell + offset
+			var neighbor_x: int = neighbor.x - origin.x
+			var neighbor_z: int = neighbor.z - origin.y
+
+			if (
+				neighbor_x >= 0
+				and neighbor_x < NavGridMap.CHUNK_SIZE
+				and neighbor_z >= 0
+				and neighbor_z < NavGridMap.CHUNK_SIZE
+			):
+				continue
 
 			if cell_to_id_map.has(neighbor):
 				outer[neighbor] = true
@@ -4491,6 +4541,8 @@ func build_chunk_navigation(
 
 	if emit_nav_signal and not cells.is_empty():
 		navigation_changed.emit(cells)
+
+	return cells
 
 
 func is_chunk_navigation_loaded(chunk: Vector2i) -> bool:
@@ -4516,7 +4568,7 @@ func unload_chunk(
 	var affected: Array[Vector3i] = []
 
 	if had_navigation and clear_navigation:
-		affected = _refresh_nav_region(removed)
+		affected = clear_chunk_navigation(chunk, removed)
 
 	_nav_chunks.erase(chunk)
 
@@ -4748,6 +4800,60 @@ func get_nav_graph_snapshot(max_edges: int = 20000) -> Dictionary:
 		"edge_count": edges.size(),
 		"truncated": truncated,
 	}
+
+
+## Removes every navigation point that belonged to a streamed-out chunk and
+## repairs only the ring around it. The generic `_refresh_nav_region` expands
+## and re-probes ~19 cells per touched cell, which cost ~135 ms for one chunk
+## and was the main source of streaming stutter.
+func clear_chunk_navigation(
+	chunk: Vector2i,
+	removed: Array[Vector3i]
+) -> Array[Vector3i]:
+	_nav_snapshot_begin()
+
+	var outer: Dictionary = {}
+	var weights: Dictionary = {}
+
+	for cell: Vector3i in removed:
+		if cell_to_id_map.has(cell):
+			_remove_nav_cell(cell)
+
+		for offset: Vector3i in [
+			Vector3i.LEFT,
+			Vector3i.RIGHT,
+			Vector3i.FORWARD,
+			Vector3i.BACK,
+			Vector3i.UP,
+			Vector3i.DOWN,
+		]:
+			var neighbor: Vector3i = cell + offset
+			if cell_to_id_map.has(neighbor):
+				outer[neighbor] = true
+
+		# A point's wall/gap weight reads its own cell, one cell below, and
+		# one diagonal step away, so those are the weights this removal can
+		# change.
+		weights[cell] = true
+		for dir: Vector3i in WALL_CHECK_DIRS:
+			weights[cell - Vector3i.UP - dir] = true
+			weights[cell - dir] = true
+
+	var outer_cells: Array[Vector3i] = []
+	for cell: Vector3i in outer:
+		outer_cells.append(cell)
+
+	# A removed cell can be the side-cell of a diagonal between two survivors.
+	_rebuild_nav_connections(outer_cells)
+
+	for cell: Vector3i in weights:
+		if cell_to_id_map.has(cell):
+			_apply_nav_point_weight(cell)
+
+	_invalidate_flow_fields(removed)
+	_nav_snapshot_end()
+	_nav_chunks.erase(chunk)
+	return outer_cells
 
 
 func _refresh_nav_region(cells: Array[Vector3i]) -> Array[Vector3i]:

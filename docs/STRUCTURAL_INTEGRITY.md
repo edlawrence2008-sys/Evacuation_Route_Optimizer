@@ -126,7 +126,7 @@ Ids are appended when the MeshLibrary is rebuilt, so hardcoded ids rot.
 
 ## Generated worlds
 
-Both generators emit **one bedrock cell directly under each column's lowest
+All generators emit **one bedrock cell directly under each column's lowest
 cell**. It is not a solid fill to a flat floor: cost follows content volume, and
 the sparse section store would lose that property.
 
@@ -135,6 +135,8 @@ the sparse section store would lose that property.
   (`subsurface_item`/`subsurface_block`), then bedrock.
 - `HeightmapTerrainGenerator`: surface, `column_depth` layers of subsurface,
   optional step slabs, then bedrock.
+- `PngMapGenerator`: per-pixel surface (colour-mapped or the default surface
+  block), `column_depth` layers of subsurface, then bedrock.
 - `ChunkStreamer`'s legacy flat-floor fallback also writes bedrock.
 
 World options accept the name fields and override the item ids:

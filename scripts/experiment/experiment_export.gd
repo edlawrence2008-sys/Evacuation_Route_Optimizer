@@ -32,15 +32,21 @@ const RUN_HEADERS: Array[String] = [
 	"contact_agent_seconds_above_2kn", "contact_agent_seconds_above_3kn",
 	"density_agent_seconds_above_1_5", "density_agent_seconds_above_2_0",
 	"density_agent_seconds_above_2_5", "peak_density_time_s",
+	"peak_density_time_absolute_s",
 	"route_changes", "route_switches", "solver_solves", "solver_total_usec",
 	"solver_mean_usec", "solver_max_usec", "pipeline_total_usec",
 	"solver_rejected", "solver_timed_out", "objective_evaluations",
-	"predicted_completion_s", "prediction_error_s",
+	"predicted_first_remaining_s", "predicted_completion_s", "prediction_error_s",
+	"prediction_error_remaining_s", "predicted_last_completion_s",
 	"coverage_assigned_fraction", "coverage_assigned_agents",
 	"coverage_adopted_agents", "coverage_logit_fallback",
 	"coverage_commitment_skipped", "coverage_hysteresis_held",
 	"first_assignment_t", "last_assignment_t",
+	"first_assignment_absolute_t", "last_assignment_absolute_t",
+	"first_solve_t_s", "last_solve_t_s",
 	"objective_mode", "cohort_size_m", "max_cohorts", "time_budget_ms",
+	"solve_mode", "first_solve_delay_s", "re_solve_interval_s",
+	"hysteresis_enabled", "hysteresis_ratio", "spawn_clearance", "pre_movement_mean_s",
 	"horizon_s", "layout_signature", "hardware_fingerprint", "source_recording",
 ]
 
@@ -54,7 +60,7 @@ const AGENT_HEADERS: Array[String] = [
 ]
 
 const EXIT_HEADERS: Array[String] = [
-	"run_id", "demo_id", "exit_id", "name", "accepted", "share",
+	"run_id", "demo_id", "condition", "exit_id", "name", "accepted", "share",
 	"assigned_at_end", "admission_rate", "utilization", "average_wait_s",
 	"max_wait_s", "peak_queue", "receiving_occupancy", "rejected",
 	"capacity_waits", "capacity_rejections", "queue_full_rejections",
@@ -62,9 +68,11 @@ const EXIT_HEADERS: Array[String] = [
 ]
 
 const SOLVE_HEADERS: Array[String] = [
-	"run_id", "demo_id", "condition", "t", "algorithm", "mode", "cohorts",
-	"assigned_agents", "applied", "unchanged", "skipped", "held",
+	"run_id", "demo_id", "condition", "t", "time_since_start_s", "algorithm", "mode",
+	"cohorts", "assigned_agents", "applied", "unchanged", "skipped", "held",
 	"environment_version", "estimated_cost", "estimated_completion_s",
+	"predicted_completion_from_start_s", "measured_remaining_s",
+	"prediction_error_remaining_s", "solve_mode",
 	"estimated_average_s", "term_time_s", "term_congestion_s", "term_queue_s",
 	"norm_time", "norm_congestion", "norm_queue", "solver_usec", "pipeline_usec",
 	"objective_evaluations", "budget_ms", "seed_cost", "final_cost",
@@ -348,24 +356,92 @@ static func _read_json(path: String) -> Dictionary:
 # rows: runs
 # ---------------------------------------------------------------------------
 
+static func _first_accepted_solve(releases: Array) -> Dictionary:
+	for event_value: Variant in releases:
+		if not event_value is Dictionary:
+			continue
+
+		var event: Dictionary = event_value
+		var detail: Dictionary = event.get("detail", {})
+
+		if not String(detail.get("rejected_reason", "")).is_empty():
+			continue
+
+		if float(detail.get("estimated_completion_time", 0.0)) <= 0.0:
+			continue
+
+		return event
+
+	return {}
+
+
 static func _run_row(run: Dictionary, experiment_name: String) -> Dictionary:
 	var manifest: Dictionary = run.get("manifest", {})
 	var summary: Dictionary = run.get("summary", {})
 	var header: Dictionary = run.get("run", {})
 	var metadata: Dictionary = manifest.get("metadata", {})
 	var hardware: Dictionary = metadata.get("hardware_fingerprint", {})
+	var agent_parameters: Dictionary = metadata.get("agent_parameters", {})
 	var optimizer_config: Dictionary = metadata.get("optimizer", {})
 	var configuration: Dictionary = optimizer_config.get("configuration", {})
-	var algorithm := String(configuration.get("algorithm", ""))
+	var optimizer_available := bool(optimizer_config.get("available", false))
+	var algorithm := String(configuration.get("algorithm", "")) if optimizer_available else ""
 	var releases: Array = run.get("optimizer_events", [])
+	var first_solver: Dictionary = _first_accepted_solve(releases)
 	var last_solver: Dictionary = releases[releases.size() - 1] if not releases.is_empty() else {}
 	var last_detail: Dictionary = last_solver.get("detail", {})
 	var coverage: Dictionary = summary.get("coverage", {})
 	var spawned := int(summary.get("agents_spawned", 0))
 	var evacuated := int(summary.get("agents_evacuated", 0))
 	var died := int(summary.get("agents_died", 0))
-	var predicted := float(last_detail.get("estimated_completion_time", 0.0))
 	var measured := float(summary.get("total_evacuation_time", 0.0))
+	var sim_start := float(summary.get("sim_start", 0.0))
+	var first_detail: Dictionary = first_solver.get("detail", {})
+	var first_event_t := float(first_solver.get("t", 0.0))
+	var first_solve_t := (
+		maxf(0.0, first_event_t - sim_start)
+		if not first_solver.is_empty()
+		else -1.0
+	)
+	var first_remaining := float(first_detail.get("estimated_completion_time", 0.0))
+	var last_event_t := float(last_solver.get("t", 0.0))
+	var last_solve_t := (
+		maxf(0.0, last_event_t - sim_start)
+		if not last_solver.is_empty()
+		else -1.0
+	)
+	var last_remaining := float(last_detail.get("estimated_completion_time", 0.0))
+	var predicted_completion: Variant = null
+	var prediction_error: Variant = null
+	var prediction_error_remaining: Variant = null
+	var predicted_last_completion: Variant = null
+
+	if first_solve_t >= 0.0 and first_remaining > 0.0:
+		predicted_completion = first_solve_t + first_remaining
+
+		if measured > 0.0:
+			prediction_error = measured - float(predicted_completion)
+			prediction_error_remaining = (
+				(measured - first_solve_t) - first_remaining
+			)
+
+	if last_solve_t >= 0.0 and last_remaining > 0.0:
+		predicted_last_completion = last_solve_t + last_remaining
+
+	var peak_time_abs := float(summary.get("peak_density_time", 0.0))
+	var peak_time_rel := maxf(0.0, peak_time_abs - sim_start) if peak_time_abs > 0.0 else 0.0
+	var first_assignment_abs := float(coverage.get("first_assignment_t", -1.0))
+	var last_assignment_abs := float(coverage.get("last_assignment_t", -1.0))
+	var first_assignment_rel := (
+		maxf(0.0, first_assignment_abs - sim_start)
+		if first_assignment_abs >= 0.0
+		else -1.0
+	)
+	var last_assignment_rel := (
+		maxf(0.0, last_assignment_abs - sim_start)
+		if last_assignment_abs >= 0.0
+		else -1.0
+	)
 	var experiment := String(metadata.get("experiment", experiment_name))
 	var scenario := String(
 		metadata.get("experiment_scenario",
@@ -384,7 +460,10 @@ static func _run_row(run: Dictionary, experiment_name: String) -> Dictionary:
 		"repeat_index": int(metadata.get("repeat_index", 0)),
 		"run_id": String(summary.get("run_id", header.get("run_id", run.get("demo_id", "")))),
 		"demo_id": String(run.get("demo_id", "")),
-		"build": String(metadata.get("simulation_version", hardware.get("project_version", ""))),
+		"build": String(metadata.get(
+			"simulation_version",
+			hardware.get("project_version", hardware.get("engine_version", ""))
+		)),
 		"engine": String(hardware.get("engine_version", "")),
 		"renderer": String(hardware.get("renderer", "")),
 		"physics_tick": float(metadata.get("physics_ticks_per_second", 0.0)),
@@ -395,7 +474,7 @@ static func _run_row(run: Dictionary, experiment_name: String) -> Dictionary:
 		"agents_spawned": spawned,
 		"agents_evacuated": evacuated,
 		"agents_active": int(summary.get("agents_active", 0)),
-		"incomplete_agents": maxi(0, spawned - evacuated - died),
+		"incomplete_agents": maxi(0, spawned - evacuated),
 		"deaths": died,
 		"failed_paths": int(run.get("route_failures", 0)),
 		"total_evacuation_time_s": measured,
@@ -412,7 +491,8 @@ static func _run_row(run: Dictionary, experiment_name: String) -> Dictionary:
 		"density_agent_seconds_above_1_5": float(summary.get("density_agent_seconds_above_1_5", 0.0)),
 		"density_agent_seconds_above_2_0": float(summary.get("density_agent_seconds_above_2_0", 0.0)),
 		"density_agent_seconds_above_2_5": float(summary.get("density_agent_seconds_above_2_5", 0.0)),
-		"peak_density_time_s": float(summary.get("peak_density_time", 0.0)),
+		"peak_density_time_s": peak_time_rel,
+		"peak_density_time_absolute_s": peak_time_abs,
 		"route_changes": int(summary.get("route_changes_total", 0)),
 		"route_switches": int(summary.get("route_switches_total", 0)),
 		"solver_solves": int(summary.get("optimizer", {}).get("solve_count", releases.size())),
@@ -423,16 +503,23 @@ static func _run_row(run: Dictionary, experiment_name: String) -> Dictionary:
 		"solver_rejected": int(summary.get("optimizer", {}).get("rejected", 0)),
 		"solver_timed_out": int(summary.get("optimizer", {}).get("timed_out", 0)),
 		"objective_evaluations": int(summary.get("optimizer", {}).get("evaluations", 0)),
-		"predicted_completion_s": predicted,
-		"prediction_error_s": predicted - measured if predicted > 0.0 and measured > 0.0 else null,
+		"predicted_first_remaining_s": first_remaining if first_solve_t >= 0.0 else null,
+		"predicted_completion_s": predicted_completion,
+		"prediction_error_s": prediction_error,
+		"prediction_error_remaining_s": prediction_error_remaining,
+		"predicted_last_completion_s": predicted_last_completion,
 		"coverage_assigned_fraction": float(coverage.get("assigned_fraction", 0.0)),
 		"coverage_assigned_agents": int(coverage.get("assigned_agents", 0)),
 		"coverage_adopted_agents": int(coverage.get("adopted_agents", 0)),
 		"coverage_logit_fallback": int(coverage.get("logit_fallback", 0)),
 		"coverage_commitment_skipped": int(coverage.get("commitment_skipped", 0)),
 		"coverage_hysteresis_held": int(coverage.get("hysteresis_held", 0)),
-		"first_assignment_t": float(coverage.get("first_assignment_t", -1.0)),
-		"last_assignment_t": float(coverage.get("last_assignment_t", -1.0)),
+		"first_assignment_t": first_assignment_rel,
+		"last_assignment_t": last_assignment_rel,
+		"first_assignment_absolute_t": first_assignment_abs,
+		"last_assignment_absolute_t": last_assignment_abs,
+		"first_solve_t_s": first_solve_t,
+		"last_solve_t_s": last_solve_t,
 		"objective_mode": String(configuration.get("mode", last_detail.get("mode", ""))),
 		"cohort_size_m": float(configuration.get("cohort_size", 0.0)),
 		"max_cohorts": int(configuration.get("max_cohorts", 0)),
@@ -442,6 +529,16 @@ static func _run_row(run: Dictionary, experiment_name: String) -> Dictionary:
 				configuration.get("parameters", {}).get("time_budget_ms", 0.0)
 			)
 		),
+		"solve_mode": String(configuration.get("solve_mode", "")) if optimizer_available else "",
+		"first_solve_delay_s": float(configuration.get("first_solve_delay", 0.0)) if optimizer_available else "",
+		"re_solve_interval_s": float(configuration.get("re_solve_interval", 0.0)) if optimizer_available else "",
+		"hysteresis_enabled": bool(configuration.get("hysteresis_enabled", false)) if optimizer_available else "",
+		"hysteresis_ratio": float(configuration.get("hysteresis_ratio", 0.0)) if optimizer_available else "",
+		"spawn_clearance": metadata.get("spawn_clearance", ""),
+		"pre_movement_mean_s": float(agent_parameters.get(
+			"pre_movement_mean",
+			metadata.get("pre_movement_mean", 0.0)
+		)),
 		"horizon_s": float(metadata.get("experiment_horizon_s", 0.0)),
 		"layout_signature": String(metadata.get("layout_signature", "")),
 		"hardware_fingerprint": String(hardware.get("fingerprint", "")),
@@ -562,6 +659,12 @@ static func _agent_rows(run: Dictionary) -> Array[Dictionary]:
 static func _exit_rows(run: Dictionary) -> Array[Dictionary]:
 	var rows: Array[Dictionary] = []
 	var summary: Dictionary = run.get("summary", {})
+	var optimizer: Dictionary = summary.get("optimizer", {})
+	var condition := (
+		String(optimizer.get("algorithm", ""))
+		if bool(optimizer.get("available", false))
+		else "baseline"
+	)
 	var final_tick: Dictionary = run.get("last_tick", {})
 	var tick_exits: Dictionary = {}
 
@@ -579,6 +682,7 @@ static func _exit_rows(run: Dictionary) -> Array[Dictionary]:
 		rows.append({
 			"run_id": String(summary.get("run_id", "")),
 			"demo_id": String(run.get("demo_id", "")),
+			"condition": condition,
 			"exit_id": exit_id,
 			"name": String(exit_data.get("name", "")),
 			"accepted": int(exit_data.get("accepted", 0)),
@@ -604,6 +708,14 @@ static func _exit_rows(run: Dictionary) -> Array[Dictionary]:
 static func _solve_rows(run: Dictionary) -> Array[Dictionary]:
 	var rows: Array[Dictionary] = []
 	var summary: Dictionary = run.get("summary", {})
+	var manifest: Dictionary = run.get("manifest", {})
+	var solve_mode := String(
+		manifest.get("metadata", {}).get("optimizer", {}).get(
+			"configuration", {}
+		).get("solve_mode", "")
+	)
+	var sim_start := float(summary.get("sim_start", 0.0))
+	var measured := float(summary.get("total_evacuation_time", 0.0))
 
 	for event_value: Variant in run.get("optimizer_events", []):
 		if not event_value is Dictionary:
@@ -616,6 +728,19 @@ static func _solve_rows(run: Dictionary) -> Array[Dictionary]:
 		var normalised: Dictionary = detail.get("normalised_terms", {})
 		var apply: Dictionary = detail.get("apply", {})
 		var terminated := _termination_reason(detail, solver)
+		var event_t := float(event.get("t", 0.0))
+		var relative_t := maxf(0.0, event_t - sim_start)
+		var predicted_remaining := float(detail.get("estimated_completion_time", 0.0))
+		var predicted_from_start: Variant = null
+		var measured_remaining: Variant = null
+		var error_remaining: Variant = null
+
+		if predicted_remaining > 0.0:
+			predicted_from_start = relative_t + predicted_remaining
+
+			if measured > 0.0:
+				measured_remaining = maxf(0.0, measured - relative_t)
+				error_remaining = float(measured_remaining) - predicted_remaining
 		var seed_cost: Variant = solver.get(
 			"seed_cost",
 			solver.get(
@@ -638,7 +763,8 @@ static func _solve_rows(run: Dictionary) -> Array[Dictionary]:
 			"run_id": String(summary.get("run_id", "")),
 			"demo_id": String(run.get("demo_id", "")),
 			"condition": String(detail.get("algorithm", event.get("name", ""))),
-			"t": float(event.get("t", 0.0)),
+			"t": event_t,
+			"time_since_start_s": relative_t,
 			"algorithm": String(detail.get("algorithm", event.get("name", ""))),
 			"mode": String(detail.get("mode", "")),
 			"cohorts": int(detail.get("cohort_count", 0)),
@@ -649,7 +775,11 @@ static func _solve_rows(run: Dictionary) -> Array[Dictionary]:
 			"held": int(apply.get("held", 0)),
 			"environment_version": int(detail.get("environment_version", -1)),
 			"estimated_cost": float(detail.get("estimated_cost", 0.0)),
-			"estimated_completion_s": float(detail.get("estimated_completion_time", 0.0)),
+			"estimated_completion_s": predicted_remaining,
+			"predicted_completion_from_start_s": predicted_from_start,
+			"measured_remaining_s": measured_remaining,
+			"prediction_error_remaining_s": error_remaining,
+			"solve_mode": solve_mode,
 			"estimated_average_s": float(detail.get("estimated_average_time", 0.0)),
 			"term_time_s": float(terms.get("time", 0.0)),
 			"term_congestion_s": float(terms.get("congestion", 0.0)),
@@ -858,7 +988,7 @@ static func _write_dictionary(path: String) -> void:
 		+ "| sim_duration_s | s | summary.duration (simulation clock, pauses excluded) |\n"
 		+ "| completed | bool | summary.all_required_evacuated |\n"
 		+ "| agents_spawned / agents_evacuated / agents_active | agents | summary |\n"
-		+ "| incomplete_agents | agents | spawned - evacuated - deaths |\n"
+		+ "| incomplete_agents | agents | spawned - evacuated (includes deaths) |\n"
 		+ "| deaths | agents | summary.agents_died |\n"
 		+ "| failed_paths | count | route events with success=false or reason=failed |\n"
 		+ "| total_evacuation_time_s | s | last admission - run start |\n"
@@ -869,17 +999,27 @@ static func _write_dictionary(path: String) -> void:
 		+ "| contact_p99_n | N | loaded per-agent contact-force samples |\n"
 		+ "| contact_agent_seconds_above_2kn / 3kn | agent-s | contact exposure above threshold |\n"
 		+ "| density_agent_seconds_above_1_5 / 2_0 / 2_5 | agent-s | density exposure |\n"
-		+ "| peak_density_time_s | s | simulation time of the peak sample |\n"
+		+ "| peak_density_time_s | s | run-relative time of the peak sample |\n"
+		+ "| peak_density_time_absolute_s | s | absolute session time of the peak sample |\n"
 		+ "| route_changes / route_switches | count | route events |\n"
 		+ "| solver_solves | count | optimizer events |\n"
 		+ "| solver_total_usec / mean / max | us | sum of result.computation_time_ms |\n"
 		+ "| pipeline_total_usec | us | sum of optimizer event total_usec (capture + solve + apply) |\n"
 		+ "| solver_rejected / timed_out | count | optimizer events |\n"
 		+ "| objective_evaluations | count | optimizer result.evaluations |\n"
-		+ "| predicted_completion_s | s | last optimizer estimate (never a measurement) |\n"
-		+ "| prediction_error_s | s | predicted - measured total time |\n"
+		+ "| predicted_first_remaining_s | s | first accepted solve's remaining estimate |\n"
+		+ "| predicted_completion_s | s | first solve time + first remaining estimate |\n"
+		+ "| prediction_error_s | s | measured total - predicted_completion_s |\n"
+		+ "| prediction_error_remaining_s | s | (measured total - first solve time) - first remaining estimate |\n"
+		+ "| predicted_last_completion_s | s | last solve time + last remaining estimate |\n"
 		+ "| coverage_* | agents / fraction / s | summary.coverage |\n"
+		+ "| first_assignment_t / last_assignment_t | s | run-relative coverage times |\n"
+		+ "| first_assignment_absolute_t / last_assignment_absolute_t | s | absolute session times |\n"
+		+ "| first_solve_t_s / last_solve_t_s | s | run-relative solve times |\n"
 		+ "| objective_mode / cohort_size_m / max_cohorts / time_budget_ms | - | optimizer configuration |\n"
+		+ "| solve_mode / first_solve_delay_s / re_solve_interval_s | - | optimizer solve policy |\n"
+		+ "| hysteresis_enabled / hysteresis_ratio | bool / ratio | switch guard |\n"
+		+ "| spawn_clearance / pre_movement_mean_s | m / s | controlled population inputs |\n"
 		+ "| horizon_s | s | manifest.metadata.experiment_horizon_s |\n"
 		+ "| layout_signature | hash | eviction plan / manifest map signature |\n"
 		+ "| hardware_fingerprint | text | OS + CPU + GPU + engine build |\n"
@@ -894,11 +1034,16 @@ static func _write_dictionary(path: String) -> void:
 		+ "the end are included from the final `tick` with `evacuated=false` "
 		+ "(right-censored).\n\n"
 		+ "## exits.csv (one row per run x exit)\n\n"
-		+ "Accepted, share, assigned_at_end, admission_rate, utilization, "
+		+ "Condition, accepted, share, assigned_at_end, admission_rate, utilization, "
 		+ "average/max wait, peak queue, receiving occupancy, rejections, "
 		+ "capacity/queue-full rejections, configured service rate, availability. "
 		+ "`utilization` is blank when the service rate is 0 (unlimited).\n\n"
 		+ "## solves.csv (one row per optimizer solve)\n\n"
+		+ "`t` is absolute session time; `time_since_start_s` is run-relative. "
+		+ "`estimated_completion_s` is the remaining estimate from that solve. "
+		+ "`predicted_completion_from_start_s` adds the solve time. "
+		+ "`measured_remaining_s` is the final measured total minus the solve time, "
+		+ "and `prediction_error_remaining_s` is measured minus predicted. "
 		+ "Solver time is `computation_time_ms`; pipeline time is the optimizer "
 		+ "event's `total_usec` (capture + solve + apply). `termination_reason` is "
 		+ "budget / exact / refused / iteration_limit. `seed_cost` / `final_cost` "

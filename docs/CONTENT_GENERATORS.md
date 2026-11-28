@@ -40,13 +40,14 @@ composited **behind** q1-q4; it is not a fifth connection state.
 ## Why they are not in Extras
 
 The short-lived **Extras -> Generators** page only listed world generators from
-`WorldGeneratorRegistry` (Flat Platform, Heightmap Terrain). It never called the
+`WorldGeneratorRegistry` (Flat Platform, Heightmap Terrain, PNG Map). It never called the
 content tools above. Removing that page on 2026-11-21 did not touch these scripts;
 they remain in the project and parse cleanly.
 
 World generation is a separate feature:
 
-- **New Map -> World Settings** chooses Flat Platform or Heightmap Terrain;
+- **New Map -> World Settings** chooses Flat Platform, Heightmap Terrain or
+  PNG Map;
 - `WorldGeneratorRegistry` is the list used by that dropdown;
 - saved worlds pin `generator`, `generator_version`, `seed`, `size` and
   `options` in `save.json`.
