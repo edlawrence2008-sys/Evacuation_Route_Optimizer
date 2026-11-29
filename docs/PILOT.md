@@ -123,7 +123,8 @@ pilot cannot inherit the active save's terrain.
 | Cell | Active at 30 s | Note |
 |---|---:|---|
 | S1 300 baseline, clean scene | 208 | improved from 232; not complete; stopped at 30 s |
-| S1 150 baseline, clean scene | 38 | strong improvement; stopped at 30 s; likely completes |
+| S1 150 baseline, clean scene | **complete** | 150/150 evacuated; 56.8 s simulation; 60.8 s wall; 6.7 MB |
+| S1 150 local search, clean scene | 19 at 30 s | stopped at 30 s; likely completes |
 
 The 150-agent fallback is the viable reduced design if the clean 300-agent cell
 still jams. The batch stays blocked until a full clean 300 cell completes, or
@@ -134,3 +135,23 @@ the paper adopts 150 agents for S1/S2.
 Do not start the 200-cell batch yet. Run the clean 300 baseline and local search
 to completion. If they complete, keep 300. If not, switch S1/S2 to 150 agents
 and update Chapter 3 / Table 7 before running the batch.
+
+### 200-cell batch (started)
+
+The 300-agent design was rejected after the clean scene still had 202 active at
+30 s. The 150-agent design was adopted: `experiments/assignment_150_v1.json`
+contains S1/S2, 10 conditions, 10 seeds = **200 cells**. The batch is running
+headless from `tests/pilot_runner.tscn` with `PILOT_ALL=1`; resume from
+`user://experiments/assignment_150_v1/completed.json`.
+
+| Item | Value |
+|---|---|
+| Manifest | `experiments/assignment_150_v1.json` |
+| Cells | 200 (S1/S2 × 10 conditions × 10 seeds) |
+| Agents | 150 per cell |
+| Expected wall-clock | ~3-4 h at ~60 s/cell plus solve/export |
+| Expected raw size | ~1.3-1.5 GB (6.7 MB/cell) |
+| Completeness rule | `require_complete: true`; failures are recorded and resumed |
+
+Chapter 4/5 and the remaining figures wait for this batch.
+
