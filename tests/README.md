@@ -60,6 +60,13 @@ godot --headless --path . --script res://tests/settings_ui_test.gd
 Total: **726 assertions across eighteen assertion harnesses**, plus the two
 timing-only benchmarks (20 harnesses total).
 
+## Pilot harness
+
+`tests/pilot_runner.tscn` is not part of the assertion suite. It loads the
+normal map, runs a small set of real experiment cells through
+`ExperimentRunner`, and prints wall-clock/storage for the 300-agent pilot. See
+`docs/PILOT.md`.
+
 Notes:
 
 - The nav and phase-1 tests are pure `SceneTree` scripts. **`--script` mode does

@@ -80,7 +80,7 @@ stream chunk -> cells + items -> collision body + nav cells -> mesh
   bodies, with compound collision, save/load, stability, fire, static bake and
   nav bake.
 - Sandbox-only systems: water (`WaterWorld`), gas/smoke/heat (`HazardWorld`),
-  structural integrity, false boids, day/night, CRT/compositor effects,
+  structural integrity, false boids, day/night, CRT effects,
   animals and ragdolls. They are not in the paper's claims.
 
 ## 5. Crowd and exits

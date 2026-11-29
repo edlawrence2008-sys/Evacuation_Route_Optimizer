@@ -1,0 +1,60 @@
+{
+	"experiment": "pilot_diagnostic_zero_rate",
+	"_notes": "Diagnostic only: S1 geometry with instant admission (rate 0) to separate crowd movement from finite-service queueing. Not part of the paper design.",
+	"scenarios": [
+		{
+			"id": "S1_symmetric",
+			"fixture": {
+				"id": "S1_diagnostic",
+				"width": 30,
+				"depth": 20,
+				"minimum_population": 300,
+				"spawn_clearance": 1.0,
+				"exits": [
+					{"id": "E1", "position": [3.0, 1.0, 3.0], "rate": 0.0},
+					{"id": "E2", "position": [26.5, 1.0, 3.0], "rate": 0.0},
+					{"id": "E3", "position": [3.0, 1.0, 16.5], "rate": 0.0},
+					{"id": "E4", "position": [26.5, 1.0, 16.5], "rate": 0.0}
+				]
+			},
+			"expected_exits": 4,
+			"expected_exit_ids": ["E1", "E2", "E3", "E4"],
+			"expected_service_rates": {"E1": 0.0, "E2": 0.0, "E3": 0.0, "E4": 0.0},
+			"population": 300,
+			"prepopulate": true,
+			"agent_cap": 700,
+			"quota": 300,
+			"horizon_s": 300,
+			"clean_scene": true,
+			"solve_mode": "single",
+			"first_solve_delay": 0.0,
+			"expected_solves": 0
+		}
+	],
+	"conditions": ["baseline"],
+	"seeds": [1001],
+	"repeat": 1,
+	"objective": "balanced",
+	"cohort_size": 4.0,
+	"max_cohorts": 60,
+	"time_budget_ms": 2000,
+	"horizon_s": 300,
+	"sampling_interval": 0.25,
+	"prepopulate": true,
+	"population_count": 300,
+	"agent_cap": 700,
+	"quota": 300,
+	"pre_movement_mean": 6.0,
+	"pre_movement_sigma": 0.7,
+	"pre_movement_max": 45.0,
+	"spawn_clearance": 1.0,
+	"first_solve_delay": 0.0,
+	"re_solve_interval": 15.0,
+	"hysteresis_enabled": true,
+	"hysteresis_ratio": 0.1,
+	"abort_on_failure": false,
+	"require_complete": false,
+	"resume": false,
+	"only": "",
+	"output_root": "user://experiments_pilot_diagnostic"
+}

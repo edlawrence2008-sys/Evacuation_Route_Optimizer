@@ -67,21 +67,28 @@ the build as apparatus, but they must not appear in the paper's claims.
   fonts, research model and method references.
 - Tests: `tools/run_tests.ps1` passes **726 checks, 0 failures, 20 harnesses**
   (18 assertion harnesses + 2 benchmarks); see `tests/README.md`.
-- Experiment batch: not yet run. The only existing exports are 12-agent smoke
-  runs.
+- Experiment batch: **blocked**. The 300-agent pilot jammed at 115-135 active
+  agents on both baseline and local search; instant exits did not clear the
+  crowd. Do not run the 200-cell batch until the movement issue is fixed. See
+  `docs/PILOT.md`.
 - Build: version `1.0.0`; export preset in `export_presets.cfg`; export
   templates must be installed locally before building.
 
 ## Frozen experiment build
 
-- Commit: `TBD after Week 1 commit`
-- Tag: `experiment-v1`
-- Code changes after the freeze require a new tag (`experiment-v1.1`) and a
-  rerun of the affected cells.
+- Commit: `990103b` (code freeze); tag `experiment-v1` points at this commit.
+  Documentation commits after the freeze do not change the build.
+- Tags: `experiment-v1` (original code freeze), `experiment-v1.1` (pilot
+  harness + `agents.csv` condition fix; movement not fixed).
+- Code changes after the freeze require a new tag (`experiment-v1.1` or later)
+  and a rerun of the affected cells.
 
 ## Known release gaps
 
-- 300-agent pilot and 200-cell batch not yet run.
+- 300-agent pilot ran and **failed**: both baseline and local search plateau
+  with 115-135 active agents; instant exits did not clear the crowd. The
+  200-cell batch is blocked pending a movement/pathing fix or a lower-density
+  design. See `docs/PILOT.md`.
 - Chapter 4/5 not written.
 - Parameter provenance table and missing empirical references are pending.
 - Figure pipeline currently covers box, predicted-vs-measured and Bland–Altman;
@@ -89,5 +96,8 @@ the build as apparatus, but they must not appear in the paper's claims.
   are pending.
 - `docs/CODEBASE_ANALYSIS.md` is archived; `docs/ARCHITECTURE.md` is the
   current architecture page.
+- The local `.godot_broken2/` directory is corrupt at the filesystem level. It
+  is git-ignored, untracked and not in the build; delete it with a filesystem
+  repair/cleanup tool when possible.
 - Sound-effect provenance is still being finalised; do not treat the current
   SFX set as cleared for redistribution.

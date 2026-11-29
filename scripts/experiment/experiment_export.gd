@@ -592,12 +592,14 @@ static func _condition_type(algorithm: String) -> String:
 static func _agent_rows(run: Dictionary) -> Array[Dictionary]:
 	var rows: Array[Dictionary] = []
 	var summary: Dictionary = run.get("summary", {})
-	var condition := String(
-		summary.get("optimizer", {}).get(
-			"algorithm",
-			run.get("manifest", {}).get("metadata", {}).get("optimizer", {}).get("configuration", {}).get("algorithm", "baseline")
-		)
-	)
+	var optimizer_config: Dictionary = run.get(
+		"manifest", {}
+	).get("metadata", {}).get("optimizer", {})
+	var configuration: Dictionary = optimizer_config.get("configuration", {})
+	var optimizer_available := bool(optimizer_config.get("available", false))
+	var condition := String(configuration.get("algorithm", "")) if optimizer_available else "baseline"
+	if condition.is_empty():
+		condition = "baseline"
 	var spawns: Dictionary = run.get("spawns", {})
 	var last_tick: Dictionary = run.get("last_tick", {})
 	var final_rows: Dictionary = {}
