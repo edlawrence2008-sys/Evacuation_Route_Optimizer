@@ -607,6 +607,122 @@ def exit_table(exits_path: Path) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _arrival_figures(export_dir: Path, runs: list[dict[str, str]], figures_dir: Path, plt) -> None:
+    path = export_dir / "agents.csv"
+    if not path.exists():
+        return
+    run_map = {row.get("run_id", ""): row for row in runs}
+    grouped: dict[tuple[str, str], dict[str, object]] = defaultdict(
+        lambda: {"times": [], "horizon": 300.0}
+    )
+    for agent in read_rows(path):
+        run = run_map.get(agent.get("run_id", ""))
+        if not run:
+            continue
+        scenario = run.get("scenario", "")
+        condition = run.get("condition", "")
+        key = (scenario, condition)
+        horizon = as_float(run.get("horizon_s"))
+        grouped[key]["horizon"] = horizon if horizon is not None else 300.0
+        if is_true(agent.get("evacuated")):
+            value = as_float(agent.get("evacuation_time_s"))
+            if value is not None:
+                grouped[key]["times"].append(value)
+        else:
+            grouped[key]["times"].append(float(grouped[key]["horizon"]))
+
+    for scenario in sorted({key[0] for key in grouped}):
+        figure, axis = plt.subplots(figsize=(9, 5))
+        drew = False
+        for (row_scenario, condition), data in sorted(grouped.items()):
+            if row_scenario != scenario:
+                continue
+            times = sorted(float(value) for value in data["times"])
+            if not times:
+                continue
+            fractions = [(index + 1) / len(times) for index in range(len(times))]
+            axis.step(times, fractions, where="post", label=label(condition))
+            drew = True
+        if not drew:
+            plt.close(figure)
+            continue
+        axis.set_xlabel("Time since run start (s)")
+        axis.set_ylabel("Fraction evacuated")
+        axis.set_ylim(0.0, 1.02)
+        axis.set_title(f"{scenario}: arrival / survival curves")
+        axis.legend(fontsize=8)
+        figure.tight_layout()
+        figure.savefig(figures_dir / f"arrival_{scenario}.png", dpi=160)
+        plt.close(figure)
+
+
+def _exit_share_figures(export_dir: Path, runs: list[dict[str, str]], figures_dir: Path, plt) -> None:
+    path = export_dir / "exits.csv"
+    if not path.exists():
+        return
+    run_map = {row.get("run_id", ""): row for row in runs}
+    grouped: dict[tuple[str, str], Counter] = defaultdict(Counter)
+    exit_ids: set[str] = set()
+    for exit_row in read_rows(path):
+        run = run_map.get(exit_row.get("run_id", ""))
+        if not run:
+            continue
+        key = (run.get("scenario", ""), run.get("condition", ""))
+        exit_id = exit_row.get("exit_id", "")
+        if not exit_id:
+            continue
+        exit_ids.add(exit_id)
+        grouped[key][exit_id] += as_int(exit_row.get("accepted"))
+
+    ids = sorted(exit_ids)
+    for scenario in sorted({key[0] for key in grouped}):
+        conditions = [key for key in sorted(grouped) if key[0] == scenario]
+        labels = [label(key[1]) for key in conditions]
+        bottoms = [0] * len(conditions)
+        figure, axis = plt.subplots(figsize=(9, 5))
+        for exit_id in ids:
+            values = [grouped[key][exit_id] for key in conditions]
+            axis.bar(labels, values, bottom=bottoms, label=exit_id)
+            bottoms = [bottoms[index] + values[index] for index in range(len(values))]
+        axis.set_ylabel("Accepted agents")
+        axis.set_title(f"{scenario}: exit shares")
+        axis.tick_params(axis="x", rotation=25)
+        axis.legend(title="Exit", fontsize=8)
+        figure.tight_layout()
+        figure.savefig(figures_dir / f"exit_shares_{scenario}.png", dpi=160)
+        plt.close(figure)
+
+
+def _convergence_figures(export_dir: Path, figures_dir: Path, plt) -> None:
+    path = export_dir / "convergence.csv"
+    if not path.exists():
+        return
+    rows = read_rows(path)
+    if not rows:
+        return
+    grouped: dict[str, dict[int, list[float]]] = defaultdict(lambda: defaultdict(list))
+    for row in rows:
+        condition = row.get("condition", "")
+        iteration = as_int(row.get("iteration"))
+        cost = as_float(row.get("best_cost"))
+        if condition and iteration > 0 and cost is not None:
+            grouped[condition][iteration].append(cost)
+    if not grouped:
+        return
+    figure, axis = plt.subplots(figsize=(9, 5))
+    for condition in sorted(grouped):
+        iterations = sorted(grouped[condition])
+        values = [statistics.fmean(grouped[condition][iteration]) for iteration in iterations]
+        axis.plot(iterations, values, label=label(condition))
+    axis.set_xlabel("Iteration")
+    axis.set_ylabel("Best objective cost")
+    axis.set_title("Convergence of the budgeted search conditions")
+    axis.legend(fontsize=8)
+    figure.tight_layout()
+    figure.savefig(figures_dir / "convergence.png", dpi=160)
+    plt.close(figure)
+
+
 def make_figures(rows: list[dict[str, str]], output_dir: Path) -> str:
     try:
         import matplotlib.pyplot as plt
@@ -614,8 +730,6 @@ def make_figures(rows: list[dict[str, str]], output_dir: Path) -> str:
         return f"Figures skipped: matplotlib unavailable ({exc}).\n"
 
     valid, _ = split_valid(rows)
-    if not valid:
-        return "Figures skipped: no complete runs.\n"
     figures_dir = output_dir / "figures"
     figures_dir.mkdir(parents=True, exist_ok=True)
     scenarios = sorted({row.get("scenario", "") for row in valid})
@@ -633,7 +747,7 @@ def make_figures(rows: list[dict[str, str]], output_dir: Path) -> str:
         if not data:
             continue
         figure, axis = plt.subplots(figsize=(10, 5))
-        axis.boxplot(data, labels=labels)
+        axis.boxplot(data, tick_labels=labels)
         axis.set_ylabel("Total evacuation time (s)")
         axis.set_title(f"{scenario}: total evacuation time by condition")
         axis.tick_params(axis="x", rotation=25)
@@ -681,6 +795,10 @@ def make_figures(rows: list[dict[str, str]], output_dir: Path) -> str:
         figure.tight_layout()
         figure.savefig(figures_dir / "bland_altman.png", dpi=160)
         plt.close(figure)
+
+    _arrival_figures(output_dir, rows, figures_dir, plt)
+    _exit_share_figures(output_dir, rows, figures_dir, plt)
+    _convergence_figures(output_dir, figures_dir, plt)
 
     return f"Figures written to {figures_dir}.\n"
 
