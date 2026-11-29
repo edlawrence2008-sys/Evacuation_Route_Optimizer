@@ -95,8 +95,10 @@ the build as apparatus, but they must not appear in the paper's claims.
   150 cell reached 38. Validate the clean 300 cell or adopt 150 before the
   batch. The 200-cell batch remains blocked. See `docs/PILOT.md`.
 - Chapter 4/5 not written.
-- Parameter provenance table and missing empirical references are pending.
-- Figure pipeline currently covers box, predicted-vs-measured and Bland–Altman;
+- Parameter provenance table (§3.13.8) and the missing empirical references
+  are added; the full-text reference audit and Figure 1 regeneration are still
+  pending.
+- Figure pipeline currently covers box, predicted-vs-measured and Bland-Altman;
   arrival/survival, exit-share, density/queue, convergence and overlay figures
   are pending.
 - `docs/CODEBASE_ANALYSIS.md` is archived; `docs/ARCHITECTURE.md` is the

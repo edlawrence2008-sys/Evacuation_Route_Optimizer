@@ -6,8 +6,18 @@
 			"id": "S1_symmetric",
 			"fixture_preset": "s1",
 			"expected_exits": 4,
-			"expected_exit_ids": ["E1", "E2", "E3", "E4"],
-			"expected_service_rates": {"E1": 1.2, "E2": 1.2, "E3": 1.2, "E4": 1.2},
+			"expected_exit_ids": [
+				"E1",
+				"E2",
+				"E3",
+				"E4"
+			],
+			"expected_service_rates": {
+				"E1": 1.2,
+				"E2": 1.2,
+				"E3": 1.2,
+				"E4": 1.2
+			},
 			"population": 150,
 			"prepopulate": true,
 			"agent_cap": 400,
@@ -16,11 +26,16 @@
 			"clean_scene": true,
 			"solve_mode": "single",
 			"first_solve_delay": 0.0,
-			"expected_solves": 0
+			"expected_solves": 1
 		}
 	],
-	"conditions": ["baseline", "local_search"],
-	"seeds": [1001],
+	"conditions": [
+		"baseline",
+		"local_search"
+	],
+	"seeds": [
+		1001
+	],
 	"repeat": 1,
 	"objective": "balanced",
 	"cohort_size": 4.0,

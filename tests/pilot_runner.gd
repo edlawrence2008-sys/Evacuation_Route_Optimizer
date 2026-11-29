@@ -19,6 +19,25 @@ func _ready() -> void:
 	if manifest.is_empty():
 		manifest = MANIFEST
 
+	if OS.get_environment("PILOT_ALL").strip_edges() == "1":
+		var started := Time.get_ticks_msec()
+		print("PILOT batch start %s" % manifest)
+		var result: Dictionary = await ExperimentRunner.start_from_file(manifest, {})
+		var wall_s := (Time.get_ticks_msec() - started) / 1000.0
+		print("PILOT batch result wall_s=%.1f ok=%s" % [
+			wall_s,
+			str(result.get("ok", false)),
+		])
+		print("PILOT batch summary %s" % JSON.stringify(result))
+		var root := "user://experiments"
+		print("PILOT batch storage_bytes=%d root=%s" % [
+			_tree_size(root),
+			ProjectSettings.globalize_path(root),
+		])
+		print("PILOT batch done")
+		get_tree().quit(0)
+		return
+
 	var configured := OS.get_environment("PILOT_CELLS").strip_edges()
 	if configured.is_empty():
 		configured = DEFAULT_CELLS

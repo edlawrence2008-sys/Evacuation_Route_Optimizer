@@ -732,6 +732,37 @@ Each exit is a trigger cylinder (1 m radius, 2 m tall). With `exit_service_rate 
 
 The experiment fixes the 30 Hz physics tick, the crowd parameters above, the desired-speed and pre-movement distributions (6.0 s mean), the navigation weights and flow-field setting, the objective weights, the 4 m cohort size, the 60-cohort cap, the 0.25 s recording interval, the 2000 ms search budget for C5-C7, the 1.0 m spawn clearance, the solve mode (single for S1/S2; continuous for S3/S4), the first-solve delay (0 s for S1/S2, 1 s for S4, spawn-complete for S3), the 15 s re-solve interval, and the 0.10 hysteresis ratio. Each fixture uses a fresh isolated navigation grid, not the terrain of whichever save is open. Scenario-specific values (agent count, floor size, exits, service rates) are declared in Table 7. Any deviation is recorded in the run manifest and invalidates the run.
 
+#### **3.13.8 Parameter provenance**
+
+The following table separates literature values from engineering assumptions and tuning choices. It is the audit trail for every constant used in the study; values without a literature source are explicitly labelled.
+
+| Parameter | Value | Source / basis | Type |
+|---|---|---|---|
+| Desired speed mean | 1.34 m/s | Weidmann (1993) | Literature |
+| Desired speed SD | 0.26 m/s | Weidmann (1993); re-checked against Bosina and Weidmann (2016) | Literature |
+| Desired speed truncation | 0.6-2.2 m/s | Keeps the distribution physical | Assumption |
+| SFM *A* / *B* | 2000 N / 0.08 m | Helbing and Molnar (1995); Helbing, Farkas and Vicsek (2000) | Literature |
+| Contact *k* / *κ* / *τ* | 120 000 N/m / 240 000 kg/(m·s) / 0.5 s | Helbing, Farkas and Vicsek (2000) | Literature |
+| Anisotropy *λ* | 0.35 | Anisotropic SFM form; value chosen for moderate front/back asymmetry | Tuning |
+| Body mass | 78 kg | Approximate adult mean (Helbing et al. use 80 kg) | Assumption |
+| Body radius | 0.25 m | Member collision sphere; shoulder half-width | Design |
+| Pre-movement delay | lognormal, mean 6.0 s, shape 0.7, truncation 45 s | Distribution form from Purser and Bensilum (2001) and Forssberg et al. (2019); the values are priors, not a calibration | Assumption |
+| Exit-choice weights | -0.012 distance, -3.0 density, +1.5 visibility, +0.8 familiarity | Logit form from Lovreglio et al. (2014); weights are priors | Assumption |
+| Exit service rates | 1.2 / 1.6, 1.1, 0.7, 0.4 persons/s | Scenario inputs; not door measurements | Assumption |
+| Predicted specific flow *q<sub>max</sub>* | 1.3 persons/(m·s) | Congestion predictor; below the peak specific-flow literature values | Assumption |
+| Contact-force thresholds | 2 kN / 3 kN | Diagnostic range informed by Li et al. (2020); not an injury threshold | Diagnostic |
+| Density thresholds | 1.5 / 2.0 / 2.5 persons/m² | Fruin (1971) level-of-service bands; project-defined cut points | Diagnostic |
+| Cohort size / cap | 4 m / 60 | Search granularity; sensitivity not yet run | Design |
+| Search budget | 2000 ms | Wall-clock cap for C5-C7; 250 ms sensitivity planned | Design |
+| Objective weights | 1.0 time / 0.4 congestion / 0.3 queue | Balanced preset; normative | Design |
+| ACO parameters | 16 ants, 40 iterations, *q*₀ = 0.7, *α* = 1, *β* = 2, evaporation 0.1 | Dorigo and Gambardella (1997) for ACS; values are tuning choices | Tuning |
+| PSO parameters | 24 particles, 60 iterations, inertia 0.72, *c*₁ = *c*₂ = 1.49 | Kennedy and Eberhart (1995); Clerc and Kennedy (2002) for constriction; values are tuning choices | Tuning |
+| Local search | single-cohort moves + pair swaps, four passes | Hoos and Stutzle (2004) | Literature |
+| Static flow | min-cost flow | Ahuja, Magnanti and Orlin (1993) | Literature |
+| Time-expanded flow | time-expanded network | Hoppe and Tardos (2000); Ford and Fulkerson (1958) | Literature |
+
+The table is deliberately conservative: no behavioural prior is presented as a measured constant, and no exit rate is presented as a door measurement. A sensitivity analysis over the pre-movement and exit-choice priors is future work.
+
 ### **3.14 Verification, Reliability, and Validity** [BLUEPRINT]
 
 **Software verification.** The implementation is checked by headless harnesses covering cohort construction, the objective, the FIFO queue model, congestion prediction, reachability, determinism, exactness on small instances, all algorithm registrations, application and recording, demo restore, and a 600-agent scale test. The experiment harness is additionally checked for fixture capacity (a 300-agent primary fixture and a 600-agent scale fixture), fresh-grid isolation, per-scenario condition subsets, single-solve enforcement, run-relative time fields, aligned prediction export, tidy tables, and resume behaviour. The exact-search reference is used to confirm that no heuristic returns a better-than-exact cost on small instances, and that ACO/PSO/flow never return worse than their own seed or the nearest-exit guard. These checks establish that the code behaves as specified; they do not establish real-world validity.
@@ -855,7 +886,13 @@ Ahuja, R. K., Magnanti, T. L., & Orlin, J. B. (1993). *Network flows: Theory, al
 
 Bland, J. M., & Altman, D. G. (1986). Statistical methods for assessing agreement between two methods of clinical measurement. *The Lancet, 327*(8476), 307–310. https://doi.org/10.1016/S0140-6736(86)90837-8
 
+Bosina, E., & Weidmann, U. (2016). Estimating pedestrian speed using aggregated literature data. *Physica A: Statistical Mechanics and its Applications, 471*, 1022–1036. https://doi.org/10.1016/j.physa.2016.09.044
+
 Chen, X. W., & Zhan, F. B. (2008). Agent-based modelling and simulation of urban evacuation: Relative effectiveness of simultaneous and staged evacuation strategies. *Journal of the Operational Research Society, 59*(1), 25–33. https://doi.org/10.1057/palgrave.jors.2602321
+
+Clerc, M., & Kennedy, J. (2002). The particle swarm—explosion, stability, and convergence in a multidimensional complex space. *IEEE Transactions on Evolutionary Computation, 6*(1), 58–73. https://doi.org/10.1109/4235.985692
+
+Cohen, J. (1988). *Statistical power analysis for the behavioral sciences* (2nd ed.). Lawrence Erlbaum.
 
 Cuesta, A., Ronchi, E., Gwynne, S. M. V., Kinsey, M. J., Hunt, A. L. E., & Alvear, D. (2017). School egress data: Comparing the configuration and validation of five egress modelling tools. *Fire and Materials, 41*(5), 535–554. https://doi.org/10.1002/fam.2405
 
@@ -866,6 +903,14 @@ Dijkstra, E. W. (1959). A note on two problems in connexion with graphs. *Numeri
 Dorigo, M., & Gambardella, L. M. (1997). Ant colony system: A cooperative learning approach to the traveling salesman problem. *IEEE Transactions on Evolutionary Computation, 1*(1), 53–66. https://doi.org/10.1109/4235.585892
 
 Duives, D. C., Daamen, W., & Hoogendoorn, S. P. (2013). State-of-the-art crowd motion simulation models. *Transportation Research Part C: Emerging Technologies, 37*, 193–209. https://doi.org/10.1016/j.trc.2013.02.005
+
+Efron, B., & Tibshirani, R. J. (1993). *An introduction to the bootstrap*. Chapman & Hall.
+
+Ford, L. R., Jr., & Fulkerson, D. R. (1958). Constructing maximal dynamic flows from static flows. *Operations Research, 6*(3), 419–433. https://doi.org/10.1287/opre.6.3.419
+
+Forssberg, M., Kjellström, J., Frantzich, H., Mossberg, A., & Nilsson, D. (2019). The variation of pre-movement time in building evacuation. *Fire Technology*. https://doi.org/10.1007/s10694-019-00881-1
+
+Fruin, J. J. (1971). *Pedestrian planning and design*. Metropolitan Association of Urban Designers and Environmental Planners.
 
 Fu, Y., Shi, W., Zeng, Y., Zhang, H., Liu, X., & Liu, Y. (2021). Simulation study on pedestrian evacuation optimization in a multi-exit building. *Journal of Physics: Conference Series, 1780*(1), Article 012024. https://doi.org/10.1088/1742-6596/1780/1/012024
 
@@ -884,6 +929,8 @@ Hao, Y., Zhang, B., Shao, C., & Xing, Y. (2014). Exit selection strategy in pede
 Hart, P. E., Nilsson, N. J., & Raphael, B. (1968). A formal basis for the heuristic determination of minimum cost paths. *IEEE Transactions on Systems Science and Cybernetics, 4*(2), 100–107. https://doi.org/10.1109/TSSC.1968.300136
 
 Helbing, D., Buzna, L., Johansson, A., & Werner, T. (2005). Self-organized pedestrian crowd dynamics: Experiments, simulations, and design solutions. *Transportation Science, 39*(1), 1–24. https://doi.org/10.1287/trsc.1040.0108
+
+Helbing, D., Johansson, A., & Al-Abideen, H. Z. (2007). Dynamics of crowd disasters: An empirical study. *Physical Review E, 75*, 046109. https://doi.org/10.1103/PhysRevE.75.046109
 
 Helbing, D., Farkas, I., & Vicsek, T. (2000). Simulating dynamical features of escape panic. *Nature, 407*, 487–490. https://doi.org/10.1038/35035023
 
@@ -905,17 +952,25 @@ Kendall, D. G. (1953). Stochastic processes occurring in the theory of queues an
 
 Koo, J., Kim, Y. S., Kim, B.-I., & Christensen, K. (2013). A comparative study of evacuation strategies for people with disabilities in high-rise building evacuation. *Expert Systems with Applications, 40*(2), 408–417. https://doi.org/10.1016/j.eswa.2012.07.017
 
+Kretz, T., Grünebohm, A., & Schreckenberg, M. (2006). Experimental study of pedestrian flow through a bottleneck. *Journal of Statistical Mechanics: Theory and Experiment, 2006*(10), P10014. https://doi.org/10.1088/1742-5468/2006/10/P10014
+
 Kurdi, H. A., Al-Megren, S., Althunyan, R., & Almulifi, A. (2018). Effect of exit placement on evacuation plans. *European Journal of Operational Research, 269*(2), 749–759. https://doi.org/10.1016/j.ejor.2018.01.050
+
+Li, X., Song, W., Xu, X., Zhang, J., Xia, L., & Shi, C. (2020). Experimental study on pedestrian contact force under different degrees of crowding. *Safety Science, 127*, 104713. https://doi.org/10.1016/j.ssci.2020.104713
 
 Lovreglio, R., Borri, D., dell’Olio, L., & Ibeas, A. (2014). A discrete choice model based on random utilities for exit choice in emergency evacuations. *Safety Science, 62*, 418–426. https://doi.org/10.1016/j.ssci.2013.10.004
 
 Moussaïd, M., Helbing, D., & Theraulaz, G. (2011). How simple rules determine pedestrian behavior and crowd disasters. *Proceedings of the National Academy of Sciences, 108*(17), 6884–6888. https://doi.org/10.1073/pnas.1016507108
+
+Purser, D. A., & Bensilum, M. (2001). Quantification of behaviour for engineering design standards and escape time calculations. *Safety Science, 38*(2), 157–182. https://doi.org/10.1016/S0925-7535(00)00066-7
 
 Nirwana, H., Firgiawan, W., Cokrowibowo, S., & Zainuddin, Z. (2024). An intelligent optimazitation method for evacuation route planning in the occurrence of natural disasters. *Engineering, Technology & Applied Science Research, 14*(6), 17696–17703. https://doi.org/10.48084/etasr.8538
 
 Senanayake, G., Kieu, M., Zou, Y., & Dirks, K. N. (2024). Agent-based simulation for pedestrian evacuation: A systematic literature review. *International Journal of Disaster Risk Reduction, 111*, Article 104705. https://doi.org/10.1016/j.ijdrr.2024.104705
 
 Seyfried, A., Steffen, B., Klingsch, W., & Boltes, M. (2005). The fundamental diagram of pedestrian movement revisited. *Journal of Statistical Mechanics: Theory and Experiment, 2005*(10), Article P10002. https://doi.org/10.1088/1742-5468/2005/10/P10002
+
+Seyfried, A., Passon, O., Steffen, B., Boltes, M., Rupprecht, T., & Klingsch, W. (2009). New insights into pedestrian flow through bottlenecks. *Transportation Science, 43*(3), 395–406. https://doi.org/10.1287/trsc.1090.0263
 
 Shrout, P. E., & Fleiss, J. L. (1979). Intraclass correlations: Uses in assessing rater reliability. *Psychological Bulletin, 86*(2), 420–428. https://doi.org/10.1037/0033-2909.86.2.420
 
