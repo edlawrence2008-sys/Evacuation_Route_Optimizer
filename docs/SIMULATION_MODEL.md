@@ -7,7 +7,7 @@
 > [`SIM_MEASUREMENTS.md`](SIM_MEASUREMENTS.md) (recorded metrics and run files),
 > [`OPTIMIZER.md`](OPTIMIZER.md) (planned decision layer that consumes these
 > measurements),
-> [`CODEBASE_ANALYSIS.md`](CODEBASE_ANALYSIS.md) section 4.3-4.5 (system context).
+> [`ARCHITECTURE.md`](ARCHITECTURE.md) (system context).
 > **Target:** **600 live agents at 30 Hz physics** on the test map, with an
 > explicit, defensible Social Force Model rather than the previous ad-hoc
 > separation push.

@@ -1,7 +1,8 @@
 [gd_scene format=3 uid="uid://65jplqtvkywd"]
 
 [ext_resource type="Script" uid="uid://c676wwp5ne7wx" path="res://scripts/player.gd" id="1_3vyb7"]
-[ext_resource type="AudioStream" uid="uid://dulirxg6t4exo" path="res://sounds/entities/player/generic_step.mp3" id="3_qhqgy"]
+[ext_resource type="Script" uid="uid://bf2g8bt4av8pn" path="res://resources/movement_parameters.gd" id="2_fjrip"]
+[ext_resource type="AudioStream" uid="uid://brqy18dcwyilq" path="res://sounds/entities/player/step.mp3" id="3_step"]
 [ext_resource type="AudioStream" uid="uid://ddkfq8c61lk71" path="res://sounds/entities/player/slide_loop.wav" id="4_dqkch"]
 [ext_resource type="AudioStream" uid="uid://ubaxds7hja36" path="res://sounds/entities/player/slide_start.wav" id="5_qlg0r"]
 [ext_resource type="AudioStream" uid="uid://dhdqyw14hwn7" path="res://sounds/entities/player/jump.mp3" id="6_tuyoq"]
@@ -10,13 +11,16 @@
 [ext_resource type="AudioStream" uid="uid://cih14clg47oeh" path="res://sounds/entities/player/generic_land_impact.mp3" id="9_ur7pv"]
 [ext_resource type="Script" uid="uid://dicxn3bycy5f5" path="res://scripts/NPCstuff/HealthComponent.gd" id="11_d2wvv"]
 [ext_resource type="Script" uid="uid://drfn0psjvx7dm" path="res://scripts/BuildController.gd" id="12_build"]
-[ext_resource type="AudioStream" uid="uid://dnl57nakf4jq0" path="res://sounds/items/lift_click_loop.wav" id="13_a8ls1"]
 [ext_resource type="PackedScene" uid="uid://x5fl10b2coqt" path="res://scenes/hud.tscn" id="13_hud"]
 [ext_resource type="Script" uid="uid://b6t2nrehlg7xg" path="res://scenes/hand_item.gd" id="14_hand"]
 [ext_resource type="AudioStream" uid="uid://bw62r0gdqxylo" path="res://sounds/entities/player/build_hold_loop.wav" id="15_buildloop"]
+[ext_resource type="AudioStream" uid="uid://bm1kt7qncjcxp" path="res://sounds/entities/player/build_hold_increment.mp3" id="16_buildinc"]
 [ext_resource type="AudioStream" uid="uid://dqlfkmhdsxrna" path="res://sounds/entities/player/build_hold_cancel.mp3" id="17_buildcancel"]
 [ext_resource type="AudioStream" uid="uid://ynhru1jvsj7x" path="res://sounds/entities/player/build_rotate.mp3" id="18_buildrotate"]
 [ext_resource type="PackedScene" uid="uid://crksyxvtcbhx6" path="res://scenes/menu/pause_menu.tscn" id="19_pause"]
+
+[sub_resource type="Resource" id="Resource_smehm"]
+script = ExtResource("2_fjrip")
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_g2els"]
 radius = 0.25
@@ -26,6 +30,7 @@ height = 1.8
 collision_layer = 3
 collision_mask = 19
 script = ExtResource("1_3vyb7")
+parameters = SubResource("Resource_smehm")
 
 [node name="HUD" type="CanvasLayer" parent="." unique_id=389284382]
 
@@ -40,7 +45,6 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.5, 0)
 [node name="CameraSmooth" type="Node3D" parent="head" unique_id=1772439988]
 
 [node name="Camera3D" type="Camera3D" parent="head/CameraSmooth" unique_id=321400013]
-physics_interpolation_mode = 0
 far = 1024.0
 
 [node name="RayCast3D" type="RayCast3D" parent="head/CameraSmooth/Camera3D" unique_id=38687398]
@@ -61,8 +65,8 @@ script = ExtResource("11_d2wvv")
 
 [node name="step" type="AudioStreamPlayer3D" parent="." unique_id=1924304095]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.45225734, 0)
-stream = ExtResource("3_qhqgy")
-volume_db = 2.5
+stream = ExtResource("3_step")
+volume_db = -0.5
 
 [node name="slide" type="AudioStreamPlayer3D" parent="." unique_id=1692895832]
 stream = ExtResource("4_dqkch")
@@ -94,7 +98,7 @@ stream = ExtResource("15_buildloop")
 max_db = 6.0
 
 [node name="build_hold_increment" type="AudioStreamPlayer3D" parent="." unique_id=266960892]
-stream = ExtResource("13_a8ls1")
+stream = ExtResource("16_buildinc")
 volume_db = -25.0
 max_db = 1.0
 

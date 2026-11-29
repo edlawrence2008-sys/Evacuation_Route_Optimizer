@@ -11,6 +11,7 @@ extends SceneTree
 const Gen = preload("res://scripts/world/PngMapGenerator.gd")
 
 const IMAGE_PATH := "user://png_map_generator_test.png"
+const COLOR_IMAGE_PATH := "user://png_map_generator_color_test.png"
 
 var _checks: int = 0
 var _failures: int = 0
@@ -27,6 +28,7 @@ func _run() -> void:
 	_test_scale()
 	_test_flip_z()
 	_test_rotation_and_flips()
+	_test_hybrid_mode()
 	_test_height_mode()
 	_test_alpha_threshold()
 	_test_centred_footprint()
@@ -36,6 +38,7 @@ func _run() -> void:
 	_test_determinism()
 
 	DirAccess.remove_absolute(IMAGE_PATH)
+	DirAccess.remove_absolute(COLOR_IMAGE_PATH)
 
 	print("checks=%d failures=%d" % [_checks, _failures])
 	print("=== %s ===" % ("PASS" if _failures == 0 else "FAIL"))
@@ -53,6 +56,15 @@ func _expect(condition: bool, label: String, detail: String = "") -> void:
 
 
 func _make_image(width: int, height: int, colors: Array) -> bool:
+	return _make_image_to(IMAGE_PATH, width, height, colors)
+
+
+func _make_image_to(
+	path: String,
+	width: int,
+	height: int,
+	colors: Array
+) -> bool:
 	var image := Image.create(width, height, false, Image.FORMAT_RGBA8)
 	image.fill(Color(0, 0, 0, 0))
 
@@ -63,7 +75,7 @@ func _make_image(width: int, height: int, colors: Array) -> bool:
 			if index < colors.size():
 				image.set_pixel(x, y, colors[index])
 
-	return image.save_png(IMAGE_PATH) == OK
+	return image.save_png(path) == OK
 
 
 func _make_generator() -> Gen:
@@ -277,6 +289,57 @@ func _test_rotation_and_flips() -> void:
 	_expect(
 		int(generator.sample_column(1, 0).get("surface_item", -1)) == 13,
 		"transform: rotation then flip E-W far"
+	)
+
+
+func _test_hybrid_mode() -> void:
+	var height_ok := _make_image(2, 1, [
+		Color(0, 0, 0, 1),
+		Color(1, 1, 1, 1),
+	])
+	var color_ok := _make_image_to(COLOR_IMAGE_PATH, 4, 1, [
+		Color(1, 0, 0, 1),
+		Color(1, 0, 0, 1),
+		Color(0, 1, 0, 1),
+		Color(0, 1, 0, 1),
+	])
+	_expect(height_ok and color_ok, "hybrid: images written")
+
+	var generator = _make_generator()
+	generator.apply_params({
+		"mode": Gen.Mode.HYBRID,
+		"color_image_path": COLOR_IMAGE_PATH,
+		"color_map": {"#ff0000": 10, "#00ff00": 11},
+		"base_height": 2,
+		"height_range": 10,
+		"auto_palette": false,
+	})
+
+	var left: Dictionary = generator.sample_column(0, 0)
+	var right: Dictionary = generator.sample_column(1, 0)
+	_expect(
+		int(left.get("height", -1)) == 2,
+		"hybrid: black height pixel -> base height"
+	)
+	_expect(
+		int(right.get("height", -1)) == 12,
+		"hybrid: white height pixel -> base + range"
+	)
+	_expect(
+		int(left.get("surface_item", -1)) == 10,
+		"hybrid: colour image red -> item 10"
+	)
+	_expect(
+		int(right.get("surface_item", -1)) == 11,
+		"hybrid: colour image green -> item 11"
+	)
+
+	# Without a second image, HYBRID falls back to the height image colours.
+	generator.color_image_path = ""
+	generator.invalidate()
+	_expect(
+		int(generator.sample_column(0, 0).get("surface_item", -1)) == 99,
+		"hybrid: missing colour image falls back to default"
 	)
 
 

@@ -22,7 +22,7 @@
 > [`EVACUATION_POINTS.md`](EVACUATION_POINTS.md) (admission policy) -
 > [`SIM_MEASUREMENTS.md`](SIM_MEASUREMENTS.md) (recorded fields) -
 > [`DEMOS.md`](DEMOS.md) (experiment library and comparer) -
-> [`CODEBASE_ANALYSIS.md`](CODEBASE_ANALYSIS.md) section 4.4, section 4.18.
+> [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
 This page records the analysis behind the "optimizer" half of the title: what
 the proposed feature set assumes, what the project already provides, which parts

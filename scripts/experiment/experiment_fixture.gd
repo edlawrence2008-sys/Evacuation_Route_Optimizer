@@ -417,7 +417,10 @@ func clear() -> void:
 		var node: Node = entry.get("node")
 
 		if node != null and is_instance_valid(node):
-			node.process_mode = int(entry.get("mode", Node.PROCESS_MODE_INHERIT))
+			node.process_mode = (
+				int(entry.get("mode", Node.PROCESS_MODE_INHERIT))
+				as Node.ProcessMode
+			)
 			node.set_process(bool(entry.get("process", true)))
 			node.set_physics_process(bool(entry.get("physics", true)))
 

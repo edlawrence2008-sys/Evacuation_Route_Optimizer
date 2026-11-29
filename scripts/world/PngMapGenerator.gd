@@ -10,6 +10,9 @@ extends "res://scripts/world/WorldGenerator.gd"
 ##   HEIGHT  – pixel brightness becomes terrain height, so a greyscale image
 ##             works as a classic heightmap. Optional colour matches can still
 ##             choose the surface block ("paint" the material).
+##   HYBRID  – brightness of `image_path` sets the height while a second
+##             `color_image_path` supplies the block colours. This is the
+##             heightmap + legend/tilemap workflow.
 ##
 ## `blocks_per_pixel` scales the image: 1 (the default) maps one pixel to one
 ## world block, 2 makes every pixel a 2 x 2 block plateau, and so on. The map
@@ -46,11 +49,19 @@ enum Mode {
 	HEIGHT,
 	## Every pixel is a flat block at base_height; colour chooses the block.
 	BLOCKS,
+	## Height from `image_path` brightness, blocks from `color_image_path`
+	## colours. The colour image may be a different resolution; it is sampled to
+	## the height image.
+	HYBRID,
 }
 
 @export_group("Image")
 ## PNG on disk. Accepts `res://`, `user://` or an absolute path.
 @export_file("*.png") var image_path: String = ""
+## Optional second PNG for HYBRID mode: its colours choose the blocks while
+## `image_path` supplies the height. Any resolution is accepted; it is sampled
+## to the height image.
+@export_file("*.png") var color_image_path: String = ""
 ## World blocks per image pixel, both horizontally and vertically.
 @export_range(1, 64, 1) var blocks_per_pixel: int = 1
 ## Clockwise rotation applied to the image: 0, 90, 180 or 270 degrees.
@@ -140,6 +151,7 @@ func get_params() -> Dictionary:
 	return {
 		"noise_seed": noise_seed,
 		"image_path": image_path,
+		"color_image_path": color_image_path,
 		"blocks_per_pixel": blocks_per_pixel,
 		"rotation": _normalize_rotation(rotation),
 		"flip_x": flip_x,
@@ -170,6 +182,7 @@ func apply_params(params: Dictionary) -> void:
 	super.apply_params(params)
 
 	image_path = String(params.get("image_path", image_path))
+	color_image_path = String(params.get("color_image_path", color_image_path))
 	blocks_per_pixel = maxi(1, int(params.get("blocks_per_pixel", blocks_per_pixel)))
 	rotation = _normalize_rotation(int(params.get("rotation", rotation)))
 	flip_x = bool(params.get("flip_x", flip_x))
@@ -254,7 +267,7 @@ static func _normalize_rotation(value: int) -> int:
 
 
 func _rotation_index() -> int:
-	return _normalize_rotation(rotation) / 90
+	return int(_normalize_rotation(rotation) / 90.0)
 
 
 ## Image dimensions after rotation: 90/270 swap width and height.
@@ -290,6 +303,34 @@ func _transformed_pixel_at(x: int, y: int) -> Vector2i:
 	var tx: int = rotated_width - 1 - rotated_x if flip_x else rotated_x
 	var ty: int = rotated_height - 1 - rotated_y if flip_z else rotated_y
 	return Vector2i(tx, ty)
+
+
+## Nearest-neighbour sample of the separate colour image at the same relative
+## position as the height image. Works for any second-image resolution.
+static func _sample_color_image(
+	image: Image,
+	x: int,
+	y: int,
+	width: int,
+	height: int
+) -> Color:
+	var color_width: int = image.get_width()
+	var color_height: int = image.get_height()
+
+	if color_width <= 0 or color_height <= 0 or width <= 0 or height <= 0:
+		return Color(0, 0, 0, 0)
+
+	var source_x: int = clampi(
+		int(float(x) * float(color_width) / float(width)),
+		0,
+		color_width - 1
+	)
+	var source_y: int = clampi(
+		int(float(y) * float(color_height) / float(height)),
+		0,
+		color_height - 1
+	)
+	return image.get_pixel(source_x, source_y)
 
 
 ## Transformed (world-plan) pixel -> source pixel. Inverse of the above.
@@ -525,7 +566,7 @@ func _build_cache() -> void:
 	var auto_colors: Array[Color] = []
 	var auto_items := PackedInt32Array()
 
-	if auto_palette and mode == Mode.BLOCKS:
+	if auto_palette and mode != Mode.HEIGHT:
 		_ensure_auto_palette()
 		auto_colors = _auto_palette_colors
 		auto_items = _auto_palette_items
@@ -541,15 +582,40 @@ func _build_cache() -> void:
 	var scale: int = maxi(1, blocks_per_pixel)
 	var start := _effective_origin()
 	var populated_chunks: Dictionary = {}
+	var color_source: Image = null
+
+	if mode == Mode.HYBRID:
+		var color_path := color_image_path.strip_edges()
+
+		if not color_path.is_empty():
+			color_source = _cached_image(color_path)
+
+	if color_source == image:
+		color_source = null
 
 	for y in height:
 		var row: int = y * width
 
 		for x in width:
 			var index: int = row + x
-			var pixel: Color = image.get_pixel(x, y)
+			var height_pixel: Color = image.get_pixel(x, y)
+			var color_pixel: Color = height_pixel
 
-			if pixel.a < alpha_threshold:
+			if color_source != null:
+				color_pixel = _sample_color_image(
+					color_source,
+					x,
+					y,
+					width,
+					height
+				)
+
+			var empty: bool = height_pixel.a < alpha_threshold
+
+			if color_source != null and color_pixel.a < alpha_threshold:
+				empty = true
+
+			if empty:
 				_pixel_empty[index] = 1
 				_pixel_height[index] = 0
 				_pixel_item[index] = -1
@@ -574,7 +640,7 @@ func _build_cache() -> void:
 					populated_chunks[Vector2i(chunk_x, chunk_z)] = true
 
 			var matched: int = _match_color(
-				pixel,
+				color_pixel,
 				palette_colors,
 				palette_items,
 				tolerance
@@ -583,19 +649,34 @@ func _build_cache() -> void:
 			if matched < 0 and not auto_colors.is_empty():
 				# Tolerance 1.0 always accepts the nearest palette entry.
 				matched = _match_color(
-					pixel,
+					color_pixel,
 					auto_colors,
 					auto_items,
 					1.0
 				)
 
 			if mode == Mode.HEIGHT:
-				var luminance: float = clampf(pixel.get_luminance(), 0.0, 1.0)
+				var luminance: float = clampf(
+					height_pixel.get_luminance(),
+					0.0,
+					1.0
+				)
 				_pixel_height[index] = (
 					base_height
 					+ int(round(luminance * float(maxi(0, height_range))))
 				)
 				_pixel_item[index] = matched if matched >= 0 else height_surface
+			elif mode == Mode.HYBRID:
+				var luminance: float = clampf(
+					height_pixel.get_luminance(),
+					0.0,
+					1.0
+				)
+				_pixel_height[index] = (
+					base_height
+					+ int(round(luminance * float(maxi(0, height_range))))
+				)
+				_pixel_item[index] = matched if matched >= 0 else fallback
 			else:
 				_pixel_height[index] = base_height
 				_pixel_item[index] = matched if matched >= 0 else fallback
@@ -697,6 +778,13 @@ func build_preview(max_size: int = 180) -> Image:
 	var preview := Image.create(out_w, out_h, false, Image.FORMAT_RGBA8)
 	preview.fill(Color(0, 0, 0, 0))
 	var range_inv: float = 1.0 / float(maxi(1, height_range))
+	var color_preview: Image = null
+
+	if mode == Mode.HYBRID:
+		var color_path := color_image_path.strip_edges()
+
+		if not color_path.is_empty():
+			color_preview = _cached_image(color_path)
 
 	for py in out_h:
 		var ty: int = mini(transformed.y - 1, int(float(py) * scale))
@@ -713,6 +801,16 @@ func build_preview(max_size: int = 180) -> Image:
 				source_pixel.x,
 				source_pixel.y
 			)
+
+			if color_preview != null:
+				source_color = _sample_color_image(
+					color_preview,
+					source_pixel.x,
+					source_pixel.y,
+					_image_size.x,
+					_image_size.y
+				)
+
 			var color := source_color
 
 			if mode == Mode.BLOCKS:
@@ -822,8 +920,8 @@ static func _average_mesh_color(mesh: Mesh) -> Color:
 
 		image.convert(Image.FORMAT_RGBA8)
 
-		var step_x: int = maxi(1, image.get_width() / 16)
-		var step_y: int = maxi(1, image.get_height() / 16)
+		var step_x: int = maxi(1, int(float(image.get_width()) / 16.0))
+		var step_y: int = maxi(1, int(float(image.get_height()) / 16.0))
 
 		for y in range(0, image.get_height(), step_y):
 			for x in range(0, image.get_width(), step_x):

@@ -38,19 +38,19 @@ static func _ensure_ready() -> void:
 		return
 
 	for item_id: int in _library.get_item_list():
-		var item_name := String(_library.get_item_name(item_id))
-		if item_name.is_empty():
+		var resolved_name := String(_library.get_item_name(item_id))
+		if resolved_name.is_empty():
 			continue
-		_by_name[item_name] = item_id
+		_by_name[resolved_name] = item_id
 
-		if MATERIALS.variant_of(item_name) != "block":
+		if MATERIALS.variant_of(resolved_name) != "block":
 			continue
 
-		var group := MATERIALS.block_group_id(item_name)
+		var group := MATERIALS.block_group_id(resolved_name)
 		if not _group_normal.has(group):
 			_group_normal[group] = item_id
 
-		var material := MATERIALS.material_id(item_name)
+		var material := MATERIALS.material_id(resolved_name)
 		if not material.is_empty() and not _material_normal.has(material):
 			_material_normal[material] = item_id
 
@@ -123,17 +123,17 @@ static func id_for_name_in(name: String, library: MeshLibrary) -> int:
 	var wanted := clean.to_lower()
 
 	for item_id: int in library.get_item_list():
-		var item_name := String(library.get_item_name(item_id))
-		if MATERIALS.variant_of(item_name) != "block":
+		var resolved_name := String(library.get_item_name(item_id))
+		if MATERIALS.variant_of(resolved_name) != "block":
 			continue
-		if MATERIALS.block_group_id(item_name) == wanted:
+		if MATERIALS.block_group_id(resolved_name) == wanted:
 			return item_id
 
 	for item_id: int in library.get_item_list():
-		var item_name := String(library.get_item_name(item_id))
-		if MATERIALS.variant_of(item_name) != "block":
+		var resolved_name := String(library.get_item_name(item_id))
+		if MATERIALS.variant_of(resolved_name) != "block":
 			continue
-		if MATERIALS.material_id(item_name) == wanted:
+		if MATERIALS.material_id(resolved_name) == wanted:
 			return item_id
 
 	return -1

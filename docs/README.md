@@ -8,7 +8,8 @@ and links to the code it describes.
 
 | Page | Answers |
 |---|---|
-| [`CODEBASE_ANALYSIS.md`](CODEBASE_ANALYSIS.md) | What the project is, how it is wired, what is measured, what is missing, findings and recommendations. Start here. |
+| [`STATUS.md`](STATUS.md) | The submission's product, claim, scope, current state and frozen build. Start here. |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | What the project is, how it is wired, the data flows, the test map and the known limits. |
 | [`SIMULATION_MODEL.md`](SIMULATION_MODEL.md) | What the crowd simulation computes: Social Force Model equations, parameters and provenance, numerical scheme, performance budget, limitations, tuning. |
 | [`EVACUATION_POINTS.md`](EVACUATION_POINTS.md) | Exit admission policy: service rate, queues, receiving capacity, retained agents, and the invariants around them. |
 | [`FALSE_BOIDS.md`](FALSE_BOIDS.md) | The hybrid ambient-bird system: particle clouds, boid leaders, promoted/perched birds, migration, tuning. |
@@ -24,7 +25,7 @@ and links to the code it describes.
 | [`DEMOS.md`](DEMOS.md) | Per-save demo library, naming/descriptions/folders/duplication, the in-map Demo Player, and the synchronized Demo Comparer. |
 | [`OPTIMIZER.md`](OPTIMIZER.md) | The decision layer: gap analysis, boundary, data contracts, objective, measured cost, roadmap and risks. **Phases 1-3 implemented** (analysis layer, bridge, ACO/PSO/flow, side panel, periodic/triggered re-solve, overlay); multi-objective terms, route selection and hazards pending. |
 | [`EXPERIMENTS.md`](EXPERIMENTS.md) | Reusable saved plans, the manifest-driven batch runner, tidy CSV export, new exposure/coverage/hardware fields, hysteresis and first-solve policy. |
-| [`TUTORIAL.md`](TUTORIAL.md) | **Draft** first-run tutorial: 13-step flow, controller/step schema, needed hooks, copy, fixture and acceptance checklist. |
+| [`TUTORIAL.md`](TUTORIAL.md) | Consul tutorial and five-minute first-run flow: demo room, run, optimizer, export, paper batch. |
 | [`AUTHORED_EVACUATION_ROUTES.md`](AUTHORED_EVACUATION_ROUTES.md) | Investigation into authored routes and optimizer usefulness; the Route Paint tool now covers the reusable-plan side. |
 | [`MAIN_MENU_AND_CREDITS.md`](MAIN_MENU_AND_CREDITS.md) | Boot menu, save browser, `MusicManager`, BGM pop-up, 3D credits and their data files. |
 
@@ -34,12 +35,14 @@ and links to the code it describes.
 |---|---|
 | [`archive/CHANGELOG.md`](archive/CHANGELOG.md) | Dated change history (2026-11-06 -> 2026-11-21), newest first, including superseded entries. |
 | [`archive/VERIFICATION_LOG.md`](archive/VERIFICATION_LOG.md) | Full dated verification table from the Godot MCP runtime bridge, newest first. |
+| [`archive/CODEBASE_ANALYSIS_2026-11-23.md`](archive/CODEBASE_ANALYSIS_2026-11-23.md) | Superseded architecture snapshot; contains unresolved merge markers and is historical only. |
 | [`archive/CODEBASE_ANALYSIS_2026-11-06.md`](archive/CODEBASE_ANALYSIS_2026-11-06.md) - [`2026-11-02`](archive/CODEBASE_ANALYSIS_2026-11-02.md) - [`2026-10-31`](archive/CODEBASE_ANALYSIS_2026-10-31.md) | Earlier full analyses, kept for the metrics and structures they describe. |
 
-## Current snapshot (2026-11-23)
+## Current snapshot (2026-11-29)
 
-- Godot **4.7.2**, `mobile` renderer, 30 Hz physics, source baseline `0df7d6a`
-  (working tree also contains optimizer phases 1-3 and the procgen work).
+- Godot **4.7.2**, `mobile` renderer, 30 Hz physics. The submission's scope and
+  frozen build are in [`STATUS.md`](STATUS.md); this section is the code
+  snapshot, not the experiment result.
 - Procgen: **New Map -> World Type -> World Settings** in both the main menu and
   the pause menu creates a bounded heightmap world (128/256/384). The cell store
   is packed 16^3 sections with a v2 compressed chunk format, the runtime GridMap
@@ -108,7 +111,8 @@ and links to the code it describes.
   `_colorbase` autoblocks and CTM sources expand into palette colors with
   swatches in the block-group chooser (clicking a swatch keeps the panel in
   place); clicking a shape assigns it to the active hotbar slot. Loading waits
-  for the spawn chunk's collision before releasing the player. See `CODEBASE_ANALYSIS.md` section 4.6-4.7.
+  for the spawn chunk's collision before releasing the player. See
+  [`ARCHITECTURE.md`](ARCHITECTURE.md).
 - Comparer: **Compare** runs 2-6 recordings on one timeline with metric charts,
   overlaid agents and trajectory/exit/disruption/config differences. It reports
   differences; it does not optimize or rank layouts.
@@ -147,7 +151,7 @@ and links to the code it describes.
 
 - **One source of truth per subject.** If a number changes in the code, update
   the page that owns it and only cross-reference it elsewhere.
-- **Snapshot, not stream.** `CODEBASE_ANALYSIS.md` describes the current revision.
+- **Snapshot, not stream.** `ARCHITECTURE.md` describes the current revision.
   Dated changes go to `archive/CHANGELOG.md`; dated checks go to
   `archive/VERIFICATION_LOG.md`.
 - **Subsystem pages own detail.** Crowd equations live in `SIMULATION_MODEL.md`,

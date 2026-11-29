@@ -267,6 +267,7 @@ static func _copy_visuals(
 				var mesh_copy := MeshInstance3D.new()
 				mesh_copy.mesh = source_mesh.mesh
 				mesh_copy.transform = child_xform
+				mesh_copy.material_override = source_mesh.material_override
 				mesh_copy.cast_shadow = (
 					GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				)

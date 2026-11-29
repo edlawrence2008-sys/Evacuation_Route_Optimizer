@@ -180,7 +180,7 @@ func restore_all(entries: Array) -> int:
 
 ## Stability shed: turn removed local cells into a new free rigid sub-level.
 func _shed_sublevel_cells(
-	removed_cells: Array,
+	_removed_cells: Array,
 	removed_data: Dictionary,
 	source: SubLevel
 ) -> void:
@@ -449,9 +449,29 @@ func staticify(node: SubLevel) -> int:
 ## Dupe gun: create a new editable sub-level with the same cells and attached
 ## placeables, translated by `world_offset`. The copy starts at rest.
 func duplicate_sublevel(node: SubLevel, world_offset: Vector3) -> SubLevel:
+	if node == null or not is_instance_valid(node):
+		return null
+	return duplicate_snapshot(
+		node,
+		node.cells,
+		Transform3D(
+			node.global_transform.basis,
+			node.global_transform.origin + world_offset
+		)
+	)
+
+
+## Dupe gun: create a copy from a saved cell snapshot at an exact world
+## transform. Placeables attached to `node` are copied so props come along.
+## The copy starts at rest.
+func duplicate_snapshot(
+	node: SubLevel,
+	cells: Dictionary,
+	world_transform: Transform3D
+) -> SubLevel:
 	if grid == null or host == null:
 		return null
-	if node == null or not is_instance_valid(node) or node.cells.is_empty():
+	if node == null or not is_instance_valid(node) or cells.is_empty():
 		return null
 
 	var copy := SUB_LEVEL.new()
@@ -469,11 +489,8 @@ func duplicate_sublevel(node: SubLevel, world_offset: Vector3) -> SubLevel:
 		"_shed_sublevel_cells"
 	).bind(copy)
 	host.add_child(copy)
-	copy.global_transform = Transform3D(
-		node.global_transform.basis,
-		node.global_transform.origin + world_offset
-	)
-	copy.set_cells(node.cells.duplicate(true), false)
+	copy.global_transform = world_transform
+	copy.set_cells(cells.duplicate(true), false)
 	copy.linear_velocity = Vector3.ZERO
 	copy.angular_velocity = Vector3.ZERO
 	copy.freeze = node.freeze
@@ -483,10 +500,10 @@ func duplicate_sublevel(node: SubLevel, world_offset: Vector3) -> SubLevel:
 	for child in node.get_children():
 		if not child is Node3D or not child.is_in_group("placeables"):
 			continue
-		var duplicate := child.duplicate()
-		if duplicate is Node3D:
-			copy.add_child(duplicate)
-			(duplicate as Node3D).transform = (child as Node3D).transform
+		var child_copy := child.duplicate()
+		if child_copy is Node3D:
+			copy.add_child(child_copy)
+			(child_copy as Node3D).transform = (child as Node3D).transform
 
 	sublevels.append(copy)
 	return copy

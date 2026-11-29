@@ -1,22 +1,22 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene format=3 uid="uid://hxlpnvkw8ipb"]
 
-[ext_resource type="Script" path="res://scenes/inventory/OptimizerPanel.gd" id="1_panel"]
-[ext_resource type="Texture2D" path="res://textures/menu/tab.png" id="2_bg"]
+[ext_resource type="Script" uid="uid://vdaigau22omy" path="res://scenes/inventory/OptimizerPanel.gd" id="1_panel"]
+[ext_resource type="Texture2D" uid="uid://c7mow8p0o72dq" path="res://textures/menu/tab.png" id="2_bg"]
 
-[node name="OptimizerPanel" type="Control"]
+[node name="OptimizerPanel" type="Control" unique_id=433563973]
 layout_mode = 3
 anchors_preset = 9
 anchor_bottom = 1.0
-offset_right = 330.0
+offset_left = 8.0
+offset_right = 299.0
 offset_bottom = 432.0
 grow_vertical = 2
-visible = false
 script = ExtResource("1_panel")
 
-[node name="InventoryBgMain" type="Sprite2D" parent="."]
+[node name="InventoryBgMain" type="Sprite2D" parent="." unique_id=1555217411]
 z_index = -1
 texture_filter = 1
 texture_repeat = 1
-position = Vector2(165, 224)
+position = Vector2(157, 224.00002)
 scale = Vector2(3.1132, 1.792)
 texture = ExtResource("2_bg")

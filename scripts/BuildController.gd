@@ -949,14 +949,14 @@ func _update_placeable_ghost(hit: Dictionary) -> void:
 		_placeable_ghost.visible = true
 
 		var normal: Vector3 = hit.get("normal", Vector3.UP)
-		var supported: bool = (
+		var has_support: bool = (
 			not _placeable_ghost_requires_support
 			or normal.y > 0.5
 		)
-		var blocked: bool = not supported
-		if blocked != _placeable_ghost_blocked:
-			_placeable_ghost_blocked = blocked
-			_set_ghost_blocked(_placeable_ghost, blocked)
+		var is_blocked: bool = not has_support
+		if is_blocked != _placeable_ghost_blocked:
+			_placeable_ghost_blocked = is_blocked
+			_set_ghost_blocked(_placeable_ghost, is_blocked)
 		return
 
 	_placeable_ghost.global_position = _placeable_grid_position(
@@ -3458,17 +3458,17 @@ func _update_gun_hold(delta: float) -> void:
 		if not is_instance_valid(_gun_character) or _camera == null:
 			end_gun_hold()
 			return
-		var target: Vector3 = (
+		var aim_target: Vector3 = (
 			_camera.global_position
 			- _camera.global_transform.basis.z * _gun_distance
 		)
 		if _gun_character.has_method("kinesis_hold"):
-			_gun_character.call("kinesis_hold", target, delta)
+			_gun_character.call("kinesis_hold", aim_target, delta)
 		_gun_character_throw = (
-			(target - _gun_character_prev_target)
+			(aim_target - _gun_character_prev_target)
 			/ maxf(delta, 0.001)
 		).limit_length(20.0)
-		_gun_character_prev_target = target
+		_gun_character_prev_target = aim_target
 		return
 
 	if _gun_body == null:
@@ -3570,10 +3570,14 @@ func _apply_gun_mouse_rotation(event: InputEventMouseMotion) -> void:
 	)
 	var new_basis := (delta * body_basis).orthonormalized()
 	if Input.is_action_pressed("sprint"):
-		var snapped := _snap_basis_cardinal(new_basis)
-		if snapped.determinant() < 0.0:
-			snapped = Basis(snapped.x, -snapped.y, -snapped.z)
-		new_basis = snapped
+		var snapped_basis := _snap_basis_cardinal(new_basis)
+		if snapped_basis.determinant() < 0.0:
+			snapped_basis = Basis(
+				snapped_basis.x,
+				-snapped_basis.y,
+				-snapped_basis.z
+			)
+		new_basis = snapped_basis
 
 	var pivot: Vector3 = _gun_body.to_global(_gun_local_point)
 	_gun_body.global_transform = Transform3D(
@@ -4098,7 +4102,7 @@ func _mutate_sublevel(
 	sublevel: SubLevel,
 	cells: Array[Vector3i],
 	tool: int,
-	removing: bool,
+	_removing: bool,
 	face: Vector3i
 ) -> int:
 	if (

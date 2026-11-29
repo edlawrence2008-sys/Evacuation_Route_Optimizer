@@ -6,7 +6,7 @@
 > `scenes/EvacuationResults_hud.gd`, `scripts/map_renderer.gd` -
 > **Companions:** [`SIMULATION_MODEL.md`](SIMULATION_MODEL.md) section 5.6,
 > [`OPTIMIZER.md`](OPTIMIZER.md) section 7.2 (how the planned optimizer models this
-> policy), [`CODEBASE_ANALYSIS.md`](CODEBASE_ANALYSIS.md) section 4.5.
+> policy), [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
 `scenes/placeables/sim/sim_evac_point.tscn` still works exactly as before: an
 NPC that enters the 1 m radius, 2 m tall trigger is recorded and removed from

@@ -411,10 +411,35 @@ static func _run_row(run: Dictionary, experiment_name: String) -> Dictionary:
 		else -1.0
 	)
 	var last_remaining := float(last_detail.get("estimated_completion_time", 0.0))
+	var predicted_first_remaining: Variant = null
 	var predicted_completion: Variant = null
 	var prediction_error: Variant = null
 	var prediction_error_remaining: Variant = null
 	var predicted_last_completion: Variant = null
+
+	if first_solve_t >= 0.0:
+		predicted_first_remaining = first_remaining
+
+	# Keep the original "empty string when the optimizer is unavailable"
+	# behaviour without an incompatible-typed ternary.
+	var first_solve_delay_value: Variant = ""
+	var re_solve_interval_value: Variant = ""
+	var hysteresis_enabled_value: Variant = ""
+	var hysteresis_ratio_value: Variant = ""
+
+	if optimizer_available:
+		first_solve_delay_value = float(
+			configuration.get("first_solve_delay", 0.0)
+		)
+		re_solve_interval_value = float(
+			configuration.get("re_solve_interval", 0.0)
+		)
+		hysteresis_enabled_value = bool(
+			configuration.get("hysteresis_enabled", false)
+		)
+		hysteresis_ratio_value = float(
+			configuration.get("hysteresis_ratio", 0.0)
+		)
 
 	if first_solve_t >= 0.0 and first_remaining > 0.0:
 		predicted_completion = first_solve_t + first_remaining
@@ -503,7 +528,7 @@ static func _run_row(run: Dictionary, experiment_name: String) -> Dictionary:
 		"solver_rejected": int(summary.get("optimizer", {}).get("rejected", 0)),
 		"solver_timed_out": int(summary.get("optimizer", {}).get("timed_out", 0)),
 		"objective_evaluations": int(summary.get("optimizer", {}).get("evaluations", 0)),
-		"predicted_first_remaining_s": first_remaining if first_solve_t >= 0.0 else null,
+		"predicted_first_remaining_s": predicted_first_remaining,
 		"predicted_completion_s": predicted_completion,
 		"prediction_error_s": prediction_error,
 		"prediction_error_remaining_s": prediction_error_remaining,
@@ -530,10 +555,10 @@ static func _run_row(run: Dictionary, experiment_name: String) -> Dictionary:
 			)
 		),
 		"solve_mode": String(configuration.get("solve_mode", "")) if optimizer_available else "",
-		"first_solve_delay_s": float(configuration.get("first_solve_delay", 0.0)) if optimizer_available else "",
-		"re_solve_interval_s": float(configuration.get("re_solve_interval", 0.0)) if optimizer_available else "",
-		"hysteresis_enabled": bool(configuration.get("hysteresis_enabled", false)) if optimizer_available else "",
-		"hysteresis_ratio": float(configuration.get("hysteresis_ratio", 0.0)) if optimizer_available else "",
+		"first_solve_delay_s": first_solve_delay_value,
+		"re_solve_interval_s": re_solve_interval_value,
+		"hysteresis_enabled": hysteresis_enabled_value,
+		"hysteresis_ratio": hysteresis_ratio_value,
 		"spawn_clearance": metadata.get("spawn_clearance", ""),
 		"pre_movement_mean_s": float(agent_parameters.get(
 			"pre_movement_mean",

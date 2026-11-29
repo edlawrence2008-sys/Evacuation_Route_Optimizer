@@ -54,14 +54,13 @@ z_index = 2
 position = Vector2(115, 65)
 texture = ExtResource("5_b4e3q")
 
-[node name="BounceLight" type="DirectionalLight2D" parent="."]
+[node name="BounceLight" type="DirectionalLight2D" parent="." unique_id=2122377975]
 rotation = 2.35619
-range_item_cull_mask = 2
-energy = 0.35
 color = Color(0.5, 0.72, 1, 1)
+energy = 0.35
+range_item_cull_mask = 2
 
 [node name="Textbox" parent="." unique_id=1608130382 instance=ExtResource("7_atl4i")]
-visible = false
 layout_mode = 1
 offset_left = -1.0
 offset_top = -182.0

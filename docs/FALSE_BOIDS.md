@@ -3,7 +3,7 @@
 > **Status:** 2026-11-22 (flock groups, layer-scoped attractors and per-emitter tuning) - **Applies to:**
 > `scripts/world/false_boid_emitter.gd`, `false_boid_director.gd`,
 > `false_boid_flock.gd`, `false_boid.gd`, `false_boid_perch.gd` - **Companions:**
-> [`CODEBASE_ANALYSIS.md`](CODEBASE_ANALYSIS.md) section 4.17.
+> [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
 ## Why a hybrid
 

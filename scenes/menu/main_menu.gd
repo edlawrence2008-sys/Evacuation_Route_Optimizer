@@ -7,7 +7,7 @@ extends Node3D
 const MENU_LAYER: int = 1 << 9
 const CREDITS_SCENE := "res://scenes/menu/credits.tscn"
 
-const PIXEL_FONT: Font = preload("res://font/Pixelta.ttf")
+const PIXEL_FONT: Font = preload("res://font/dogica.ttf")
 
 const UI_SOUND_HOVER := preload("res://sounds/ui/menu_hover.wav")
 const UI_SOUND_CLICK := preload("res://sounds/ui/menu_click.wav")

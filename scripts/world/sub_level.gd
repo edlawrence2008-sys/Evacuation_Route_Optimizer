@@ -125,7 +125,6 @@ var _fire_accum: float = 0.0
 var _fire_visual: MultiMeshInstance3D = null
 var _fire_multimesh: MultiMesh = null
 var _fire_material: ShaderMaterial = null
-var _smoke_anim_accum: float = 0.0
 var _fire_light: OmniLight3D = null
 var _smoke_visual: MultiMeshInstance3D = null
 var _smoke_multimesh: MultiMesh = null
@@ -759,7 +758,7 @@ func _carve_world_at(world_position: Vector3, radius: float) -> int:
 		0.01
 	)
 	var reach := mini(int(ceil(radius / step)), 6)
-	var cells: Array[Vector3i] = []
+	var grid_cells: Array[Vector3i] = []
 
 	for x in range(-reach, reach + 1):
 		for y in range(-reach, reach + 1):
@@ -782,17 +781,17 @@ func _carve_world_at(world_position: Vector3, radius: float) -> int:
 					.distance_to(world_position) > radius
 				):
 					continue
-				cells.append(cell)
-				if cells.size() >= COLLISION_DESTRUCTION_MAX_CELLS:
+				grid_cells.append(cell)
+				if grid_cells.size() >= COLLISION_DESTRUCTION_MAX_CELLS:
 					break
-			if cells.size() >= COLLISION_DESTRUCTION_MAX_CELLS:
+			if grid_cells.size() >= COLLISION_DESTRUCTION_MAX_CELLS:
 				break
-		if cells.size() >= COLLISION_DESTRUCTION_MAX_CELLS:
+		if grid_cells.size() >= COLLISION_DESTRUCTION_MAX_CELLS:
 			break
 
-	if cells.is_empty():
+	if grid_cells.is_empty():
 		return 0
-	return grid.remove_blocks(cells)
+	return grid.remove_blocks(grid_cells)
 
 
 ## Carve a crater out of this body's local cells. Public for collision
@@ -1041,18 +1040,18 @@ func _ash_panel_item() -> int:
 
 
 ## Feed the shared HazardWorld smoke CA used by the smoke tool.
-func _inject_smoke(cells: Array) -> void:
-	if cells.is_empty() or not is_inside_tree():
+func _inject_smoke(smoke_cells: Array) -> void:
+	if smoke_cells.is_empty() or not is_inside_tree():
 		return
 	var hazard := get_tree().get_first_node_in_group("hazard_world")
 	if hazard == null or not hazard.has_method("add_smoke"):
 		return
 	var stride := maxi(
 		1,
-		int(ceil(float(cells.size()) / float(SMOKE_SAMPLES_PER_TICK)))
+		int(ceil(float(smoke_cells.size()) / float(SMOKE_SAMPLES_PER_TICK)))
 	)
 	var index := 0
-	for cell_value: Variant in cells:
+	for cell_value: Variant in smoke_cells:
 		if index % stride == 0:
 			var cell: Vector3i = cell_value
 			hazard.call(
@@ -1179,9 +1178,9 @@ func _refresh_fire_visual() -> void:
 		)
 		if flame_position == null:
 			continue
-		var scale := 1.0 + sin(t + float(cell.x + cell.z)) * 0.08
+		var flame_scale := 1.0 + sin(t + float(cell.x + cell.z)) * 0.08
 		transforms.append(Transform3D(
-			Basis.from_scale(Vector3(scale, scale, scale)),
+			Basis.from_scale(Vector3(flame_scale, flame_scale, flame_scale)),
 			flame_position
 		))
 		phases.append(
@@ -1269,7 +1268,7 @@ func _ensure_fire_visual() -> void:
 	_fire_material.set_shader_parameter("fire_texture", FIRE_TEXTURE)
 	_fire_material.set_shader_parameter(
 		"frame_count",
-		maxi(1, FIRE_TEXTURE.get_height() / FIRE_FRAME_SIZE)
+		maxi(1, int(float(FIRE_TEXTURE.get_height()) / float(FIRE_FRAME_SIZE)))
 	)
 	_fire_material.set_shader_parameter("frames_per_second", 12.5)
 	_fire_visual.material_override = _fire_material
@@ -1291,18 +1290,18 @@ func _add_ash(removed: Array[Vector3i]) -> void:
 	_ensure_ash_visual()
 
 	for cell: Vector3i in removed:
-		var basis := (
+		var ash_basis := (
 			Basis(Vector3.RIGHT, -PI * 0.5)
 			* Basis.from_scale(
 				Vector3(block_size.x, block_size.z, 1.0)
 			)
 		)
-		var position := (
+		var ash_position := (
 			cell_center_local(cell)
 			- Vector3.UP * (block_size.y * 0.5)
 			+ Vector3.UP * 0.02
 		)
-		_ash_points.append(Transform3D(basis, position))
+		_ash_points.append(Transform3D(ash_basis, ash_position))
 		while _ash_points.size() > MAX_ASH_INSTANCES:
 			_ash_points.remove_at(0)
 
@@ -1362,10 +1361,10 @@ func _rebuild_ash() -> void:
 	var minimum := Vector3.INF
 	var maximum := -Vector3.INF
 	for index in _ash_points.size():
-		var transform := _ash_points[index]
-		_ash_multimesh.set_instance_transform(index, transform)
-		minimum = minimum.min(transform.origin)
-		maximum = maximum.max(transform.origin)
+		var ash_transform := _ash_points[index]
+		_ash_multimesh.set_instance_transform(index, ash_transform)
+		minimum = minimum.min(ash_transform.origin)
+		maximum = maximum.max(ash_transform.origin)
 	if _ash_points.is_empty():
 		_ash_visual.visible = false
 		return
@@ -1401,9 +1400,9 @@ func is_settled() -> bool:
 ## Basis columns must line up with the world axes. Moving/rotated sub-levels
 ## stay physical but cannot be grid-merged until they settle axis-aligned.
 func is_axis_aligned(tolerance: float = 0.01) -> bool:
-	var basis := global_transform.basis
+	var world_basis := global_transform.basis
 
-	for axis: Vector3 in [basis.x, basis.y, basis.z]:
+	for axis: Vector3 in [world_basis.x, world_basis.y, world_basis.z]:
 		var largest: float = maxf(
 			absf(axis.x),
 			maxf(absf(axis.y), absf(axis.z))
@@ -1468,17 +1467,17 @@ func merge_guest(other: SubLevel) -> int:
 	for cell: Vector3i in other.cells:
 		var world: Vector3 = other.cell_center_world(cell)
 		var local: Vector3 = to_local(world) / block_size
-		var snapped := Vector3(
+		var snapped_local := Vector3(
 			roundf(local.x),
 			roundf(local.y),
 			roundf(local.z)
 		)
 
-		if (local - snapped).length() > 0.25:
+		if (local - snapped_local).length() > 0.25:
 			# The grids do not line up; merging would shift blocks.
 			return 0
 
-		var host_cell := Vector3i(snapped)
+		var host_cell := Vector3i(snapped_local)
 		if cells.has(host_cell):
 			continue
 

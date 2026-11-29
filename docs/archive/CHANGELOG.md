@@ -7,6 +7,11 @@
 
 ---
 
+**Changes - 2026-11-29 (font cleanup; music disabled).**
+
+- **Fonts replaced and trimmed.** Menu titles, the pause menu, credits and the BGM pop-up now use `font/dogica.ttf` instead of the commercial `Pixelta.ttf`. The shipped set is `dogica.ttf` (titles), `dogicapixel.ttf` (body/UI) and `7-12-serif.otf` (dialogue/panels). Removed `Pixelta.ttf`, `PF Pixelscript Pro`, `Persona5MenuFontPrototype`, `p5hatty`, `VCR OSD Mono`, the Dogica OTF/Bold duplicates and the old font note. Attribution and licences are in `font/LICENSES.md`, `font/OFL.txt` and `THIRD_PARTY_NOTICES.md`; the in-game Credits data now lists the original art/code, addons, fonts, research model and method references.
+- **Music removed.** Deleted the three 1930s menu themes and the unused 1990s track, and removed the `MusicManager` fallback list. `resources/credits/credits.json` now has an empty `music` array; `play_menu_playlist()` stays silent and the credits screen shows "No music credits yet." Replacement tracks can be added later through the `music` array.
+
 **Changes - 2026-11-23 (water archived; replacement investigation).**
 
 - **Legacy water moved to `addons/legacy_water/`.** The previous `WaterSystem` (2,483-line per-voxel depth dictionary + local CA spread + global same-Y hydrostatic pass + 2D wave field + wake/foam/splash renderer) is now `LegacyWaterSystem`, with its shaders, water menu, sea-foam/splash/water textures, tuning (`legacy_water_settings.gd`), and an optional `LegacyWaterBootstrap` scene. The core game no longer creates a water system, places water, picks it, or exposes a Water settings page. `NavGridMap.get_water_system()`, `BuildController` water branches, `PerformanceSettings` water fields, the pause-menu Water tab, the Graphics Water FX toggle, the Settings Water Tuning entry, and `WorldRecipe.water_level` were removed. The four reserved MeshLibrary IDs (275-278) were renamed to `Legacy_Water_*` and hidden from the inventory; old saves/demos still resolve the IDs. The archive README documents re-enabling it.

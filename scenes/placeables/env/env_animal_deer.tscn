@@ -1,0 +1,34 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="PackedScene" uid="uid://c6d6k11emp7h3" path="res://addons/cheap_kinesis_based_npcs/Animal.tscn" id="1_animal"]
+
+[sub_resource type="StandardMaterial3D" id="Material_deer"]
+albedo_color = Color(0.45, 0.31, 0.2, 1)
+roughness = 1.0
+
+[node name="Animal" instance=ExtResource("1_animal") groups=["env", "placeables", "kinesis", "animal", "herbivore", "prey"]]
+scale = Vector3(0.95, 0.95, 0.95)
+base_speed = 1.8
+max_speed = 8.5
+turn_speed = 2.0
+vision_radius = 9.0
+eat_radius = 2.0
+eat_damage = 1.0
+food_energy = 1.0
+metabolism_rate = 0.05
+start_energy = 2.5
+breed_energy = 4.0
+breed_cooldown = 24.0
+corpse_energy = 3.0
+role_population_cap = 500
+ecosystem_population_cap = 1000
+description = "A large herbivore. Eats producers, flees predators, and breeds when well fed."
+
+[node name="MeshInstance3D" parent="." index="0"]
+material_override = SubResource("Material_deer")
+
+[node name="HealthComponent" parent="." index="2"]
+max_health = 6.0
+
+[node name="MeshInstance3D2" parent="." index="7"]
+material_override = SubResource("Material_deer")

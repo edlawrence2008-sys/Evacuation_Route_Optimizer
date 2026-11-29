@@ -1,4 +1,11 @@
+@tool
 extends CharacterBody3D
+
+# Step-up sweeps and the typed trace result are adapted from GoldGdt by
+# ratmarrow (MIT, https://github.com/ratmarrow/GoldGdt), which in turn credits
+# Q_Move by Btan2 and Godot-Math-Lib by sinewave. Stair corner support and the
+# post-slide snap-down follow SimpleFPSController by MajikayoGames (CC0). See
+# docs/PLAYER_MOVEMENT.md for what was taken and how it is tuned here.
 
 # --- Node References ---
 @onready var head = $head
@@ -18,6 +25,24 @@ extends CharacterBody3D
 @export_group("Health")
 @onready var health_component: HealthComponent = $HealthComponent
 
+# --- Audio ---
+@export_group("Audio")
+## Footstep clips picked at random while walking or sprinting. Add more entries
+## here to widen the variation without touching the movement code.
+@export var step_sounds: Array[AudioStream] = [
+	preload("res://sounds/entities/player/step.mp3"),
+	preload("res://sounds/entities/player/step_1.mp3"),
+	preload("res://sounds/entities/player/step_2.mp3"),
+	preload("res://sounds/entities/player/step_3.mp3"),
+]
+## Total footstep voices built at startup. Two per clip gives each clip time to
+## ring out before its voice is reused, so steps never get skipped.
+@export_range(2, 16) var step_voice_count: int = 8
+## Round-robin voices built at startup so a step is never skipped while the
+## previous clip is still ringing out.
+var _step_voices: Array[AudioStreamPlayer3D] = []
+var _next_step_voice: int = 0
+
 # --- Camera Settings ---
 @export_group("Camera")
 ## Degrees of camera roll at full sideways input. Positive rolls into the
@@ -27,65 +52,36 @@ extends CharacterBody3D
 var _view_roll_current: float = 0.0
 
 # --- Movement Settings ---
-const WALK_SPEED = 5.0
-const SPRINT_SPEED = 8.0
-## Jump apex height. The project gravity is 12 m/s^2, so this clears one 1 m
-## block with margin (even when the block is reached mid-ascent) while staying
-## well below two blocks.
-const JUMP_HEIGHT: float = 1.35
-const SENSITIVITY = 0.004
-const ACCELERATION = 10.0
-const FRICTION = 10.0
-const CROUCH_SPEED = 2.5
+## All movement, camera and crouch values live in one resource, so a test map,
+## a settings preset or a movement experiment can swap the whole profile without
+## editing this script. See resources/movement_parameters.gd.
+@export var parameters: MovementParameters = MovementParameters.new()
 
-# --- Ledge Settings ---
-const LEDGE_DETECTION_DISTANCE = 0.8
-const LEDGE_JUMP_VELOCITY = 6.0 
-const LEDGE_CHECK_HEIGHT = 0.5 
-## Space required above a ledge before it can be mantled. A ledge with a block
-## stacked on top of it is a wall, not a ledge, and must not be climbable.
-const LEDGE_CLEARANCE_MARGIN = 0.05
-const LEDGE_CAPSULE_RADIUS = 0.25
+@export_group("Spawn View")
+## When true, yaw/pitch below are applied on ready and previewed in the editor.
+@export var apply_start_view: bool = false
+## Yaw in degrees applied to the body.
+@export var start_view_yaw: float = 0.0
+## Pitch in degrees applied to the camera.
+@export_range(-89.0, 89.0) var start_view_pitch: float = 0.0
+
+# --- Ledge State ---
 var is_on_ledge = false
 var ledge_y_position = 0.0
 var mantle_timer = 0.0 
 
-# --- Slide Settings ---
-const SLIDE_SPEED = 12.0
-const SLIDE_FRICTION = 4.0    
-const SLIDE_TILT = -4.0      
+# --- Slide State ---
 var is_sliding = false
 var slide_vector = Vector3.ZERO
-## Short enough to pass under a one-block gap (1 m) with 0.1 m to spare.
-var crouch_height = 0.9
-## Slightly under two block heights (2.0 m) so the standing capsule can pass
-## through a two-block doorway without catching its top on the ceiling.
-var standing_height = 1.8
 
-# --- Wall Run Settings ---
-const MAX_WALL_UPWARD_VELOCITY = 1.8
-const WALL_RUN_GRAVITY = 3.0
-const WALL_JUMP_HORIZONTAL_FORCE = 18 
-const WALL_JUMP_VERTICAL_FORCE = 4.5    
-const WALL_STICK_DISTANCE = 0.5
-const MAX_WALL_STAMINA = 100.0
-const STAMINA_REGEN_RATE = 40.0
-const PENALTY_REGEN_RATE = 8
-const REGEN_PENALTY_TIME = 1.5
-const SAME_WALL_JUMP_COST = 65.0
-const NEW_WALL_JUMP_COST = 25.0
-
-var can_wall_jump = true 
-var last_wall_normal = Vector3.ZERO 
+# --- Wall Run State ---
+var can_wall_jump = true
+var last_wall_normal = Vector3.ZERO
 var current_wall_side = "none"
-var wall_stamina = MAX_WALL_STAMINA
+var wall_stamina: float = 0.0
 var penalty_timer = 0.0
 
-# --- Visual Settings ---
-const BOB_FREQ = 2.4
-const BOB_AMP = 0.06
-const LAND_BOUNCE_AMOUNT = -0.15
-const WALL_RUN_TILT = 5.0
+# --- Visual State ---
 var camera_x_rotation = 0.0
 ## Set while a held tool (physics-gun rotation) owns the mouse. Player look is
 ## suppressed but movement stays live.
@@ -93,30 +89,34 @@ var camera_look_locked: bool = false
 var camera_tween : Tween
 var damage_tween : Tween
 
-# --- Bunny Hop Settings ---
-## Holding jump through a landing immediately jumps again and keeps the
-## horizontal momentum, so slide jumps and chained hops carry their speed.
-const BHOP_MAX_SPEED = 3500
-const BHOP_HOP_GAIN = 1.03
-const BHOP_AIR_TURN_RATE = 4.0
+# --- Bunny Hop State ---
 var bhop_chain: int = 0
 
-# --- Zoom Settings ---
-const ZOOM_FOV = 40.0
-const DEFAULT_FOV = 75.0
-const ZOOM_SPEED = 0.2
+# --- Zoom State ---
 var is_zooming = false
 
-# --- Noclip Settings ---
+# --- Noclip State ---
 var cam_aligned_wish_dir: Vector3 = Vector3.ZERO
 var noclip_speed_mult: float = 1.0
 var noclip: bool = false
-const DEBUG_MODE: bool = true
+
+# --- Step State ---
+## Last step-up delta, exposed to the movement debug overlay.
+var _last_step_delta: Vector3 = Vector3.ZERO
+## True when the last tick was snapped down onto a step, so descending stairs
+## can chain snaps without a one-frame airborne state between treads.
+var _snapped_down_last_frame: bool = false
+
+# --- Debug State ---
+var _movement_input: Vector2 = Vector2.ZERO
+var _wish_dir: Vector3 = Vector3.ZERO
+var _debug_overlay: MovementDebugOverlay
 
 # Internal state
 var gravity = ProjectSettings.get_setting("physics/3d/default_gravity")
-## Derived from gravity so the apex stays at JUMP_HEIGHT if gravity is retuned.
-var jump_velocity: float = sqrt(2.0 * gravity * JUMP_HEIGHT)
+## Derived from gravity in _ready so the apex stays at parameters.jump_height
+## if gravity is retuned.
+var jump_velocity: float = 0.0
 var was_on_floor = true
 var is_wall_running = false
 var wall_normal = Vector3.ZERO
@@ -129,12 +129,92 @@ var is_dead: bool = false
 var movement_enabled: bool = true
 
 func _ready():
+	if parameters == null:
+		parameters = MovementParameters.new()
+
+	# Editor preview: apply only the spawn view; none of the runtime setup runs.
+	if Engine.is_editor_hint():
+		_apply_start_view()
+		return
+
+	jump_velocity = sqrt(2.0 * gravity * parameters.jump_height)
+	wall_stamina = parameters.max_wall_stamina
+
+	# Voxel slopes and stairs should not change horizontal speed, and highlighting
+	# this here keeps the setting with the controller rather than the scene.
+	floor_constant_speed = true
+
 	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+	# GoldGdt disables accumulated input so look deltas arrive per event instead
+	# of being batched into one oversized motion.
+	Input.set_use_accumulated_input(false)
 	add_to_group("player")
 
 	if health_component:
 		health_component.health_depleted.connect(_on_player_death)
 		health_component.damaged.connect(_on_player_damaged)
+
+	_apply_start_view()
+	_setup_movement_debug()
+	_setup_step_voices()
+
+
+func _process(_delta: float) -> void:
+	if Engine.is_editor_hint() and apply_start_view:
+		_apply_start_view()
+
+
+## Applies the optional spawn orientation, also used by the editor preview.
+func _apply_start_view() -> void:
+	if not apply_start_view:
+		return
+
+	rotation.y = deg_to_rad(start_view_yaw)
+	camera_x_rotation = clampf(
+		deg_to_rad(start_view_pitch),
+		deg_to_rad(-89.0),
+		deg_to_rad(89.0)
+	)
+
+	if camera != null:
+		camera.rotation.x = camera_x_rotation
+
+
+func _setup_movement_debug() -> void:
+	if not parameters.show_movement_debug or not OS.is_debug_build():
+		return
+
+	_debug_overlay = MovementDebugOverlay.new()
+	_debug_overlay.setup(self)
+	add_child(_debug_overlay)
+
+
+## Builds the footstep voice pool from the scene's `step` player, so each clip
+## can ring out independently instead of blocking the next step.
+func _setup_step_voices() -> void:
+	_step_voices.clear()
+	_next_step_voice = 0
+
+	if step_sounds.is_empty():
+		_step_voices.append(sfx_step)
+		return
+
+	var voice_count := maxi(step_voice_count, step_sounds.size())
+
+	for i in range(voice_count):
+		var voice: AudioStreamPlayer3D
+
+		if i == 0:
+			voice = sfx_step
+		else:
+			voice = sfx_step.duplicate() as AudioStreamPlayer3D
+			voice.name = "step_%d" % (i + 1)
+			add_child(voice)
+
+		# Interleave the clips so consecutive steps use different sounds and a
+		# voice is only reused after the whole set has cycled.
+		voice.stream = step_sounds[i % step_sounds.size()]
+		_step_voices.append(voice)
 
 
 ## Release active audio playbacks so shutdown does not report leaked MP3
@@ -146,16 +226,22 @@ func _exit_tree() -> void:
 			child.stream = null
 
 func _input(event):
-	if is_dead: return
+	if Engine.is_editor_hint() or is_dead:
+		return
 
 	if event is InputEventMouseMotion and Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
 		if camera_look_locked:
 			return
-		var current_sensitivity = SENSITIVITY * (0.5 if is_zooming else 1.0)
+		# Normalising by the root's final transform keeps look speed the same
+		# across window sizes and content-scale settings (GoldGdt does this).
+		var mouse_motion: Vector2 = event.xformed_by(
+			get_tree().root.get_final_transform()
+		).relative
+		var current_sensitivity = parameters.sensitivity * (0.5 if is_zooming else 1.0)
 		# Yaw turns the whole CharacterBody3D so the body (and anything that
 		# reads its basis) follows the camera. Pitch stays on the camera.
-		rotate_y(-event.relative.x * current_sensitivity)
-		camera_x_rotation -= event.relative.y * current_sensitivity
+		rotate_y(-mouse_motion.x * current_sensitivity)
+		camera_x_rotation -= mouse_motion.y * current_sensitivity
 		camera_x_rotation = clamp(camera_x_rotation, deg_to_rad(-89), deg_to_rad(89))
 
 	if (
@@ -164,13 +250,24 @@ func _input(event):
 		and event.pressed
 	):
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
-			noclip_speed_mult = clamp(noclip_speed_mult + 0.2, 0.2, 10.0)
+			noclip_speed_mult = clampf(
+				noclip_speed_mult + parameters.noclip_speed_step,
+				parameters.noclip_min_speed_mult,
+				parameters.noclip_max_speed_mult
+			)
 			get_viewport().set_input_as_handled()
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			noclip_speed_mult = clamp(noclip_speed_mult - 0.2, 0.2, 10.0)
+			noclip_speed_mult = clampf(
+				noclip_speed_mult - parameters.noclip_speed_step,
+				parameters.noclip_min_speed_mult,
+				parameters.noclip_max_speed_mult
+			)
 			get_viewport().set_input_as_handled()
 
 func _physics_process(delta):
+	if Engine.is_editor_hint():
+		return
+
 	if is_dead:
 		_update_view_roll(0.0, delta)
 		if not is_on_floor():
@@ -190,6 +287,8 @@ func _physics_process(delta):
 	var input_dir = Input.get_vector("left", "right", "up", "down")
 	var direction = (global_transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
 	cam_aligned_wish_dir = (camera.global_transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
+	_movement_input = input_dir
+	_wish_dir = direction
 	_update_view_roll(input_dir.x, delta)
 
 	handle_noclip(delta)
@@ -213,7 +312,7 @@ func _physics_process(delta):
 
 	_apply_movement_velocity(delta, direction, input_dir)
 
-	var target_h = crouch_height if Input.is_action_pressed("crouch") else standing_height
+	var target_h = parameters.crouch_height if Input.is_action_pressed("crouch") else parameters.standing_height
 
 	# Do not grow the capsule into a ceiling: stay crouched until there is
 	# standing room above the current capsule top.
@@ -221,14 +320,27 @@ func _physics_process(delta):
 		target_h = collision_shape.shape.height
 
 	collision_shape.shape.height = lerp(collision_shape.shape.height, target_h, delta * 10.0)
-	
+
 	if not is_on_floor() and not is_wall_running and not is_on_ledge:
 		velocity.y -= gravity * delta
 		
 	if mantle_timer > 0:
 		mantle_timer -= delta
 
-	move_and_slide()
+	# Step-up replaces this tick's move when the capsule can stand on the next
+	# half-block; skipping move_and_slide avoids moving twice in one frame.
+	if _try_step_up(delta):
+		velocity.y = 0.0
+		_snapped_down_last_frame = false
+	else:
+		move_and_slide()
+		_try_step_down()
+
+	# Jolt jitters on slopes if stop-on-slope stays on while wall-strafing, so
+	# only stop when there is no horizontal movement left to preserve.
+	floor_stop_on_slope = (
+		Vector3(velocity.x, 0.0, velocity.z).length_squared() < 0.000001
+	)
 
 	_handle_visuals(delta)
 
@@ -237,7 +349,7 @@ func _physics_process(delta):
 ## the console release the mouse cursor, so they never adjust the fly speed.
 func _can_adjust_noclip_speed() -> bool:
 	return (
-		DEBUG_MODE
+		parameters.debug_mode
 		and noclip
 		and movement_enabled
 		and not is_dead
@@ -246,7 +358,7 @@ func _can_adjust_noclip_speed() -> bool:
 
 
 func handle_noclip(delta: float):
-	if not DEBUG_MODE: return
+	if not parameters.debug_mode: return
 
 	if Input.is_action_just_pressed("ui_noclip"):
 		noclip = !noclip
@@ -255,8 +367,7 @@ func handle_noclip(delta: float):
 		velocity = Vector3.ZERO
 
 	if noclip:
-		const NOCLIP_BASE_SPEED = 10.0
-		var noclip_speed: float = NOCLIP_BASE_SPEED * noclip_speed_mult
+		var noclip_speed: float = parameters.noclip_base_speed * noclip_speed_mult
 		var vertical_input: float = 0.0
 		if Input.is_action_pressed("jump"):
 			vertical_input += 1.0
@@ -305,14 +416,14 @@ func _on_player_death():
 func _update_stamina(delta):
 	if penalty_timer > 0:
 		penalty_timer -= delta
-		wall_stamina = move_toward(wall_stamina, MAX_WALL_STAMINA, PENALTY_REGEN_RATE * delta)
+		wall_stamina = move_toward(wall_stamina, parameters.max_wall_stamina, parameters.penalty_regen_rate * delta)
 	else:
-		wall_stamina = move_toward(wall_stamina, MAX_WALL_STAMINA, STAMINA_REGEN_RATE * delta)
+		wall_stamina = move_toward(wall_stamina, parameters.max_wall_stamina, parameters.stamina_regen_rate * delta)
 	
 	if is_on_floor() or is_on_ledge:
 		can_wall_jump = true
 		last_wall_normal = Vector3.ZERO
-		wall_stamina = MAX_WALL_STAMINA
+		wall_stamina = parameters.max_wall_stamina
 		penalty_timer = 0.0
 
 func _handle_landing():
@@ -321,7 +432,7 @@ func _handle_landing():
 	if Input.is_action_pressed("jump"):
 		bhop_chain += 1
 		var horizontal := Vector3(velocity.x, 0.0, velocity.z)
-		var speed := minf(horizontal.length() * BHOP_HOP_GAIN, BHOP_MAX_SPEED)
+		var speed := minf(horizontal.length() * parameters.bhop_hop_gain, parameters.bhop_max_speed)
 		if speed > 0.01:
 			horizontal = horizontal.normalized() * speed
 			velocity.x = horizontal.x
@@ -345,7 +456,7 @@ func _handle_jump():
 		_on_jump()
 	elif is_on_ledge:
 		_on_ledge_jump()
-	elif is_wall_running and can_wall_jump and wall_stamina >= NEW_WALL_JUMP_COST:
+	elif is_wall_running and can_wall_jump and wall_stamina >= parameters.new_wall_jump_cost:
 		_on_wall_jump()
 
 func set_movement_enabled(enabled: bool) -> void:
@@ -367,50 +478,50 @@ func _apply_movement_velocity(delta, direction, input_dir):
 
 	if is_sliding:
 		var slide_speed: float = maxf(
-			SLIDE_SPEED,
+			parameters.slide_speed,
 			Vector3(velocity.x, 0.0, velocity.z).length()
 		)
-		velocity.x = lerp(velocity.x, slide_vector.x * slide_speed, delta * SLIDE_FRICTION)
-		velocity.z = lerp(velocity.z, slide_vector.z * slide_speed, delta * SLIDE_FRICTION)
-		if velocity.length() < WALK_SPEED: _exit_slide()
+		velocity.x = lerp(velocity.x, slide_vector.x * slide_speed, delta * parameters.slide_friction)
+		velocity.z = lerp(velocity.z, slide_vector.z * slide_speed, delta * parameters.slide_friction)
+		if velocity.length() < parameters.walk_speed: _exit_slide()
 	elif is_on_ledge:
 		velocity = Vector3.ZERO
 		if input_dir.y > 0: _exit_ledge()
 	elif bhop_chain > 0 and not is_on_floor() and not is_wall_running:
 		_apply_bhop_air_movement(delta, direction)
 	else:
-		var target_speed = WALK_SPEED
+		var target_speed = parameters.walk_speed
 
 		if is_wall_running:
 			# A wall run guarantees at least sprint speed, but never caps a
 			# faster slide/bhop momentum.
 			target_speed = maxf(
-				SPRINT_SPEED,
+				parameters.sprint_speed,
 				Vector3(velocity.x, 0.0, velocity.z).length()
 			)
 		elif Input.is_action_pressed("sprint"):
-			target_speed = SPRINT_SPEED
+			target_speed = parameters.sprint_speed
 		elif Input.is_action_pressed("crouch"):
-			target_speed = CROUCH_SPEED
+			target_speed = parameters.crouch_speed
 			
 		if direction:
-			velocity.x = lerp(velocity.x, direction.x * target_speed, ACCELERATION * delta)
-			velocity.z = lerp(velocity.z, direction.z * target_speed, ACCELERATION * delta)
+			velocity.x = lerp(velocity.x, direction.x * target_speed, parameters.acceleration * delta)
+			velocity.z = lerp(velocity.z, direction.z * target_speed, parameters.acceleration * delta)
 		else:
-			velocity.x = lerp(velocity.x, 0.0, FRICTION * delta)
-			velocity.z = lerp(velocity.z, 0.0, FRICTION * delta)
+			velocity.x = lerp(velocity.x, 0.0, parameters.friction * delta)
+			velocity.z = lerp(velocity.z, 0.0, parameters.friction * delta)
 
 
 ## Air control while a bunny-hop chain is active: keep the horizontal speed and
 ## turn the momentum toward the input instead of lerping straight to walk speed.
 func _apply_bhop_air_movement(delta: float, direction: Vector3) -> void:
 	var horizontal := Vector3(velocity.x, 0.0, velocity.z)
-	var speed := minf(horizontal.length(), BHOP_MAX_SPEED)
+	var speed := minf(horizontal.length(), parameters.bhop_max_speed)
 
 	if speed < 0.01:
 		if direction != Vector3.ZERO:
-			velocity.x = direction.x * WALK_SPEED
-			velocity.z = direction.z * WALK_SPEED
+			velocity.x = direction.x * parameters.walk_speed
+			velocity.z = direction.z * parameters.walk_speed
 		return
 
 	if direction == Vector3.ZERO:
@@ -419,10 +530,105 @@ func _apply_bhop_air_movement(delta: float, direction: Vector3) -> void:
 		return
 
 	var current_dir := horizontal / horizontal.length()
-	var turn := clampf(BHOP_AIR_TURN_RATE * delta, 0.0, 1.0)
+	var turn := clampf(parameters.bhop_air_turn_rate * delta, 0.0, 1.0)
 	var new_dir := current_dir.slerp(direction.normalized(), turn)
 	velocity.x = new_dir.x * speed
 	velocity.z = new_dir.z * speed
+
+
+## Attempts one half-block step when the intended move is blocked. Returns true
+## when the body moved, in which case the caller skips move_and_slide for this
+## tick because the sweep already consumed the motion.
+func _try_step_up(_delta: float) -> bool:
+	_last_step_delta = Vector3.ZERO
+
+	if not is_on_floor() or velocity.y > 0.1:
+		return false
+
+	var horizontal := Vector3(velocity.x, 0.0, velocity.z)
+	var motion := horizontal * get_physics_process_delta_time()
+
+	# Only try a step when the intended move actually hits a wall or riser.
+	# Probing on open ground would make the long step probe lurch forward.
+	var collision := move_and_collide(motion, true, 0.001)
+
+	if collision == null:
+		return false
+
+	var collision_normal := collision.get_normal()
+
+	# A floor/slope contact is not a step; move_and_slide handles it normally.
+	if collision_normal.y > parameters.step_min_normal_y:
+		return false
+
+	# The previous move_and_slide already cancelled velocity into the obstacle,
+	# so the tick's motion is often only a few centimetres. Probe along the
+	# input direction and far enough for the capsule's rounded bottom to clear
+	# the step face (at least a capsule radius, not one tick of speed).
+	var probe_dir := horizontal.normalized()
+
+	if _wish_dir.length_squared() > 0.0 and _wish_dir.dot(collision_normal) < 0.0:
+		probe_dir = _wish_dir
+
+	if probe_dir.length_squared() < 0.0001:
+		return false
+
+	var probe_distance := maxf(motion.length(), parameters.step_probe_distance)
+	var step := StepAssist.step_delta(
+		self,
+		collision_shape.shape,
+		collision_shape.global_position,
+		probe_dir * probe_distance,
+		parameters.step_height,
+		parameters.step_min_normal_y
+	)
+
+	if step == Vector3.ZERO:
+		return false
+
+	global_position += step
+	_last_step_delta = step
+	return true
+
+
+## Snaps the body down when it walks off a stair edge, so descending a 0.5 m
+## staircase is not a short fall on every tread. Inspired by
+## SimpleFPSController's `_snap_down_to_stairs_check` (CC0).
+func _try_step_down() -> bool:
+	var was_snapped := _snapped_down_last_frame
+	_snapped_down_last_frame = false
+
+	if is_on_floor() or velocity.y > 0.1:
+		return false
+
+	if not (was_on_floor or was_snapped):
+		return false
+
+	if is_wall_running or is_on_ledge:
+		return false
+
+	var collision := move_and_collide(
+		Vector3.DOWN * (parameters.step_height + 0.05),
+		true,
+		0.001
+	)
+
+	if collision == null:
+		return false
+
+	if collision.get_normal().y < parameters.step_min_normal_y:
+		return false
+
+	var travel: Vector3 = collision.get_travel()
+
+	if travel.length_squared() < 0.000001:
+		return false
+
+	global_position += travel
+	velocity.y = 0.0
+	apply_floor_snap()
+	_snapped_down_last_frame = true
+	return true
 
 
 ## True when growing the crouched capsule to `target_height` would run into
@@ -444,24 +650,16 @@ func _is_ceiling_blocked(target_height: float) -> bool:
 	var width: float = maxf(radius * 2.0 - 0.04, 0.05)
 	headroom.size = Vector3(width, extra, width)
 
-	var params := PhysicsShapeQueryParameters3D.new()
-	params.shape = headroom
-	params.transform = Transform3D(
-		Basis(),
-		global_position + Vector3.UP * (
-			current_height * 0.5 + extra * 0.5 + 0.01
-		)
+	var centre := global_position + Vector3.UP * (
+		current_height * 0.5 + extra * 0.5 + 0.01
 	)
-	params.collision_mask = collision_mask
-	params.collide_with_areas = false
-	params.collide_with_bodies = true
-	params.exclude = [get_rid()]
 
-	return (
-		not get_world_3d().direct_space_state.intersect_shape(
-			params,
-			1
-		).is_empty()
+	return Trace.overlap(
+		get_world_3d(),
+		headroom,
+		centre,
+		collision_mask,
+		[get_rid()]
 	)
 
 
@@ -475,15 +673,15 @@ func handle_zoom_logic():
 
 func _toggle_zoom(active: bool):
 	is_zooming = active
-	var target_fov = ZOOM_FOV if active else DEFAULT_FOV
+	var target_fov = parameters.zoom_fov if active else parameters.default_fov
 	
 	var zoom_tween = create_tween()
 	zoom_tween.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-	zoom_tween.tween_property(camera, "fov", target_fov, ZOOM_SPEED)
+	zoom_tween.tween_property(camera, "fov", target_fov, parameters.zoom_speed)
 
 func handle_slide_logic(_delta, direction):
 	var crouch_input = Input.is_action_pressed("crouch")
-	if crouch_input and is_on_floor() and velocity.length() > WALK_SPEED:
+	if crouch_input and is_on_floor() and velocity.length() > parameters.walk_speed:
 		if not is_sliding: _enter_slide(direction)
 	if not crouch_input and is_sliding:
 		_exit_slide()
@@ -494,7 +692,7 @@ func _enter_slide(dir):
 	if camera_tween: camera_tween.kill()
 	camera_tween = create_tween()
 	camera_tween.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-	camera_tween.tween_property(camera, "rotation:z", deg_to_rad(SLIDE_TILT), 0.3)
+	camera_tween.tween_property(camera, "rotation:z", deg_to_rad(parameters.slide_tilt), 0.3)
 	_play_sfx(sfx_slide_start)
 	sfx_slide_loop.play()
 
@@ -503,26 +701,26 @@ func _exit_slide():
 	if camera_tween: camera_tween.kill()
 	camera_tween = create_tween().set_parallel(true)
 	camera_tween.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	camera_tween.tween_property(camera, "fov", 75.0, 0.3)
+	camera_tween.tween_property(camera, "fov", parameters.default_fov, 0.3)
 	camera_tween.tween_property(camera, "rotation:z", 0.0, 0.4)
 	sfx_slide_loop.stop()
 
 func handle_wall_run_logic(delta, direction):
-	var left_ray = _check_wall(head.global_transform.basis.x * -1)
-	var right_ray = _check_wall(head.global_transform.basis.x)
-	var hit_data = left_ray if left_ray else right_ray
-	var is_valid_wall = hit_data and abs(hit_data["normal"].y) < 0.3
+	var left_ray := _check_wall(head.global_transform.basis.x * -1)
+	var right_ray := _check_wall(head.global_transform.basis.x)
+	var hit_data: Trace = left_ray if left_ray.hit else right_ray
+	var is_valid_wall := hit_data.hit and absf(hit_data.normal.y) < 0.3
 
 	if not is_on_floor() and is_valid_wall and direction.dot(-head.global_transform.basis.z) > 0:
-		wall_normal = hit_data["normal"]
+		wall_normal = hit_data.normal
 		if wall_normal.dot(last_wall_normal) < 0.9: can_wall_jump = true
 		is_wall_running = true
-		var new_side = "left" if left_ray else "right"
+		var new_side = "left" if left_ray.hit else "right"
 		if current_wall_side != new_side:
 			current_wall_side = new_side
 			_tilt_camera(current_wall_side)
-		velocity.y -= WALL_RUN_GRAVITY * delta
-		velocity.y = clamp(velocity.y, -WALL_RUN_GRAVITY, MAX_WALL_UPWARD_VELOCITY)
+		velocity.y -= parameters.wall_run_gravity * delta
+		velocity.y = clamp(velocity.y, -parameters.wall_run_gravity, parameters.max_wall_upward_velocity)
 		if not sfx_wall_run_start.playing:
 			_play_sfx(sfx_land)
 			sfx_wall_run_start.play()
@@ -536,11 +734,14 @@ func handle_wall_run_logic(delta, direction):
 			if sfx_wall_slide_loop:
 				sfx_wall_slide_loop.stop()
 
-func _check_wall(dir: Vector3) -> Variant:
-	var space_state = get_world_3d().direct_space_state
-	var query = PhysicsRayQueryParameters3D.create(global_position, global_position + dir * WALL_STICK_DISTANCE)
-	query.exclude = [get_rid()] 
-	return space_state.intersect_ray(query)
+func _check_wall(dir: Vector3) -> Trace:
+	return Trace.ray(
+		get_world_3d(),
+		global_position,
+		global_position + dir * parameters.wall_stick_distance,
+		[get_rid()],
+		collision_mask
+	)
 
 # --- Visual Effects ---
 func _on_jump():
@@ -553,7 +754,7 @@ func _on_jump():
 	camera_tween.tween_property(camera, "fov", 85.0, 0.1)
 	camera_tween.tween_property(camera, "position:y", 0.05, 0.1)
 	camera_tween.chain().set_parallel(true)
-	camera_tween.tween_property(camera, "fov", 75.0, 0.3)
+	camera_tween.tween_property(camera, "fov", parameters.default_fov, 0.3)
 	camera_tween.tween_property(camera, "position:y", 0.0, 0.2)
 	_play_sfx(sfx_jump)
 
@@ -562,15 +763,15 @@ func _on_land():
 	camera_tween = create_tween().set_parallel(true)
 	camera_tween.set_trans(Tween.TRANS_QUINT).set_ease(Tween.EASE_OUT)
 	camera_tween.tween_property(camera, "rotation:z", 0.0, 0.2)
-	camera_tween.tween_property(camera, "position:y", LAND_BOUNCE_AMOUNT, 0.1)
+	camera_tween.tween_property(camera, "position:y", parameters.land_bounce_amount, 0.1)
 	camera_tween.chain().tween_property(camera, "position:y", 0.0, 0.2)
 	_play_sfx(sfx_land)
 
 func _on_wall_jump():
 	bhop_chain = 0
-	velocity = (wall_normal * WALL_JUMP_HORIZONTAL_FORCE) + (Vector3.UP * WALL_JUMP_VERTICAL_FORCE)
-	penalty_timer = REGEN_PENALTY_TIME
-	wall_stamina -= SAME_WALL_JUMP_COST if wall_normal.dot(last_wall_normal) > 0.8 else NEW_WALL_JUMP_COST
+	velocity = (wall_normal * parameters.wall_jump_horizontal_force) + (Vector3.UP * parameters.wall_jump_vertical_force)
+	penalty_timer = parameters.regen_penalty_time
+	wall_stamina -= parameters.same_wall_jump_cost if wall_normal.dot(last_wall_normal) > 0.8 else parameters.new_wall_jump_cost
 	last_wall_normal = wall_normal
 	can_wall_jump = false 
 	is_wall_running = false
@@ -586,8 +787,8 @@ func _tilt_camera(side):
 	if is_sliding: return 
 	var target_tilt = 0.0
 	match side:
-		"left": target_tilt = deg_to_rad(-WALL_RUN_TILT)
-		"right": target_tilt = deg_to_rad(WALL_RUN_TILT)
+		"left": target_tilt = deg_to_rad(-parameters.wall_run_tilt)
+		"right": target_tilt = deg_to_rad(parameters.wall_run_tilt)
 		"none": target_tilt = 0.0
 	if camera_tween: camera_tween.kill()
 	camera_tween = create_tween()
@@ -623,16 +824,15 @@ func _handle_visuals(delta):
 	if is_on_floor() and velocity.length() > 1.0 and not is_sliding:
 		t_bob += delta * velocity.length()
 		
-		var bob_x = cos(t_bob * BOB_FREQ / 2) * BOB_AMP
-		var bob_y = sin(t_bob * BOB_FREQ) * BOB_AMP
+		var bob_x = cos(t_bob * parameters.bob_freq / 2) * parameters.bob_amp
+		var bob_y = sin(t_bob * parameters.bob_freq) * parameters.bob_amp
 
 		if not is_animating:
 			camera.transform.origin.x = bob_x
 			camera.transform.origin.y = bob_y
 		
-		if bob_y < last_bob_y and bob_y < -BOB_AMP * 0.9: 
-			if not sfx_step.playing:
-				_play_sfx(sfx_step)
+		if bob_y < last_bob_y and bob_y < -parameters.bob_amp * 0.9: 
+			_play_step()
 		
 		last_bob_y = bob_y
 	else:
@@ -643,19 +843,19 @@ func _handle_visuals(delta):
 
 func handle_ledge_logic():
 	if is_on_floor() or is_on_ledge or mantle_timer > 0: return
-	var wall_dir = -head.global_transform.basis.z * LEDGE_DETECTION_DISTANCE
-	var wall_hit = _check_ray(global_position, global_position + wall_dir)
-	if wall_hit:
-		var check_pos = global_position + (wall_dir * 1.2) + Vector3(0, LEDGE_CHECK_HEIGHT, 0)
-		var floor_hit = _check_ray(check_pos, check_pos + Vector3.DOWN * (LEDGE_CHECK_HEIGHT * 2.0))
+	var wall_dir = -head.global_transform.basis.z * parameters.ledge_detection_distance
+	var wall_hit := _check_ray(global_position, global_position + wall_dir)
+	if wall_hit.hit:
+		var check_pos = global_position + (wall_dir * 1.2) + Vector3(0, parameters.ledge_check_height, 0)
+		var floor_hit := _check_ray(check_pos, check_pos + Vector3.DOWN * (parameters.ledge_check_height * 2.0))
 		# Only a truly exposed top counts as a ledge: if a block sits above it,
 		# the standing capsule cannot fit and the surface is a wall instead.
 		if (
-			floor_hit
-			and floor_hit["normal"].y > 0.5
-			and _ledge_has_standing_clearance(floor_hit["position"])
+			floor_hit.hit
+			and floor_hit.normal.y > 0.5
+			and _ledge_has_standing_clearance(floor_hit.end_pos)
 		):
-			ledge_y_position = floor_hit.position.y
+			ledge_y_position = floor_hit.end_pos.y
 			is_on_ledge = true
 			is_wall_running = false
 
@@ -663,22 +863,18 @@ func handle_ledge_logic():
 ## Checks that the full standing capsule fits above `ledge_top`.
 func _ledge_has_standing_clearance(ledge_top: Vector3) -> bool:
 	var capsule := CapsuleShape3D.new()
-	capsule.radius = LEDGE_CAPSULE_RADIUS
-	capsule.height = standing_height
+	capsule.radius = parameters.ledge_capsule_radius
+	capsule.height = parameters.standing_height
 
-	var params := PhysicsShapeQueryParameters3D.new()
-	params.shape = capsule
-	params.transform = Transform3D(
-		Basis(),
-		ledge_top + Vector3.UP * (standing_height * 0.5 + LEDGE_CLEARANCE_MARGIN)
+	return not Trace.overlap(
+		get_world_3d(),
+		capsule,
+		ledge_top + Vector3.UP * (
+			parameters.standing_height * 0.5 + parameters.ledge_clearance_margin
+		),
+		collision_mask,
+		[get_rid()]
 	)
-	params.collision_mask = collision_mask
-	params.collide_with_areas = false
-	params.collide_with_bodies = true
-	params.exclude = [get_rid()]
-
-	var hits := get_world_3d().direct_space_state.intersect_shape(params, 1)
-	return hits.is_empty()
 
 func _on_ledge_jump():
 	bhop_chain = 0
@@ -710,18 +906,47 @@ func _cancel_mantle() -> void:
 	is_on_ledge = false
 	mantle_timer = 0.0
 
-func _check_ray(from: Vector3, to: Vector3) -> Variant:
-	var space_state = get_world_3d().direct_space_state
-	var query = PhysicsRayQueryParameters3D.create(from, to)
-	query.exclude = [get_rid()]
-	var result = space_state.intersect_ray(query)
+func _check_ray(from: Vector3, to: Vector3) -> Trace:
+	return Trace.ray(get_world_3d(), from, to, [get_rid()], collision_mask)
 
-	if result:
-		return result
 
-	return null
+## Snapshot consumed by scripts/movement_debug_overlay.gd (F9 toggles it).
+func get_movement_debug_info() -> Dictionary:
+	var horizontal := Vector2(velocity.x, velocity.z).length()
+
+	return {
+		"fps": Engine.get_frames_per_second(),
+		"tick_rate": Engine.physics_ticks_per_second,
+		"delta": get_physics_process_delta_time(),
+		"input": _movement_input,
+		"wish_dir": _wish_dir,
+		"speed": horizontal,
+		"velocity": velocity,
+		"on_floor": is_on_floor(),
+		"sliding": is_sliding,
+		"wall_running": is_wall_running,
+		"on_ledge": is_on_ledge,
+		"height": collision_shape.shape.height,
+		"crouch_input": Input.is_action_pressed("crouch"),
+		"bhop_chain": bhop_chain,
+		"step": _last_step_delta,
+		"position": global_position,
+	}
 
 func _play_sfx(stream_node: AudioStreamPlayer3D, pitch_min: float = 0.85, pitch_max: float = 1.15):
 	if stream_node:
 		stream_node.pitch_scale = randf_range(pitch_min, pitch_max)
 		stream_node.play()
+
+
+## Plays the next footstep voice with a little pitch variation so repeated steps
+## on the same tile do not sound identical. Voices rotate instead of being gated
+## on `.playing`, which used to skip steps while a 1 s clip was still finishing.
+func _play_step() -> void:
+	if _step_voices.is_empty():
+		_play_sfx(sfx_step, 0.94, 1.06)
+		return
+
+	var voice := _step_voices[_next_step_voice]
+	_next_step_voice = (_next_step_voice + 1) % _step_voices.size()
+	_play_sfx(voice, 0.94, 1.06)

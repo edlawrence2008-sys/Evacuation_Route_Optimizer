@@ -8,7 +8,7 @@ const MENU_LAYER: int = 1 << 9
 const MAIN_MENU_SCENE := "res://scenes/menu/main_menu.tscn"
 const DATA_PATH := "res://resources/credits/credits.json"
 
-const PIXEL_FONT: Font = preload("res://font/Pixelta.ttf")
+const PIXEL_FONT: Font = preload("res://font/dogica.ttf")
 const BODY_FONT: Font = preload("res://font/dogicapixel.ttf")
 const UI_SOUND_HOVER := preload("res://sounds/ui/menu_hover.wav")
 const UI_SOUND_CLICK := preload("res://sounds/ui/menu_click.wav")
@@ -456,7 +456,7 @@ func _render_music(query: String) -> void:
 	if matches.is_empty():
 		_intro_labels.append(_make_label(
 			_music_list,
-			"No music credits match.",
+			"No music credits yet." if entries.is_empty() else "No music credits match.",
 			BODY_FONT,
 			20,
 			0.0012,
@@ -521,10 +521,11 @@ func _render_music(query: String) -> void:
 
 
 func _update_search_label() -> void:
+	var has_music := not MusicManager.get_music_entries().is_empty()
 	_search_label.text = (
 		"SEARCH: %s_" % _shorten(_search_text, 28)
 		if not _search_text.is_empty()
-		else "TYPE TO SEARCH MUSIC"
+		else ("TYPE TO SEARCH MUSIC" if has_music else "TYPE TO SEARCH CREDITS")
 	)
 
 

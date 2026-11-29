@@ -1,0 +1,19 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://addons/cheap_kinesis_based_npcs/corpse.gd" id="1_corpse"]
+
+[sub_resource type="CapsuleMesh" id="CapsuleMesh_corpse"]
+radius = 0.35
+height = 1.4
+
+[sub_resource type="StandardMaterial3D" id="Material_corpse"]
+albedo_color = Color(0.36, 0.22, 0.18, 1)
+roughness = 1.0
+
+[node name="Corpse" type="Node3D" groups=["corpse"]]
+script = ExtResource("1_corpse")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, 0, 0.18, 0)
+mesh = SubResource("CapsuleMesh_corpse")
+material_override = SubResource("Material_corpse")

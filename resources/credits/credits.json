@@ -12,28 +12,141 @@
 			]
 		},
 		{
-			"title": "ADDITIONAL CREDITS",
-			"entries": []
+			"title": "ORIGINAL ART, MODELS & TEXTURES",
+			"entries": [
+				{
+					"name": "Ed Lawrence Zenarosa",
+					"roles": [
+						"Voxel block textures",
+						"Block, placeable and device models",
+						"Member model",
+						"UI and Consul art",
+						"Environment art",
+						"Level design"
+					]
+				}
+			]
+		},
+		{
+			"title": "CODE, TOOLS & ENGINE",
+			"entries": [
+				{
+					"name": "Ed Lawrence Zenarosa",
+					"roles": [
+						"Gameplay",
+						"Simulation",
+						"Optimizer",
+						"UI",
+						"Tools",
+						"Cheap-kinesis NPC system"
+					]
+				},
+				{
+					"name": "Godot Engine",
+					"roles": ["Godot 4.7.2, MIT"]
+				},
+				{
+					"name": "GoldGdt",
+					"roles": ["ratmarrow, MIT - step/trace"]
+				},
+				{
+					"name": "Q_Move",
+					"roles": ["Btan2, MIT - trace reference"]
+				},
+				{
+					"name": "Godot-Math-Lib",
+					"roles": ["sinewave, MIT - trace expansion"]
+				},
+				{
+					"name": "SimpleFPSController",
+					"roles": ["MajikayoGames, CC0 - stairs"]
+				}
+			]
+		},
+		{
+			"title": "THIRD-PARTY ADDONS",
+			"entries": [
+				{
+					"name": "CRT",
+					"roles": ["nofacer - CRT shader"]
+				},
+				{
+					"name": "Day & Night Cycle",
+					"roles": ["Max \"maetzedev\" Maetze"]
+				},
+				{
+					"name": "EmacEArt Stylized Grass",
+					"roles": ["EmacEArt (Maciej) - custom asset licence"]
+				}
+			]
+		},
+		{
+			"title": "FONTS",
+			"entries": [
+				{
+					"name": "Dogica",
+					"roles": ["Roberto Mocci - SIL OFL 1.1 - menu titles"]
+				},
+				{
+					"name": "Dogica Pixel",
+					"roles": ["Roberto Mocci - SIL OFL 1.1 - body and UI"]
+				},
+				{
+					"name": "7:12 Serif",
+					"roles": ["Christian Munk - CC BY-SA 3.0 - dialogue and panels"]
+				}
+			]
+		},
+		{
+			"title": "RESEARCH MODEL",
+			"entries": [
+				{
+					"name": "Helbing & Molnar (1995)",
+					"roles": ["Social Force Model"]
+				},
+				{
+					"name": "Helbing, Farkas & Vicsek (2000)",
+					"roles": ["Escape panic and contact forces"]
+				},
+				{
+					"name": "Weidmann (1993)",
+					"roles": ["Desired-speed distribution"]
+				},
+				{
+					"name": "Moussaid, Helbing & Theraulaz (2011)",
+					"roles": ["Pedestrian behaviour"]
+				}
+			]
+		},
+		{
+			"title": "METHOD REFERENCES",
+			"entries": [
+				{
+					"name": "Dijkstra (1959)",
+					"roles": ["Shortest paths"]
+				},
+				{
+					"name": "Hart, Nilsson & Raphael (1968)",
+					"roles": ["A* search"]
+				},
+				{
+					"name": "Dorigo & Gambardella (1997)",
+					"roles": ["Ant Colony System"]
+				},
+				{
+					"name": "Kennedy & Eberhart (1995)",
+					"roles": ["Particle Swarm Optimization"]
+				},
+				{
+					"name": "Ahuja, Magnanti & Orlin (1993)",
+					"roles": ["Network flows"]
+				},
+				{
+					"name": "Hoppe & Tardos (2000)",
+					"roles": ["Time-expanded flow"]
+				}
+			]
 		}
 	],
-	"music": [
-		{
-			"title": "1932 Lullaby Of The Leaves (with vocal group)",
-			"artist": "George Olsen",
-			"source": "res://sounds/songs/menu_themes/1932 Lullaby Of The Leaves (with vocal group)_by George Olsen.mp3",
-			"license": "Menu theme"
-		},
-		{
-			"title": "Goodnight, My Beautiful",
-			"artist": "Russ Morgan and His Orchestra",
-			"source": "res://sounds/songs/menu_themes/Goodnight, My Beautiful_by Russ Morgan and His Orchestra.mp3",
-			"license": "Menu theme"
-		},
-		{
-			"title": "This Is Romance",
-			"artist": "Hal Kemp and His Orchestra",
-			"source": "res://sounds/songs/menu_themes/This Is Romance_by Hal Kemp and His Orchestra.mp3",
-			"license": "Menu theme"
-		}
-	]
+	"music": []
 }

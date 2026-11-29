@@ -220,11 +220,18 @@ var _box_left: Sprite2D
 var _box_right: Sprite2D
 var _box_margin: MarginContainer
 var _textbox_base_x: float = 0.0
+var _textbox_base_y: float = 0.0
 var _box_arrow: Sprite2D
 var _box_tween: Tween
 var _button_tweens: Array[Tween] = []
 var _fit_signature: Vector4 = Vector4(-1.0, -1.0, -1.0, -1.0)
 var _body_scale_y: float = 1.0
+var _arrow_x: float = 187.0
+var _arrow_y: float = 205.0
+var _arrow_angle: float = 0.0
+var _arrow_tween: Tween
+var _gaze_set_for_line: bool = false
+var _exit_tween: Tween
 var _last_query: Dictionary = {}
 var _bell: Node = null
 var _voice_players: Array[AudioStreamPlayer] = []
@@ -330,6 +337,34 @@ func _stop_voices() -> void:
 func _process(delta: float) -> void:
 	if _typing:
 		_advance_reveal(delta)
+
+	if visible and _box_arrow != null and _box_margin != null:
+		_update_arrow(delta)
+
+
+## Keeps the tail pointing at Consul and slides it along the bottom edge so it
+## never leaves the panel while the box stretches or moves.
+func _update_arrow(delta: float) -> void:
+	var body_width := _box_margin.size.x + 17.0
+	var min_x := 187.0 - body_width * 0.5 + 24.0
+	var max_x := 187.0 + body_width * 0.5 - 24.0
+	var target_global := consul.global_position + Vector2(0.0, -18.0)
+	var local_target := textbox.get_global_transform().affine_inverse() * target_global
+	var target_x := clampf(local_target.x, min_x, max_x)
+	var target_y := _box_margin.position.y + _box_margin.size.y + 8.0
+	var weight := 1.0 - exp(-14.0 * delta)
+
+	_arrow_x = lerpf(_arrow_x, target_x, weight)
+	_arrow_y = lerpf(_arrow_y, target_y, weight)
+	_box_arrow.position = Vector2(_arrow_x, _arrow_y)
+
+	var arrow_global := textbox.get_global_transform() * Vector2(_arrow_x, _arrow_y)
+	var direction := target_global - arrow_global
+
+	if direction.length_squared() > 1.0:
+		var target_angle := atan2(direction.y, direction.x) - PI * 0.5
+		_arrow_angle = lerp_angle(_arrow_angle, target_angle, weight)
+		_box_arrow.rotation = _arrow_angle
 
 
 func _input(event: InputEvent) -> void:
@@ -487,6 +522,9 @@ func _build_textbox_ui() -> void:
 	_box_right = textbox.get_node_or_null("textbox_rightside") as Sprite2D
 	_box_arrow = textbox.get_node_or_null("textbox_arrow") as Sprite2D
 	_textbox_base_x = textbox.position.x
+	_textbox_base_y = textbox.position.y
+	_arrow_x = 187.0
+	_arrow_y = 39.0 + 156.0 + 10.0
 	if _box_body != null:
 		_body_scale_y = _box_body.scale.y
 		_box_body.position = Vector2(187.0, 117.0)
@@ -672,7 +710,7 @@ func _build_demo_steps(context: String) -> Array:
 			"button": "Show me",
 			"emote": "happy",
 			"gesture": "palm_explain",
-			"gaze": "cursor",
+			"gaze": "player",
 		},
 		{"goto": "menu"},
 		{"label": "menu"},
@@ -771,6 +809,7 @@ func _demo_host() -> Node:
 func _begin_appearance(after_pop_in: Callable) -> void:
 	_active = true
 	_waving = false
+	_gaze_set_for_line = false
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_play_sound(ARRIVAL_SOUND, -6.0)
 
@@ -780,17 +819,33 @@ func _begin_appearance(after_pop_in: Callable) -> void:
 	consul.position = _offscreen
 	consul.clear_point()
 
+	if _exit_tween != null and _exit_tween.is_valid():
+		_exit_tween.kill()
+	if _box_tween != null and _box_tween.is_valid():
+		_box_tween.kill()
+
 	if textbox != null:
 		textbox.visible = true
-		textbox.modulate.a = 1.0
+		textbox.modulate.a = 0.0
+		textbox.position.y = _textbox_base_y + 18.0
 
 	if _pop_tween != null and _pop_tween.is_valid():
 		_pop_tween.kill()
 
-	_pop_tween = create_tween()
+	_pop_tween = create_tween().set_parallel(true)
 	_pop_tween.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	_pop_tween.tween_property(consul, "position", _home, 0.55)
-	_pop_tween.tween_callback(after_pop_in)
+
+	if textbox != null:
+		_pop_tween.tween_property(textbox, "modulate:a", 1.0, 0.2).set_delay(0.05)
+		_pop_tween.tween_property(textbox, "position:y", _textbox_base_y, 0.3).set_delay(0.02)
+
+	_pop_tween.chain().tween_callback(func() -> void:
+		consul.squash(0.16, 0.2)
+		if randf() < 0.55:
+			consul.blink()
+		after_pop_in.call()
+	)
 
 
 func _start_dialogue() -> void:
@@ -814,8 +869,7 @@ func _build_tutorial_steps() -> Array:
 			"button": "Pleased to meet you",
 			"emote": "happy",
 			"gesture": "palm_explain",
-			"gaze": "cursor",
-			"gaze_radius": 700.0,
+			"gaze": "player",
 		},
 		{"goto": "menu"},
 		{"label": "menu"},
@@ -987,7 +1041,7 @@ func _build_help_steps() -> Array:
 			"button": "Show me",
 			"emote": "happy",
 			"gesture": "palm_explain",
-			"gaze": "cursor",
+			"gaze": "player",
 		},
 		{"goto": "menu"},
 		{"label": "menu"},
@@ -1145,6 +1199,7 @@ func _on_gesture_requested(gesture: String, hand: int) -> void:
 
 
 func _on_gaze_requested(mode: String, target: Variant, radius: float) -> void:
+	_gaze_set_for_line = true
 	var resolved: Variant = _resolve_gaze_target(target)
 
 	match mode:
@@ -1155,6 +1210,9 @@ func _on_gaze_requested(mode: String, target: Variant, radius: float) -> void:
 		"cursor":
 			_apply_gaze_default(resolved)
 			consul.set_gaze_cursor(radius)
+		"player":
+			consul.set_gaze_default_position(get_viewport_rect().size * 0.5)
+			consul.set_gaze_default_mode()
 		"default":
 			_apply_gaze_default(resolved)
 			consul.set_gaze_default_mode()
@@ -1163,6 +1221,28 @@ func _on_gaze_requested(mode: String, target: Variant, radius: float) -> void:
 				consul.set_gaze_target_node(resolved)
 			elif resolved is Vector2:
 				consul.set_gaze_target_position(resolved)
+
+
+## Picks a natural eye target for a line: mostly straight at the player, with
+## occasional glances at the cursor, the textbox, or somewhere random.
+func _apply_line_gaze() -> void:
+	if not is_instance_valid(consul):
+		return
+
+	var view := get_viewport_rect().size
+	var roll := randf()
+
+	if roll < 0.6:
+		consul.set_gaze_default_position(view * 0.5)
+		consul.set_gaze_default_mode()
+	elif roll < 0.78:
+		consul.set_gaze_cursor(950.0)
+	elif roll < 0.9 and textbox != null:
+		consul.set_gaze_target_position(
+			textbox.global_position + Vector2(187.0, 117.0)
+		)
+	else:
+		consul.set_gaze_random()
 
 
 func _on_action_requested(action: String, args: Dictionary) -> void:
@@ -1185,6 +1265,7 @@ func _execute_action(action: String, args: Dictionary) -> bool:
 				consul.move_toward_node(target, Vector2(-260.0, -40.0), 0.45)
 				consul.point_at_node(target)
 				consul.bounce(2.0, 0.25)
+				_gaze_set_for_line = true
 		return true
 
 	var bridge := get_tree().get_first_node_in_group("optimizer_bridge")
@@ -1436,53 +1517,134 @@ func _on_finished() -> void:
 
 
 func _pop_out() -> void:
+	_active = false
+
 	if _pop_tween != null and _pop_tween.is_valid():
 		_pop_tween.kill()
+	if _box_tween != null and _box_tween.is_valid():
+		_box_tween.kill()
 
 	_stop_typing()
 	_stop_voices()
 	_play_sound(EXIT_SOUND, -8.0)
-	if textbox != null:
-		textbox.visible = false
+	_clear_buttons()
 	if _ask_row != null:
 		_ask_row.visible = false
-	_pop_tween = create_tween()
-	_pop_tween.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
-	_pop_tween.tween_property(consul, "position", _offscreen, 0.5)
-	_pop_tween.tween_callback(_finish_pop_out)
+
+	_collapse_textbox()
+
+	if _exit_tween != null and _exit_tween.is_valid():
+		_exit_tween.kill()
+
+	_exit_tween = create_tween()
+	_exit_tween.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	_exit_tween.tween_property(consul, "position", _offscreen, 0.36)
+	_exit_tween.tween_callback(_finish_pop_out)
+
+
+## Shrinks the middle of the panel horizontally first, then fades it out, so
+## leaving feels like the box folds back toward Consul instead of vanishing.
+func _collapse_textbox() -> void:
+	if textbox == null or _box_margin == null:
+		return
+
+	_fit_signature = Vector4(-1.0, -1.0, -1.0, -1.0)
+
+	if _text != null:
+		_text.text = ""
+		_text.visible_characters = 0
+
+	var target_width := 120.0
+	var body_width := target_width + 17.0
+	var side_offset := body_width * 0.5 + 14.0
+	var duration := 0.22
+
+	if _box_tween != null and _box_tween.is_valid():
+		_box_tween.kill()
+
+	_box_tween = create_tween().set_parallel(true)
+	_box_tween.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	_box_tween.tween_property(
+		_box_margin,
+		"size",
+		Vector2(target_width, _box_margin.size.y),
+		duration
+	)
+	_box_tween.tween_property(
+		_box_margin,
+		"position",
+		Vector2(187.0 - target_width * 0.5, _box_margin.position.y),
+		duration
+	)
+
+	if _box_body != null:
+		_box_tween.tween_property(
+			_box_body,
+			"scale",
+			Vector2(body_width / 178.0, _body_scale_y),
+			duration
+		)
+	if _box_left != null:
+		_box_tween.tween_property(
+			_box_left,
+			"position",
+			Vector2(187.0 - side_offset, 117.0),
+			duration
+		)
+	if _box_right != null:
+		_box_tween.tween_property(
+			_box_right,
+			"position",
+			Vector2(187.0 + side_offset, 117.0),
+			duration
+		)
+
+	_box_tween.tween_property(
+		textbox,
+		"size",
+		Vector2(375.0, textbox.size.y),
+		duration
+	)
+	_box_tween.tween_property(
+		textbox,
+		"position",
+		Vector2(_textbox_base_x, textbox.position.y),
+		duration
+	)
+	_box_tween.tween_property(
+		textbox,
+		"modulate:a",
+		0.0,
+		0.14
+	).set_delay(0.08)
 
 
 func _finish_pop_out() -> void:
+	if _active:
+		return
+
 	consul.visible = false
 	consul.set_process(false)
+	consul.position = _offscreen
+
+	if textbox != null:
+		textbox.visible = false
+		textbox.modulate.a = 1.0
+
 	visible = false
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_active = false
 
 
 func _dismiss() -> void:
 	dialogue_manager.stop()
-	_waving = false
-	_stop_typing()
-	_stop_voices()
-	_play_sound(EXIT_SOUND, -8.0)
-
-	if _pop_tween != null and _pop_tween.is_valid():
-		_pop_tween.kill()
-
-	if textbox != null:
-		textbox.visible = false
-	if _ask_row != null:
-		_ask_row.visible = false
-	consul.visible = false
-	consul.set_process(false)
-	consul.position = _offscreen
-	visible = false
-	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_active = false
+	_pop_out()
 
 
 func _show_text(text: String, on_done: Callable = Callable()) -> void:
+	if not _gaze_set_for_line:
+		_apply_line_gaze()
+	_gaze_set_for_line = false
+
 	var formatted := text
 	formatted = formatted.replace(
 		"{console}",
@@ -1504,6 +1666,22 @@ func _show_text(text: String, on_done: Callable = Callable()) -> void:
 
 	if textbox != null:
 		textbox.visible = true
+
+	if consul.visible:
+		consul.bounce(1.6, 0.22)
+		if randf() < 0.3:
+			consul.blink()
+	if _box_arrow != null:
+		_box_arrow.scale = Vector2(1.22, 1.22)
+		if _arrow_tween != null and _arrow_tween.is_valid():
+			_arrow_tween.kill()
+		_arrow_tween = create_tween()
+		_arrow_tween.tween_property(
+			_box_arrow,
+			"scale",
+			Vector2.ONE,
+			0.22
+		).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 	_reveal_chars = 0.0
 	_reveal_target = _text.get_total_character_count() if _text != null else 0
@@ -1653,13 +1831,6 @@ func _tween_textbox(
 			Vector2(187.0 + side_offset, 117.0),
 			duration
 		)
-	if _box_arrow != null:
-		_box_tween.tween_property(
-			_box_arrow,
-			"position",
-			Vector2(187.0, 39.0 + margin_height + 10.0),
-			duration
-		)
 
 	_box_tween.tween_property(
 		textbox,
@@ -1753,12 +1924,17 @@ func _make_buttons(entries: Array) -> void:
 
 
 ## Buttons squash in from a thin horizontal bar while the line is still typing,
-## one after another, so they do not hang around waiting for the text.
+## one after another. They start on Consul's side of the panel so they do not
+## creep away from where the player is already looking.
 func _animate_buttons() -> void:
 	if _buttons == null:
 		return
 
 	_kill_button_tweens()
+	var count := _buttons.get_child_count()
+	var columns := maxi(1, _buttons.columns)
+	var rows := maxi(1, ceili(float(count) / float(columns)))
+	var from_right := _consul_on_right()
 	var index := 0
 
 	for child: Node in _buttons.get_children():
@@ -1767,6 +1943,16 @@ func _animate_buttons() -> void:
 
 		var control := child as Control
 		var button_index := index
+		var slot := index
+
+		if from_right:
+			if columns <= 1:
+				slot = count - 1 - index
+			else:
+				var column := index % columns
+				var row := int(float(index) / float(columns))
+				slot = (columns - 1 - column) * rows + row
+
 		control.visible = false
 		control.modulate.a = 0.0
 		control.scale = Vector2(0.18, 1.0)
@@ -1777,7 +1963,7 @@ func _animate_buttons() -> void:
 
 		var tween := create_tween()
 		_button_tweens.append(tween)
-		tween.tween_interval(0.03 + float(button_index) * 0.1)
+		tween.tween_interval(0.03 + float(slot) * 0.09)
 		tween.tween_callback(func() -> void:
 			if not is_instance_valid(control):
 				return
@@ -1804,6 +1990,14 @@ func _animate_buttons() -> void:
 		).set_ease(Tween.EASE_OUT)
 
 		index += 1
+
+
+func _consul_on_right() -> bool:
+	if consul == null or textbox == null:
+		return true
+
+	var box_center := textbox.global_position.x + 187.0
+	return consul.global_position.x >= box_center
 
 
 func _kill_button_tweens() -> void:

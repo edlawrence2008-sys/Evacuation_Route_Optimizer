@@ -34,7 +34,7 @@ explains a control, he moves next to it and points at it; when you choose **You
 do it**, he performs the action (build the demo, start the run, enable the
 optimizer, solve once, export, or start the paper batch).
 
-Menu choices also accept the number keys **1–4**; **Enter** confirms the focused button. This is useful if the mouse is busy or the dialogue is moving.
+Menu choices also accept the number keys **1–5**; **Enter** confirms the focused button. This is useful if the mouse is busy or the dialogue is moving.
 
 ### Consul's personality and tips
 
@@ -46,10 +46,17 @@ more annoyed and eventually produces an easter egg.
 
 The textbox stretches its middle section horizontally as the line types, keeps
 the pixel-art side caps, and slides away from the screen edge when the line would
-otherwise be clipped. Choices use a grid that fits as much as possible inside
-the box, widening only as far as the labels and the line need. The whole panel
-eases to its new size instead of snapping, and the buttons squash in one at a
-time while the line is still typing.
+otherwise be clipped. Its tail follows Consul, so it angles toward him even when
+the panel has slid sideways. Choices use a grid that fits as much as possible
+inside the box, widening only as far as the labels and the line need. The whole
+panel eases to its new size instead of snapping, and the buttons squash in one at
+a time from Consul's side of the box. When the conversation ends the panel folds
+back to a narrow strip and fades out while Consul leaves.
+
+Consul's eye no longer locks onto the cursor all the time. Most lines are aimed
+straight back at the player, with occasional glances at the cursor, the textbox,
+or something random, and he looks directly at a control while pointing at it. He
+also bounces and blinks on line changes for a little more life.
 
 ### Consul in the Demo Player and Demo Comparer
 

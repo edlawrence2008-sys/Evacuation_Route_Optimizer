@@ -34,6 +34,12 @@ signal contact_threshold_crossed(
 	rising: bool
 )
 
+@export_group("Preset")
+## Optional Social Force Model preset. When assigned, its values override the
+## inline exports below once at startup, so calm/normal/panic variants can be
+## swapped as one resource. The inline values remain the defaults.
+@export var parameters: CrowdParameters
+
 @export_group("Spatial Hash")## Hash cell size. Must be at least as large as the interaction cutoff, or a
 ## pair two cells apart could be missed by the 3x3 sweep.
 @export var cell_size: float = 1.5
@@ -134,8 +140,27 @@ const FORWARD_CELLS: Array[Vector2i] = [
 
 func _ready() -> void:
 	process_physics_priority = -100
-	reset_contact_force_stats()
 
+	if parameters != null:
+		parameters.apply_to(self)
+
+	reset_contact_force_stats()
+	_validate_social_cutoff()
+
+
+## Swaps the force-model preset at runtime. Call it from scenario setup before
+## agents start moving; a changed cell size takes effect on the next solve.
+func apply_parameters(preset: CrowdParameters) -> void:
+	parameters = preset
+
+	if preset == null:
+		return
+
+	preset.apply_to(self)
+	_validate_social_cutoff()
+
+
+func _validate_social_cutoff() -> void:
 	if social_cutoff > cell_size:
 		push_warning(
 			"CrowdManager: social_cutoff (%.2f) exceeds cell_size (%.2f); "

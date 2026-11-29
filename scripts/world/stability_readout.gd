@@ -23,9 +23,9 @@ func _ready() -> void:
 	outline_modulate = Color(0.0, 0.0, 0.0, 0.9)
 	visible = false
 
-	var font := load("res://font/dogicapixel.ttf") as Font
-	if font != null:
-		self.font = font
+	var readout_font := load("res://font/dogicapixel.ttf") as Font
+	if readout_font != null:
+		self.font = readout_font
 
 
 ## `value` is 0..255 and `reach` is the material's maximum span.

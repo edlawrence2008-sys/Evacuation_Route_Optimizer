@@ -139,7 +139,7 @@ func is_burning() -> bool:
 ## Frame count follows the actual strip height, so replacing fire.png with a
 ## different-length animation needs no code change (one column of 16 px frames).
 static func fire_frame_count() -> int:
-	return maxi(1, FIRE_TEXTURE.get_height() / FIRE_FRAME_SIZE)
+	return maxi(1, int(float(FIRE_TEXTURE.get_height()) / float(FIRE_FRAME_SIZE)))
 
 
 func _physics_process(delta: float) -> void:

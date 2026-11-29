@@ -262,6 +262,11 @@ turns it into a bounded world.
   literal "1 pixel = 1 block" behaviour.
 - **HEIGHT mode.** Pixel brightness maps black to `base_height` and white to
   `base_height + height_range`. A greyscale PNG is a classic heightmap.
+- **HYBRID mode.** `image_path` supplies the brightness height and an optional
+  `color_image_path` supplies the block colours. The colour image may use a
+  different resolution; it is sampled to the height image with nearest-neighbour
+  scaling. Without a colour image it falls back to the height image's own
+  colours, so the two-image workflow is additive rather than required.
 - **Colour map.** Keys are hex strings (`"#8b5a2b"`, `"8b5a2b"`) or named
   colours; values are block names or item ids. Matched pixels use that block.
   `color_tolerance` is the maximum per-channel RGB difference accepted.
@@ -287,13 +292,15 @@ turns it into a bounded world.
   SaveManager full-footprint wait; the rest of the map generates as the player
   reaches it, exactly like any other procgen chunk outside the load radius.
 
-The New Map -> World Settings dialog exposes the PNG path, the image mode, the
-blocks-per-pixel value, a compact `#rrggbb=block_name, ...` colour map, the
-auto-palette toggle and the rotation/E-W/N-S flip controls; all are stored in
-the world `options` dictionary so a loaded save rebuilds the same map. A
-**Preview** button (also refreshed when the path, mode, ratio, colour map or
-transform changes) shows the source image beside the transformed block-colour
-output, an N/E/S/W compass and the resulting block/chunk count.
+The New Map -> World Settings dialog exposes the height PNG, an optional colour
+PNG for HYBRID mode, the image mode, the blocks-per-pixel value, a compact
+`#rrggbb=block_name, ...` colour map, the auto-palette toggle and the
+rotation/E-W/N-S flip controls; all are stored in the world `options`
+dictionary so a loaded save rebuilds the same map. A **Preview** button (also
+refreshed when the path, mode, ratio, colour map or transform changes) shows the
+source image(s) beside the transformed block-colour output, an N/E/S/W compass
+and the resulting block/chunk count. The dialog body scrolls and is re-centred
+after a size change, so the Apply/Cancel bar stays on-screen.
 
 ## 5. Streamer integration
 

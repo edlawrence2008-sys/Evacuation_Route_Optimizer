@@ -9,8 +9,8 @@
 [ext_resource type="PackedScene" uid="uid://bv3gsklj6tahr" path="res://scenes/dialogue/consul_dialogue.tscn" id="7_dialogue"]
 [ext_resource type="Script" uid="uid://bef6m3mcjww17" path="res://scenes/hud/Hotbar.gd" id="8_hotbar"]
 [ext_resource type="Texture2D" uid="uid://dghkhv2rcbjx8" path="res://textures/Consul/bell.png" id="9_bell"]
-[ext_resource type="Script" path="res://scenes/dialogue/ConsulBell.gd" id="10_bell"]
-[ext_resource type="PackedScene" path="res://scenes/ui/bgm_popup.tscn" id="11_bgm"]
+[ext_resource type="Script" uid="uid://bcmxshg3nv8kq" path="res://scenes/dialogue/ConsulBell.gd" id="10_bell"]
+[ext_resource type="PackedScene" uid="uid://qitsetuv8wla" path="res://scenes/ui/bgm_popup.tscn" id="11_bgm"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_results"]
 content_margin_left = 8.0
@@ -113,6 +113,8 @@ layout_mode = 1
 layout_mode = 1
 
 [node name="ConsulBell" type="TextureButton" parent="." unique_id=1338274511]
+z_index = 10
+texture_filter = 1
 layout_mode = 1
 anchors_preset = 1
 anchor_left = 1.0
@@ -122,15 +124,12 @@ offset_top = 10.0
 offset_right = -28.0
 offset_bottom = 128.0
 grow_horizontal = 0
-z_index = 10
-mouse_filter = 0
-texture_filter = 1
 tooltip_text = "Ring for Consul"
 texture_normal = ExtResource("9_bell")
 ignore_texture_size = true
 stretch_mode = 5
 script = ExtResource("10_bell")
 
-[node name="BgmPopup" parent="." instance=ExtResource("11_bgm")]
-layout_mode = 1
+[node name="BgmPopup" parent="." unique_id=932348142 instance=ExtResource("11_bgm")]
 z_index = 20
+layout_mode = 1

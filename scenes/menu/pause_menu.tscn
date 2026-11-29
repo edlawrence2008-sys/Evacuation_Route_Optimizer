@@ -2,7 +2,7 @@
 
 [ext_resource type="Script" uid="uid://c445hpnhsnl31" path="res://scenes/menu/pause_menu.gd" id="1_menu"]
 [ext_resource type="PackedScene" uid="uid://dth7evi1dnfpi" path="res://scenes/menu/pause_button_3d.tscn" id="2_btn"]
-[ext_resource type="FontFile" uid="uid://bncul3w2dl6p" path="res://font/Pixelta.ttf" id="3_menu_font"]
+[ext_resource type="FontFile" uid="uid://b1xmkt8khbie" path="res://font/dogica.ttf" id="3_menu_font"]
 [ext_resource type="FontFile" uid="uid://ck7sm3xakovrl" path="res://font/dogicapixel.ttf" id="4_body_font"]
 [ext_resource type="PackedScene" uid="uid://j3ihdqli5tqr" path="res://scenes/menu/settings/settings_menu.tscn" id="5_settings"]
 [ext_resource type="PackedScene" path="res://scenes/menu/settings/graphics_menu.tscn" id="6_graphics"]
@@ -59,8 +59,7 @@ mesh = SubResource("QuadMesh_dim")
 transform = Transform3D(0.9961947, 0.0030416911, -0.087102644, 0, 0.99939084, 0.034899496, 0.08715574, -0.034766693, 0.9955879, 0, 0, -1.9)
 
 [node name="MainTitle" type="Label3D" parent="Panel" unique_id=1130428772]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.85, 0.1, 0.05)
-pixel_size = 0.0036
+transform = Transform3D(0.31530544, 0, 7.450581e-09, 5.820766e-11, 0.31101814, 0, 0, 0, 1.0358799, -0.85, 0.10000001, 0.049999952)
 no_depth_test = true
 render_priority = 5
 modulate = Color(0.96, 0.97, 1, 1)
@@ -176,7 +175,7 @@ visible = false
 
 [node name="WaterPanel" parent="Panel" unique_id=1185267418 instance=ExtResource("10_water")]
 
-[node name="SkyCloudsPanel" parent="Panel" instance=ExtResource("11_sky_clouds")]
+[node name="SkyCloudsPanel" parent="Panel" unique_id=48212582 instance=ExtResource("11_sky_clouds")]
 
 [node name="StatisticsPanel" type="Node3D" parent="Panel" unique_id=1927227174]
 visible = false
@@ -227,6 +226,7 @@ caption = "Back"
 label_size = 22
 
 [node name="SavesPanel" type="Node3D" parent="Panel" unique_id=1781424098]
+visible = false
 
 [node name="SaveList" type="Node3D" parent="Panel/SavesPanel" unique_id=157823095]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.55, 0.5, 0.035)

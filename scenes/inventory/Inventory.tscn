@@ -4,8 +4,8 @@
 [ext_resource type="PackedScene" uid="uid://crrnl504kgocm" path="res://scenes/inventory/SimulationPanel.tscn" id="3_simulation"]
 [ext_resource type="PackedScene" uid="uid://bdv73usdpdgrg" path="res://scenes/inventory/AgentPanel.tscn" id="4_agents"]
 [ext_resource type="PackedScene" uid="uid://bwtqhe6oj7lyp" path="res://scenes/inventory/property_tab.tscn" id="5_mmgv4"]
-[ext_resource type="PackedScene" path="res://scenes/inventory/OptimizerPanel.tscn" id="6_optimizer"]
-[ext_resource type="PackedScene" path="res://scenes/inventory/BuildTab.tscn" id="7_build"]
+[ext_resource type="PackedScene" uid="uid://hxlpnvkw8ipb" path="res://scenes/inventory/OptimizerPanel.tscn" id="6_optimizer"]
+[ext_resource type="PackedScene" uid="uid://4inig44jfunw" path="res://scenes/inventory/BuildTab.tscn" id="7_build"]
 
 [sub_resource type="Theme" id="Theme_ect3m"]
 
@@ -44,8 +44,8 @@ anchor_left = 0.5
 anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
-offset_left = 15.0
-offset_top = 16.0
+offset_left = 21.0
+offset_top = 24.0
 offset_right = 500.0
 offset_bottom = 330.0
 grow_horizontal = 2
@@ -83,7 +83,7 @@ theme_type_variation = &"FlatButton"
 toggle_mode = true
 text = "Placeables"
 
-[node name="Useables" type="Button" parent="ItemCategoryScroll/ItemCategoryHbox"]
+[node name="Useables" type="Button" parent="ItemCategoryScroll/ItemCategoryHbox" unique_id=1732589426]
 layout_mode = 2
 theme = SubResource("Theme_oqp05")
 theme_type_variation = &"FlatButton"
@@ -116,31 +116,31 @@ clear_button_enabled = true
 
 [node name="SimulationPanel" parent="." unique_id=1076172330 instance=ExtResource("3_simulation")]
 layout_mode = 0
-offset_left = 17.0
+offset_left = 21.0
 offset_top = 12.0
 offset_right = 480.0
 offset_bottom = 330.0
 
 [node name="AgentPanel" parent="." unique_id=1442000002 instance=ExtResource("4_agents")]
 layout_mode = 0
-offset_left = 17.0
+offset_left = 21.0
 offset_top = 12.0
 offset_right = 480.0
 offset_bottom = 330.0
 
 [node name="ItemFilters" type="ScrollContainer" parent="." unique_id=164861352]
 layout_mode = 0
-offset_left = 2.0
+offset_left = 21.0
 offset_top = 344.0
-offset_right = 505.0
+offset_right = 483.0
 offset_bottom = 424.0
 theme = SubResource("Theme_ect3m")
 
 [node name="GridContainer" type="GridContainer" parent="ItemFilters" unique_id=86088299]
-custom_minimum_size = Vector2(503, 0)
-custom_maximum_size = Vector2(503, -1)
+custom_minimum_size = Vector2(462, 0)
+custom_maximum_size = Vector2(462, -1)
 layout_mode = 2
-columns = 5
+columns = 6
 
 [node name="BuildTab" parent="." unique_id=1442000004 instance=ExtResource("7_build")]
 layout_mode = 1
@@ -150,16 +150,14 @@ offset_right = 0.0
 offset_bottom = 432.0
 
 [node name="Property_tab" parent="." unique_id=888378270 instance=ExtResource("5_mmgv4")]
+visible = false
 layout_mode = 1
-offset_left = 510.0
+offset_left = 514.0
 offset_top = -16.0
-offset_right = 840.0
-offset_bottom = 432.0
+offset_right = 830.0
 
 [node name="OptimizerPanel" parent="." unique_id=1442000003 instance=ExtResource("6_optimizer")]
 layout_mode = 1
-visible = false
 offset_left = 510.0
 offset_top = -16.0
 offset_right = 840.0
-offset_bottom = 432.0

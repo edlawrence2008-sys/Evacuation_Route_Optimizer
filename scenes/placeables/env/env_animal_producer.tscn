@@ -1,0 +1,36 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="PackedScene" uid="uid://c6d6k11emp7h3" path="res://addons/cheap_kinesis_based_npcs/Animal.tscn" id="1_animal"]
+
+[sub_resource type="StandardMaterial3D" id="Material_producer"]
+albedo_color = Color(0.32, 0.55, 0.25, 1)
+roughness = 1.0
+
+[node name="Animal" instance=ExtResource("1_animal") groups=["env", "placeables", "kinesis", "animal", "producer"]]
+scale = Vector3(0.5, 0.5, 0.5)
+base_speed = 0.35
+max_speed = 0.9
+turn_speed = 1.2
+vision_radius = 3.0
+enable_idle = false
+enable_vision_check = false
+is_producer = true
+eat_radius = 3.5
+eat_interval = 0.6
+passive_energy_rate = 0.1
+corpse_energy = 3.5
+breed_energy = 3.0
+breed_cooldown = 18.0
+role_population_cap = 350
+ecosystem_population_cap = 1000
+flee_from_predators = false
+description = "A slow producer that grazes on corpses, then buds off another producer. Herbivores eat it."
+
+[node name="MeshInstance3D" parent="." index="0"]
+material_override = SubResource("Material_producer")
+
+[node name="HealthComponent" parent="." index="2"]
+max_health = 4.0
+
+[node name="MeshInstance3D2" parent="." index="7"]
+material_override = SubResource("Material_producer")

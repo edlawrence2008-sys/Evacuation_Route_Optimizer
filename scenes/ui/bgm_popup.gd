@@ -17,7 +17,7 @@ const MARQUEE_END_HOLD: float = 1.0
 
 const MIN_FONT_SIZE: int = 16
 
-const PIXEL_FONT: Font = preload("res://font/Pixelta.ttf")
+const PIXEL_FONT: Font = preload("res://font/dogica.ttf")
 const BODY_FONT: Font = preload("res://font/dogicapixel.ttf")
 const ICON_TEXTURE: Texture2D = preload("res://textures/particles/sound_visual.png")
 

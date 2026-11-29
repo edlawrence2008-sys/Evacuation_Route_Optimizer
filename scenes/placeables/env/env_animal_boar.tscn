@@ -1,0 +1,35 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="PackedScene" uid="uid://c6d6k11emp7h3" path="res://addons/cheap_kinesis_based_npcs/Animal.tscn" id="1_animal"]
+
+[sub_resource type="StandardMaterial3D" id="Material_boar"]
+albedo_color = Color(0.25, 0.2, 0.17, 1)
+roughness = 1.0
+
+[node name="Animal" instance=ExtResource("1_animal") groups=["env", "placeables", "kinesis", "animal", "omnivore", "prey"]]
+scale = Vector3(0.8, 0.8, 0.8)
+base_speed = 1.2
+max_speed = 6.0
+turn_speed = 1.6
+vision_radius = 5.0
+is_omnivore = true
+eat_radius = 2.2
+eat_damage = 2.0
+food_energy = 1.0
+metabolism_rate = 0.06
+start_energy = 3.0
+breed_energy = 6.0
+breed_cooldown = 30.0
+corpse_energy = 4.0
+role_population_cap = 500
+ecosystem_population_cap = 1000
+description = "A heavy omnivore. Eats producers and can kill and eat predators it runs into. Still spooks around predators."
+
+[node name="MeshInstance3D" parent="." index="0"]
+material_override = SubResource("Material_boar")
+
+[node name="HealthComponent" parent="." index="2"]
+max_health = 10.0
+
+[node name="MeshInstance3D2" parent="." index="7"]
+material_override = SubResource("Material_boar")

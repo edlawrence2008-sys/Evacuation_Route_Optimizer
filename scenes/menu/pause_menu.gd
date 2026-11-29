@@ -7,7 +7,7 @@ extends Node3D
 
 const MENU_LAYER: int = 1 << 9
 const UI_FONT: Font = preload("res://font/dogicapixel.ttf")
-const MENU_FONT: Font = preload("res://font/Pixelta.ttf")
+const MENU_FONT: Font = preload("res://font/dogica.ttf")
 const MAP_RENDERER := preload("res://scripts/map_renderer.gd")
 const WORLD_GENERATORS := preload("res://scripts/world/WorldGeneratorRegistry.gd")
 const PNG_MAP_GENERATOR := preload("res://scripts/world/PngMapGenerator.gd")
@@ -19,7 +19,7 @@ const UI_SOUND_ACCEPT := preload("res://sounds/ui/accept.wav")
 const UI_SOUND_DONE := preload("res://sounds/ui/done.wav")
 const UI_SOUND_SAVE := preload("res://sounds/ui/save_finish.wav")
 const UI_SOUND_NOTIF := preload("res://sounds/ui/notif_subtle.wav")
-const UI_SOUND_NOTIF_SHARP := preload("res://sounds/ui/notif_sharp.wav")
+const UI_SOUND_NOTIF_SHARP := preload("res://sounds/ui/notif_sharp.mp3")
 const UI_SOUND_TYPE_0 := preload("res://sounds/ui/type_0.wav")
 const UI_SOUND_TYPE_1 := preload("res://sounds/ui/type_1.wav")
 const UI_SOUND_TYPING_FINISH := preload("res://sounds/ui/typing_input_finish.wav")
@@ -159,6 +159,7 @@ var _new_map_generator_id: String = "heightmap_v1"
 var _new_map_world_size: String = "medium"
 var _new_map_seed: int = 0
 var _new_map_image_path: String = ""
+var _new_map_color_image_path: String = ""
 var _new_map_blocks_per_pixel: int = 1
 var _new_map_png_mode: int = 1
 var _new_map_color_map: Dictionary = {}
@@ -3037,7 +3038,7 @@ func _prompt_world_settings() -> void:
 	image_row.add_theme_constant_override("separation", 8)
 
 	var image_label := Label.new()
-	image_label.text = "Map PNG"
+	image_label.text = "Height PNG" if _new_map_png_mode == 2 else "Map PNG"
 	image_label.custom_minimum_size = Vector2(90.0, 0.0)
 	image_row.add_child(image_label)
 
@@ -3069,18 +3070,52 @@ func _prompt_world_settings() -> void:
 	mode_row.add_child(mode_label)
 
 	var mode_option := OptionButton.new()
-	mode_option.add_item("Brightness = height", 0)
-	mode_option.add_item("Colours = blocks", 1)
-	mode_option.selected = clampi(_new_map_png_mode, 0, 1)
+	mode_option.add_item("Height from one PNG", 0)
+	mode_option.add_item("Colours from one PNG", 1)
+	mode_option.add_item("Height PNG + Colour PNG", 2)
+	mode_option.selected = clampi(_new_map_png_mode, 0, 2)
 	mode_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	mode_option.theme = _dialog_theme(16)
 	mode_row.add_child(mode_option)
 
 	image_box.add_child(mode_row)
 
+	var color_image_row := HBoxContainer.new()
+	color_image_row.add_theme_constant_override("separation", 8)
+	color_image_row.visible = mode_option.selected == 2
+
+	var color_image_label := Label.new()
+	color_image_label.text = "Colour PNG"
+	color_image_label.custom_minimum_size = Vector2(110.0, 0.0)
+	color_image_row.add_child(color_image_label)
+
+	var color_image_edit := LineEdit.new()
+	color_image_edit.text = _new_map_color_image_path
+	color_image_edit.placeholder_text = "res://maps/legend.png"
+	color_image_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	color_image_edit.theme = _dialog_theme(16)
+	color_image_row.add_child(color_image_edit)
+
+	var color_browse_button := Button.new()
+	color_browse_button.text = "Browse..."
+	color_browse_button.theme = _dialog_theme(16)
+	color_image_row.add_child(color_browse_button)
+
+	image_box.add_child(color_image_row)
+
+	var hybrid_hint := Label.new()
+	hybrid_hint.text = (
+		"Height PNG sets elevation; Colour PNG paints the surface. "
+		+ "The two images may have different resolutions."
+	)
+	hybrid_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hybrid_hint.theme = _dialog_theme(11)
+	hybrid_hint.visible = mode_option.selected == 2
+	image_box.add_child(hybrid_hint)
+
 	var color_row := HBoxContainer.new()
 	color_row.add_theme_constant_override("separation", 8)
-	color_row.visible = mode_option.selected == 1
+	color_row.visible = mode_option.selected != 0
 
 	var color_label := Label.new()
 	color_label.text = "Colours"
@@ -3097,7 +3132,7 @@ func _prompt_world_settings() -> void:
 	image_box.add_child(color_row)
 
 	var auto_row := HBoxContainer.new()
-	auto_row.visible = mode_option.selected == 1
+	auto_row.visible = mode_option.selected != 0
 
 	var auto_check := CheckBox.new()
 	auto_check.text = "Auto-map unmatched photo colours"
@@ -3178,15 +3213,28 @@ func _prompt_world_settings() -> void:
 
 	var source_column := VBoxContainer.new()
 	var source_caption := Label.new()
-	source_caption.text = "Image"
+	source_caption.text = "Height" if mode_option.selected == 2 else "Source"
 	source_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	source_column.add_child(source_caption)
 	var source_preview := TextureRect.new()
-	source_preview.custom_minimum_size = Vector2(150.0, 150.0)
+	source_preview.custom_minimum_size = Vector2(120.0, 120.0)
 	source_preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	source_preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	source_column.add_child(source_preview)
 	preview_row.add_child(source_column)
+
+	var color_column := VBoxContainer.new()
+	color_column.visible = mode_option.selected == 2
+	var color_caption := Label.new()
+	color_caption.text = "Colours"
+	color_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	color_column.add_child(color_caption)
+	var color_source_preview := TextureRect.new()
+	color_source_preview.custom_minimum_size = Vector2(120.0, 120.0)
+	color_source_preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	color_source_preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	color_column.add_child(color_source_preview)
+	preview_row.add_child(color_column)
 
 	var blocks_column := VBoxContainer.new()
 	var blocks_caption := Label.new()
@@ -3247,10 +3295,16 @@ func _prompt_world_settings() -> void:
 	image_box.add_child(preview_info)
 
 	box.add_child(image_box)
+	# Keep both PNG import rows above the size/seed controls so they are visible
+	# without scrolling when the dialog is short.
+	box.move_child(image_box, 1)
 
 	var preview_controls: Dictionary = {
 		"path": image_edit,
+		"color_path": color_image_edit,
 		"source": source_preview,
+		"color_source": color_source_preview,
+		"color_column": color_column,
 		"blocks": block_preview,
 		"info": preview_info,
 		"mode": mode_option,
@@ -3268,10 +3322,19 @@ func _prompt_world_settings() -> void:
 			func() -> void: _refresh_png_preview(preview_controls)
 		)
 	)
+	color_browse_button.pressed.connect(func() -> void:
+		_browse_png(
+			color_image_edit,
+			func() -> void: _refresh_png_preview(preview_controls)
+		)
+	)
 	preview_button.pressed.connect(func() -> void:
 		_refresh_png_preview(preview_controls)
 	)
 	image_edit.text_submitted.connect(func(_text: String) -> void:
+		_refresh_png_preview(preview_controls)
+	)
+	color_image_edit.text_submitted.connect(func(_text: String) -> void:
 		_refresh_png_preview(preview_controls)
 	)
 	color_edit.text_submitted.connect(func(_text: String) -> void:
@@ -3290,8 +3353,13 @@ func _prompt_world_settings() -> void:
 		_refresh_png_preview(preview_controls)
 	)
 	mode_option.item_selected.connect(func(index: int) -> void:
-		color_row.visible = index == 1
-		auto_row.visible = index == 1
+		color_row.visible = index != 0
+		auto_row.visible = index != 0
+		color_image_row.visible = index == 2
+		hybrid_hint.visible = index == 2
+		color_column.visible = index == 2
+		image_label.text = "Height PNG" if index == 2 else "Map PNG"
+		source_caption.text = "Height" if index == 2 else "Source"
 		_refresh_png_preview(preview_controls)
 	)
 
@@ -3301,7 +3369,7 @@ func _prompt_world_settings() -> void:
 	# Keep the Apply/Cancel bar reachable on short windows: the content scrolls
 	# inside a viewport-capped dialog instead of pushing the buttons off-screen.
 	var view_size := get_viewport().get_visible_rect().size
-	var png_scroll_height := clampf(view_size.y * 0.62, 180.0, 380.0)
+	var png_scroll_height := clampf(view_size.y * 0.55, 160.0, 330.0)
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size = Vector2(
 		520.0,
@@ -3329,14 +3397,14 @@ func _prompt_world_settings() -> void:
 		seed_edit.editable = index > 0
 		var png_selected := index > 0 and generator_id == "png_map_v1"
 		image_box.visible = png_selected
-		var view := get_viewport().get_visible_rect().size
-		var png_height := clampf(view.y * 0.62, 180.0, 380.0)
+		var viewport_size := get_viewport().get_visible_rect().size
+		var png_height := clampf(viewport_size.y * 0.55, 160.0, 330.0)
 		scroll.custom_minimum_size.y = png_height if png_selected else 160.0
-		var target_height := 620 if png_selected else 300
-		dialog.size = Vector2i(
-			mini(560, int(view.x * 0.92)),
-			mini(target_height, int(view.y * 0.88))
-		)
+		var dialog_px_height := 600 if png_selected else 300
+		_popup_dialog_centered(dialog, Vector2i(
+			mini(560, int(viewport_size.x * 0.92)),
+			mini(dialog_px_height, int(viewport_size.y * 0.86))
+		))
 
 		if png_selected:
 			_refresh_png_preview(preview_controls)
@@ -3364,8 +3432,9 @@ func _prompt_world_settings() -> void:
 		var value := seed_edit.text.strip_edges().to_int()
 		_new_map_seed = value if value != 0 else (randi() & 0x7FFFFFFF)
 		_new_map_image_path = image_edit.text.strip_edges()
+		_new_map_color_image_path = color_image_edit.text.strip_edges()
 		_new_map_blocks_per_pixel = maxi(1, int(ratio_spin.value))
-		_new_map_png_mode = clampi(mode_option.selected, 0, 1)
+		_new_map_png_mode = clampi(mode_option.selected, 0, 2)
 		_new_map_color_map = _color_map_from_text(color_edit.text)
 		_new_map_auto_palette = auto_check.button_pressed
 		_new_map_image_rotation = int(
@@ -3383,11 +3452,11 @@ func _prompt_world_settings() -> void:
 		_play_ui(UI_SOUND_CLICK, -11.0)
 		dialog.queue_free()
 	)
-	var view := get_viewport().get_visible_rect().size
-	var target_height := 620 if image_box.visible else 300
-	dialog.popup_centered(Vector2i(
-		mini(560, int(view.x * 0.92)),
-		mini(target_height, int(view.y * 0.88))
+	var popup_view := get_viewport().get_visible_rect().size
+	var popup_height := 600 if image_box.visible else 300
+	_popup_dialog_centered(dialog, Vector2i(
+		mini(560, int(popup_view.x * 0.92)),
+		mini(popup_height, int(popup_view.y * 0.86))
 	))
 
 
@@ -3475,8 +3544,9 @@ func _finish_new_map() -> void:
 		if _new_map_generator_id == "png_map_v1":
 			generator_options = {
 				"image_path": _new_map_image_path.strip_edges(),
+				"color_image_path": _new_map_color_image_path.strip_edges(),
 				"blocks_per_pixel": maxi(1, _new_map_blocks_per_pixel),
-				"mode": clampi(_new_map_png_mode, 0, 1),
+				"mode": clampi(_new_map_png_mode, 0, 2),
 				"color_map": _new_map_color_map.duplicate(true),
 				"auto_palette": _new_map_auto_palette,
 				"rotation": _new_map_image_rotation,
@@ -3754,6 +3824,44 @@ func _ensure_dialog_layer() -> void:
 	add_child(_dialog_layer)
 
 
+## Popup/recenter a Window at a viewport-capped size, then clamp it to the
+## usable screen. Resizing the World Settings dialog after selecting PNG would
+## otherwise grow it downward and push the Apply bar below the screen.
+func _popup_dialog_centered(dialog: Window, target_size: Vector2i) -> void:
+	dialog.popup_centered(target_size)
+
+	var root := get_tree().get_root()
+
+	if root != null and bool(root.get("gui_embed_subwindows")):
+		return
+
+	var screen := DisplayServer.screen_get_usable_rect(
+		DisplayServer.window_get_current_screen()
+	)
+
+	if screen.size.x <= 0 or screen.size.y <= 0:
+		return
+
+	var dialog_position := dialog.position
+	dialog_position.x = clampi(
+		dialog_position.x,
+		screen.position.x,
+		maxi(
+			screen.position.x,
+			screen.position.x + screen.size.x - dialog.size.x
+		)
+	)
+	dialog_position.y = clampi(
+		dialog_position.y,
+		screen.position.y,
+		maxi(
+			screen.position.y,
+			screen.position.y + screen.size.y - dialog.size.y
+		)
+	)
+	dialog.position = dialog_position
+
+
 func _dialog_theme(font_size: int = 16) -> Theme:
 	var theme := Theme.new()
 	theme.default_font = UI_FONT
@@ -3865,6 +3973,10 @@ func _refresh_png_preview(controls: Dictionary) -> void:
 			original_size.x,
 			original_size.y,
 		]
+
+		if controls.get("color_column") is VBoxContainer:
+			(controls["color_column"] as VBoxContainer).visible = false
+
 		return
 
 	var mode_option := controls.get("mode") as OptionButton
@@ -3874,9 +3986,34 @@ func _refresh_png_preview(controls: Dictionary) -> void:
 	var rotation_option := controls.get("rotation") as OptionButton
 	var flip_x_check := controls.get("flip_x") as CheckBox
 	var flip_z_check := controls.get("flip_z") as CheckBox
+	var color_path_edit := controls.get("color_path") as LineEdit
+	var color_source_rect := controls.get("color_source") as TextureRect
+	var color_column := controls.get("color_column") as VBoxContainer
+	var color_path := (
+		color_path_edit.text.strip_edges() if color_path_edit != null else ""
+	)
+	var hybrid_selected := mode_option != null and mode_option.selected == 2
+
+	if color_source_rect != null:
+		color_source_rect.texture = null
+
+	if color_column != null:
+		color_column.visible = hybrid_selected and not color_path.is_empty()
+
+	if hybrid_selected and not color_path.is_empty() and color_source_rect != null:
+		var color_loaded := _load_preview_image(color_path, 160)
+
+		if not color_loaded.is_empty():
+			color_source_rect.texture = ImageTexture.create_from_image(
+				color_loaded["image"]
+			)
+		elif color_column != null:
+			color_column.visible = false
+
 	var generator = PNG_MAP_GENERATOR.new()
 	generator.apply_params({
 		"image_path": path,
+		"color_image_path": color_path,
 		"mode": 0 if mode_option == null else mode_option.selected,
 		"blocks_per_pixel": (
 			1 if ratio_spin == null else maxi(1, int(ratio_spin.value))
@@ -3912,7 +4049,7 @@ func _refresh_png_preview(controls: Dictionary) -> void:
 	var map_size := generator.get_map_size()
 	var chunks := generator.get_footprint_chunk_count()
 	var chunk_text := ("%d chunks" % chunks) if chunks > 0 else "large map"
-	var rotation_degrees := (
+	var rotation_value := (
 		0
 		if rotation_option == null
 		else int(rotation_option.get_item_id(rotation_option.selected))
@@ -3925,7 +4062,7 @@ func _refresh_png_preview(controls: Dictionary) -> void:
 	if flip_z_check != null and flip_z_check.button_pressed:
 		flips.append("N-S")
 
-	var transform_text := "%d deg" % rotation_degrees
+	var transform_text := "%d deg" % rotation_value
 
 	if not flips.is_empty():
 		transform_text += ", flip " + ", ".join(flips)
@@ -3970,10 +4107,10 @@ func _load_preview_image(path: String, max_size: int) -> Dictionary:
 	var max_dim := maxi(original_size.x, original_size.y)
 
 	if max_dim > max_size:
-		var scale := float(max_size) / float(max_dim)
+		var resize_scale := float(max_size) / float(max_dim)
 		image.resize(
-			maxi(1, int(original_size.x * scale)),
-			maxi(1, int(original_size.y * scale)),
+			maxi(1, int(original_size.x * resize_scale)),
+			maxi(1, int(original_size.y * resize_scale)),
 			Image.INTERPOLATE_BILINEAR
 		)
 

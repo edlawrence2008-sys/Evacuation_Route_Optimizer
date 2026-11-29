@@ -12,7 +12,7 @@ extends Node
 ##   wait                                continues after N seconds
 ##   move_to (NodePath) + offset         view moves Consul, then calls advance()
 ##   point_at (NodePath)                 view points Consul, then calls advance()
-##   gaze: "auto"|"cursor"|"random"|"target"|"default"
+##   gaze: "auto"|"cursor"|"random"|"target"|"default"|"player"
 ##         + gaze_target (NodePath or Vector2), gaze_radius
 ##   wave                                view waves, then playback continues
 ##   condition: {flag, not_flag, all, any}

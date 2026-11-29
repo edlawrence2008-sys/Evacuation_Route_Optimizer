@@ -3255,10 +3255,10 @@ func _select_stability_centers(
 
 	var buckets: Dictionary = {}
 
-	for seed: Vector3i in seeds:
+	for seed_cell: Vector3i in seeds:
 		var key := Vector2i(
-			floori(float(seed.x) / float(decision)),
-			floori(float(seed.z) / float(decision))
+			floori(float(seed_cell.x) / float(decision)),
+			floori(float(seed_cell.z) / float(decision))
 		)
 		var covered: bool = false
 
@@ -3272,8 +3272,8 @@ func _select_stability_centers(
 					continue
 				for center: Vector3i in list_value:
 					if (
-						absi(seed.x - center.x)
-						+ absi(seed.z - center.z)
+						absi(seed_cell.x - center.x)
+						+ absi(seed_cell.z - center.z)
 						<= decision
 					):
 						covered = true
@@ -3286,10 +3286,10 @@ func _select_stability_centers(
 		if covered:
 			continue
 
-		centers.append(seed)
+		centers.append(seed_cell)
 		if not buckets.has(key):
 			buckets[key] = []
-		buckets[key].append(seed)
+		buckets[key].append(seed_cell)
 
 	return centers
 
@@ -3491,11 +3491,11 @@ func _build_debris_mesh(
 		builder.begin(Mesh.PRIMITIVE_TRIANGLES)
 
 		for cell: Vector3i in group["cells"]:
-			var basis := get_orientation_basis(int(orientations.get(cell, 0)))
+			var cell_basis := get_orientation_basis(int(orientations.get(cell, 0)))
 			builder.append_from(
 				source,
 				surface,
-				Transform3D(basis, to_global(map_to_local(cell)) - centre)
+				Transform3D(cell_basis, to_global(map_to_local(cell)) - centre)
 			)
 
 		builder.commit(result)
@@ -4193,8 +4193,8 @@ func get_block_item(cell: Vector3i) -> int:
 func nav_marker_item(low: bool) -> int:
 	if mesh_library == null:
 		return -1
-	var name := "NavMarker_Slab" if low else "NavMarker"
-	return mesh_library.find_item_by_name(name)
+	var marker_name := "NavMarker_Slab" if low else "NavMarker"
+	return mesh_library.find_item_by_name(marker_name)
 
 
 func is_nav_marker_item(item: int) -> bool:

@@ -2,4 +2,9 @@
 
 [ext_resource type="PackedScene" uid="uid://c6d6k11emp7h3" path="res://addons/cheap_kinesis_based_npcs/Animal.tscn" id="1_animal"]
 
-[node name="Animal" instance=ExtResource("1_animal") groups=["env", "placeables"]]
+[node name="Animal" instance=ExtResource("1_animal") groups=["env", "placeables", "kinesis", "animal", "herbivore", "prey"]]
+metabolism_rate = 0.04
+start_energy = 1.5
+corpse_energy = 1.5
+role_population_cap = 500
+ecosystem_population_cap = 1000

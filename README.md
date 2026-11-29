@@ -1,20 +1,19 @@
 # Evacuation Route Optimizer
 
-A Godot 4 voxel evacuation sandbox: build an institutional floor plan, place
-crowd spawners and exits, run a Social Force Model crowd through it, and measure
-how the evacuation went.
+A Godot 4 voxel evacuation simulator and research apparatus: build an
+institutional floor plan, place crowd spawners and exits, run a Social Force
+Model crowd through it, and measure how the evacuation went.
 
-> **Status: simulation prototype.** Building, crowd simulation, exits, metrics,
-> per-run recording, demo playback and synchronized demo comparison work
-> end-to-end. The *optimizer* is **implemented through phase 3b**: spatial
-> cohorts, per-exit cost fields, the objective, the baselines, ACO, PSO and two
-> min-cost-flow models, a bridge that applies assignments and adopts late
-> spawns, run recording and a right-side Optimizer panel. Optimized runs assign
-> exits globally; baseline runs keep the local exit choice. Multi-objective
-> terms, disruption re-solve and hazards are still pending. The contracts,
-> objective, measured cost and phased roadmap are in
-> [`docs/OPTIMIZER.md`](docs/OPTIMIZER.md). See
-> [`docs/CODEBASE_ANALYSIS.md`](docs/CODEBASE_ANALYSIS.md),
+> **Status: research prototype + submission study.** Building, crowd simulation,
+> exits, metrics, per-run recording, demo playback, synchronized demo comparison
+> and the experiment harness work end-to-end. The *optimizer* assigns **exits**,
+> not routes, and is implemented through phase 3b: spatial cohorts, per-exit cost
+> fields, the objective, the baselines, ACO, PSO and two min-cost-flow models, a
+> bridge that applies assignments and adopts late spawns, run recording and a
+> right-side Optimizer panel. Multi-objective terms and hazard-aware routing are
+> still pending. See [`docs/STATUS.md`](docs/STATUS.md) for the submission scope,
+> [`docs/OPTIMIZER.md`](docs/OPTIMIZER.md) for the design,
+> [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md),
 > [`docs/DEMOS.md`](docs/DEMOS.md), and
 > [`docs/SIM_MEASUREMENTS.md`](docs/SIM_MEASUREMENTS.md).
 
@@ -51,7 +50,8 @@ how the evacuation went.
    block-group chooser shows color swatches without moving when you click one,
    and clicking a shape assigns it to the active hotbar slot.
 4. Open **Simulation** and press **Start**. **F3** shows statistics, **F4**
-   opens the evacuation results.
+   opens the evacuation results. **F9** toggles the movement tuning overlay in
+   debug builds (see [`docs/PLAYER_MOVEMENT.md`](docs/PLAYER_MOVEMENT.md)).
 5. **Esc** opens the pause menu (Settings, Statistics, Saves, Quit).
 
 The main scene itself ships only an 80-cell starter platform plus ambient false
@@ -115,37 +115,24 @@ a configuration diff. See
 
 ## Tests
 
-The optimizer is covered by headless checks. The pure and navigation harnesses
-need no scene; the bridge tests run as scenes because they use autoloads:
+Run the maintained suite from the project root:
 
 ```
-godot --headless --path . --script res://tests/optimizer_phase1_test.gd
-godot --headless --path . --script res://tests/optimizer_nav_api_test.gd
-godot --headless --path . --script res://tests/optimizer_phase3_test.gd
-godot --headless --path . --script res://tests/optimizer_phase4_test.gd
-godot --headless --path . res://tests/optimizer_phase2_test.tscn
-godot --headless --path . res://tests/optimizer_scale_test.tscn
-godot --headless --path . --script res://tests/demo_ui_test.gd
-godot --headless --path . res://tests/demo_restore_test.tscn
-godot --headless --path . res://tests/recording_control_test.tscn
-godot --headless --path . res://tests/optimizer_feedback_test.tscn
-godot --headless --path . res://tests/experiment_tools_test.tscn
+powershell -ExecutionPolicy Bypass -File tools/run_tests.ps1
 ```
 
-Expected: `51`, `18`, `27`, `151`, `72`, `7`, `28`, `22`, `31`, `11` and `45`
-checks with `failures=0` - 587 optimizer/demo/experiment assertions across
-fourteen harnesses. The phase-2 test records and deletes its own demo; the
-restore and recording tests use temporary demo folders and clean them up.
-Details in [`tests/README.md`](tests/README.md).
-
-Procgen foundation (124 assertions): `procgen_test.gd` 50,
-`chunk_store_test.gd` 38, `heightmap_generator_test.gd` 36 - run the same way
-with `--script res://tests/...`.
+Expected: `total checks=726 failures=0 harnesses=20` - eighteen assertion
+harnesses plus two timing-only benchmarks. The runner covers the optimizer,
+navigation, crowd/scale, demo player/comparer, recording, procgen, chunk store,
+heightmap and PNG worlds, hazard, experiment tools, player movement and the
+settings UI. See [`tests/README.md`](tests/README.md) for the individual
+commands and expected counts.
 
 ## Documentation
 
 - [`docs/README.md`](docs/README.md) - documentation index and conventions.
-- [`docs/CODEBASE_ANALYSIS.md`](docs/CODEBASE_ANALYSIS.md) - architecture, systems, findings, recommendations.
+- [`docs/STATUS.md`](docs/STATUS.md) - product, claim, scope and current state.
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) - architecture, systems, data flows, test map and limits.
 - [`docs/SIMULATION_MODEL.md`](docs/SIMULATION_MODEL.md) - crowd model and performance.
 - [`docs/EVACUATION_POINTS.md`](docs/EVACUATION_POINTS.md) - exit throughput and capacity.
 - [`docs/FALSE_BOIDS.md`](docs/FALSE_BOIDS.md) - ambient birds.
@@ -154,12 +141,28 @@ with `--script res://tests/...`.
 - [`docs/OPTIMIZER.md`](docs/OPTIMIZER.md) - design for the missing decision layer: contracts, objective, algorithm order, roadmap.
 - [`docs/EXPERIMENTS.md`](docs/EXPERIMENTS.md) - reusable saved evacuation plans, the batch runner, tidy CSV export and the new research measurements.
 - [`docs/TUTORIAL.md`](docs/TUTORIAL.md) - draft first-run tutorial flow, requirements and copy.
-- [`docs/MAIN_MENU_AND_CREDITS.md`](docs/MAIN_MENU_AND_CREDITS.md) - menu, saves, music, credits.
+- [`docs/MAIN_MENU_AND_CREDITS.md`](docs/MAIN_MENU_AND_CREDITS.md) - menu, saves, credits and the currently empty music manager.
 - [`docs/RENDERER_AND_ENGINE.md`](docs/RENDERER_AND_ENGINE.md) - renderer/engine decision: stay on `mobile`, profiler evidence, godot_voxel and rimworld3d review.
 - [`docs/JIGSAW_STRUCTURES.md`](docs/JIGSAW_STRUCTURES.md) - feasibility study for deterministic jigsaw structures and an in-game editor (not implemented).
 - [`docs/AUTHORED_EVACUATION_ROUTES.md`](docs/AUTHORED_EVACUATION_ROUTES.md) - investigation into authored routes and optimizer usefulness (route prototype removed; redesign pending).
 - [`docs/CONTENT_GENERATORS.md`](docs/CONTENT_GENERATORS.md) - editor-side block/connected-block/foliage/voxel-icon generators and the Project -> Tools menu.
 - [`docs/archive/`](docs/archive/) - dated changelog, verification log, earlier analyses.
+
+## Credits and licences
+
+Original project art, models, textures and code are by **Ed Lawrence Zenarosa**.
+Third-party components keep their own licences:
+
+- [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) - engine, addons, audio and
+  asset notices.
+- [`font/LICENSES.md`](font/LICENSES.md) and [`font/OFL.txt`](font/OFL.txt) -
+  Dogica / Dogica Pixel (SIL OFL 1.1) and 7:12 Serif (CC BY-SA 3.0).
+- In-game **Extras -> Credits** (data in
+  `resources/credits/credits.json`) - the same credits and research/method
+  references.
+
+The root [`LICENSE`](LICENSE) covers the project's own code under MIT. It does
+not relicense third-party assets.
 
 ## Repository layout
 
@@ -192,8 +195,9 @@ with `--script res://tests/...`.
   pause menu. The same dialog can import a **PNG Map** (`PngMapGenerator`), using
   the image as a brightness heightmap or a colour-to-block map, with a
   configurable blocks-per-pixel scale, automatic nearest-block mapping for
-  photos, 90° rotation plus E-W/N-S flips, and an N/E/S/W image/block preview.
-  The cell store is packed 3D sections and the runtime GridMap mirror
+  photos, a hybrid height-PNG + colour-PNG mode, 90° rotation plus E-W/N-S
+  flips, and an N/E/S/W image/block preview. The cell store is packed 3D
+  sections and the runtime GridMap mirror
   is dropped. Distance LOD (full <=8 chunks, 2x <=14, 4x beyond) with far-collision
   gating is **opt-in** via `/lod on`, so existing saves keep their full-detail
   look. Generation and the final save flush are still main-thread, so a Large

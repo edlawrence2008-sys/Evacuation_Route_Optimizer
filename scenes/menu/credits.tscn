@@ -4,7 +4,7 @@
 [ext_resource type="PackedScene" uid="uid://dth7evi1dnfpi" path="res://scenes/menu/pause_button_3d.tscn" id="2_btn"]
 [ext_resource type="Script" uid="uid://renbv5dbvfff" path="res://scenes/menu/menu_backdrop.gd" id="3_backdrop"]
 [ext_resource type="PackedScene" uid="uid://qitsetuv8wla" path="res://scenes/ui/bgm_popup.tscn" id="4_bgm"]
-[ext_resource type="FontFile" uid="uid://bncul3w2dl6p" path="res://font/Pixelta.ttf" id="5_pixel"]
+[ext_resource type="FontFile" uid="uid://b1xmkt8khbie" path="res://font/dogica.ttf" id="5_pixel"]
 [ext_resource type="FontFile" uid="uid://ck7sm3xakovrl" path="res://font/dogicapixel.ttf" id="6_dogi"]
 
 [sub_resource type="Environment" id="Env_credits"]

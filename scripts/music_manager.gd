@@ -12,12 +12,6 @@ signal playback_stopped()
 
 const DATA_PATH := "res://resources/credits/credits.json"
 
-const FALLBACK_MENU_THEMES := [
-	"res://sounds/songs/menu_themes/1932 Lullaby Of The Leaves (with vocal group)_by George Olsen.mp3",
-	"res://sounds/songs/menu_themes/Goodnight, My Beautiful_by Russ Morgan and His Orchestra.mp3",
-	"res://sounds/songs/menu_themes/This Is Romance_by Hal Kemp and His Orchestra.mp3",
-]
-
 var _player: AudioStreamPlayer = null
 var _entries: Array = []
 var _catalog: Dictionary = {} # source path -> track metadata
@@ -111,6 +105,9 @@ func _apply_volume() -> void:
 
 
 func _load_catalog() -> void:
+	_entries.clear()
+	_catalog.clear()
+
 	var file := FileAccess.open(DATA_PATH, FileAccess.READ)
 
 	if file != null:
@@ -135,17 +132,6 @@ func _load_catalog() -> void:
 					_entries.append(copy)
 					_catalog[source] = copy
 
-	if _entries.is_empty():
-		for path: String in FALLBACK_MENU_THEMES:
-			var fallback_entry := {
-				"title": _title_from_path(path),
-				"artist": "Unknown",
-				"source": path,
-				"license": "Menu theme",
-			}
-			_entries.append(fallback_entry)
-			_catalog[path] = fallback_entry
-
 
 func get_music_entries() -> Array:
 	return _entries.duplicate(true)
@@ -165,6 +151,7 @@ func is_playing() -> bool:
 
 ## Starts the menu-theme playlist. If one of those themes is already playing,
 ## the current track continues instead of restarting on every scene change.
+## With no `music` entries in `credits.json`, this stays silent.
 func play_menu_playlist(volume_db: float = -18.0) -> void:
 	var paths: Array[String] = []
 
@@ -180,9 +167,8 @@ func play_menu_playlist(volume_db: float = -18.0) -> void:
 			paths.append(source)
 
 	if paths.is_empty():
-		for path: String in FALLBACK_MENU_THEMES:
-			if ResourceLoader.exists(path):
-				paths.append(path)
+		stop()
+		return
 
 	play_playlist(paths, volume_db, true, false)
 

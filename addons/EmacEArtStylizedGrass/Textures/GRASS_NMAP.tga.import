@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://cqflhpah8dp8p"
-path.s3tc="res://.godot/imported/GRASS_NMAP.tga-cae0770e6b97cb433778f91ba67f34ab.s3tc.ctex"
+path.s3tc="res://.godot/imported/GRASS_NMAP.tga-3c82ea707f5ef42b3e02af54a621a866.s3tc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
@@ -12,7 +12,7 @@ metadata={
 [deps]
 
 source_file="res://addons/EmacEArtStylizedGrass/Textures/GRASS_NMAP.tga"
-dest_files=["res://.godot/imported/GRASS_NMAP.tga-cae0770e6b97cb433778f91ba67f34ab.s3tc.ctex"]
+dest_files=["res://.godot/imported/GRASS_NMAP.tga-3c82ea707f5ef42b3e02af54a621a866.s3tc.ctex"]
 
 [params]
 

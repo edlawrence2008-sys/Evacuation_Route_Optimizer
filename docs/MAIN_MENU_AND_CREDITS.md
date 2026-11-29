@@ -4,7 +4,7 @@
 > `scenes/menu/menu_backdrop.gd`, `scenes/menu/credits.*`,
 > `scenes/ui/bgm_popup.*`, `scripts/music_manager.gd`,
 > `resources/credits/credits.json` - **Companions:**
-> [`CODEBASE_ANALYSIS.md`](CODEBASE_ANALYSIS.md) section 3.2, section 4.7, section 4.13,
+> [`ARCHITECTURE.md`](ARCHITECTURE.md).
 > [`PROCGEN.md`](PROCGEN.md).
 
 ## Boot flow
@@ -22,7 +22,7 @@ menu. The old 2D logo scene at that path was replaced.
 | **Quit** | `SceneTree.quit()` |
 
 The main menu and the pause menu share the same visual language: an angled 3D
-panel, Pixelta/dogicapixel labels, `pause_button_3d` rows, gold hover bars,
+panel, dogica/dogicapixel labels, `pause_button_3d` rows, gold hover bars,
 staggered intros, UI blips and a drifting voxel backdrop. Both menus also tilt
 slightly toward the cursor. The title letters stay pinned to the panel (so they
 travel with the buttons) and add a small cursor-driven tilt on top.
@@ -109,6 +109,11 @@ ends. Re-requesting the file that is already playing is a no-op, so it does not
 restart the song or re-announce it. If a file is not in the JSON, it derives a
 title from the filename and uses "Unknown" for the artist.
 
+**Current state:** the `music` array is empty and no tracks are bundled. The
+three 1930s menu themes and the unused 1990s track were removed. With no
+entries, `play_menu_playlist()` stops and returns, the credits screen shows
+"No music credits yet.", and the BGM pop-up stays hidden.
+
 The menu playlist covers the menus and credits. Loading a save (or starting a
 new map) from the main menu stops it, so no menu theme plays over the game.
 `PerformanceSettings.music_volume` (the **Music** row on the Audio page) is
@@ -152,12 +157,14 @@ Script: `scenes/menu/credits.gd`
 Data: `resources/credits/credits.json`
 
 The credits screen is fully 3D: the shared voxel backdrop, angled 3D panel,
-`Label3D` credits/music lists, 3D Back button and 3D search prompt. Music is
-supplied by `MusicManager`, and the BGM pop-up is instanced over the scene.
+`Label3D` credits/music lists, 3D Back button and 3D search prompt. Music
+credits are shown when tracks exist; the BGM pop-up is instanced over the
+scene.
 
 Controls:
 
-- **Type** to filter music credits by title, artist, source path or licence.
+- **Type** to filter credits and music credits by title, artist, source path or
+  licence.
 - **Backspace** edits the query.
 - **Mouse wheel** scrolls long credit lists.
 - **Back / Esc** returns to the main menu.
@@ -201,7 +208,7 @@ Edit `resources/credits/credits.json`:
 
 ### Adding music credits
 
-Append to the `music` array:
+The `music` array is currently empty. When adding a track later, append:
 
 ```json
 {
@@ -212,11 +219,13 @@ Append to the `music` array:
 }
 ```
 
-`MusicManager` picks up menu-theme entries automatically. New search entries
-appear without touching the script. The current track is marked with `>`.
+`MusicManager` picks up menu-theme entries automatically. The `license` field is
+currently used as the playlist marker (`"Menu theme"`); store the real rights
+alongside it when the replacement tracks are added. New search entries appear
+without touching the script. The current track is marked with `>`.
 
 ### Fallback
 
 If `credits.json` is missing or malformed, `credits.gd` falls back to the lead
-credit, and `MusicManager` falls back to the three known menu themes, so neither
-screen opens blank.
+credit. `MusicManager` stays silent when no tracks are configured; it no longer
+falls back to the three removed menu themes.

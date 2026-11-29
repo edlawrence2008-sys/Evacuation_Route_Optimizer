@@ -5,7 +5,7 @@
 [ext_resource type="PackedScene" path="res://scenes/menu/settings/graphics_menu.tscn" id="3_graphics"]
 [ext_resource type="PackedScene" path="res://scenes/menu/settings/gameplay_menu.tscn" id="4_gameplay"]
 [ext_resource type="PackedScene" path="res://scenes/menu/settings/audio_menu.tscn" id="5_audio"]
-[ext_resource type="FontFile" uid="uid://bncul3w2dl6p" path="res://font/Pixelta.ttf" id="6_pixel"]
+[ext_resource type="FontFile" uid="uid://b1xmkt8khbie" path="res://font/dogica.ttf" id="6_pixel"]
 [ext_resource type="FontFile" uid="uid://ck7sm3xakovrl" path="res://font/dogicapixel.ttf" id="7_dogi"]
 [ext_resource type="PackedScene" uid="uid://qitsetuv8wla" path="res://scenes/ui/bgm_popup.tscn" id="8_bgm"]
 [ext_resource type="Script" uid="uid://renbv5dbvfff" path="res://scenes/menu/menu_backdrop.gd" id="9_backdrop"]

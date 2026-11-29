@@ -138,7 +138,7 @@ func start_from_file(path: String, options: Dictionary = {}) -> Dictionary:
 ## documentation.
 func paper_plan(options: Dictionary = {}) -> Dictionary:
 	var manifests: Array[Dictionary] = []
-	var total_cells := 0
+	var paper_total_cells := 0
 
 	for entry_value: Variant in PAPER_MANIFESTS:
 		var entry: Dictionary = entry_value
@@ -156,7 +156,7 @@ func paper_plan(options: Dictionary = {}) -> Dictionary:
 		var output_root := String(check.get("output_root", "user://experiments"))
 		var output_dir := output_root.path_join(_slugify(experiment))
 		var cells := int(check.get("cells", 0))
-		total_cells += cells
+		paper_total_cells += cells
 		manifests.append({
 			"id": String(entry["id"]),
 			"label": String(entry["label"]),
@@ -170,7 +170,7 @@ func paper_plan(options: Dictionary = {}) -> Dictionary:
 
 	return {
 		"ok": true,
-		"cells": total_cells,
+		"cells": paper_total_cells,
 		"manifests": manifests,
 	}
 
@@ -563,7 +563,7 @@ func _run_experiment() -> void:
 	var failures: Array[String] = []
 	var export_ids: Array[String] = []
 	var scenarios: Array = _manifest.get("scenarios", [])
-	var repeat := maxi(1, int(_manifest.get("repeat", 1)))
+	var _repeat := maxi(1, int(_manifest.get("repeat", 1)))
 	var require_complete := bool(_manifest.get("require_complete", false))
 
 	DirAccess.make_dir_recursive_absolute(_experiment_dir())

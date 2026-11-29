@@ -251,12 +251,15 @@ across even though the world grid is axis-aligned.
 
 ### Dupe Gun
 
-The **Dupe Gun** is a Useables tool that duplicates the aimed sub-level in front
-of the camera:
+The **Dupe Gun** uses a two-step save/place flow:
 
-- Copies the body's local cells, orientation and attached placeables.
+- Right-click a moving structure to load a snapshot of its local cells,
+  orientation and attached placeables.
+- Left-click a surface to place a copy against that surface, keeping the saved
+  orientation. The loaded copy stays available for repeated placement.
 - Creates a normal editable `SubLevel`, not a world bake.
-- The copy is offset along the aim direction by the body size plus a small gap.
+- While aiming at a structure the tool highlights it; after loading, a ghost of
+  the copy and a floating `PLACE ... m` tag follow the crosshair through walls.
 - The copy is saved with the map's normal sub-level list.
 
 ## Sub-level rules

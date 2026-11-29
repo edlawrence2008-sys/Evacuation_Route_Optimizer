@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bej6xn5ybt2wr"
-path.s3tc="res://.godot/imported/GRASS_DIFF.tga-34b73756c23528d611fcb45c0584e608.s3tc.ctex"
+path.s3tc="res://.godot/imported/GRASS_DIFF.tga-b4a617c7e3a09c1aed99fdd0b7f6843a.s3tc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
@@ -12,7 +12,7 @@ metadata={
 [deps]
 
 source_file="res://addons/EmacEArtStylizedGrass/Textures/GRASS_DIFF.tga"
-dest_files=["res://.godot/imported/GRASS_DIFF.tga-34b73756c23528d611fcb45c0584e608.s3tc.ctex"]
+dest_files=["res://.godot/imported/GRASS_DIFF.tga-b4a617c7e3a09c1aed99fdd0b7f6843a.s3tc.ctex"]
 
 [params]
 

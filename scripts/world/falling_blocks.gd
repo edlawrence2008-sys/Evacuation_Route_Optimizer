@@ -22,11 +22,11 @@ func setup(moves: Array, block_size: Vector3, duration: float) -> void:
 	material.roughness = 1.0
 	box.material = material
 
-	var multimesh := MultiMesh.new()
-	multimesh.transform_format = MultiMesh.TRANSFORM_3D
-	multimesh.mesh = box
-	multimesh.instance_count = moves.size()
-	self.multimesh = multimesh
+	var multimesh_data := MultiMesh.new()
+	multimesh_data.transform_format = MultiMesh.TRANSFORM_3D
+	multimesh_data.mesh = box
+	multimesh_data.instance_count = moves.size()
+	self.multimesh = multimesh_data
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	for index in moves.size():
@@ -35,7 +35,10 @@ func setup(moves: Array, block_size: Vector3, duration: float) -> void:
 		var to: Vector3 = move.get("to", from)
 		_from.append(from)
 		_to.append(to)
-		multimesh.set_instance_transform(index, Transform3D(Basis.IDENTITY, from))
+		multimesh_data.set_instance_transform(
+			index,
+			Transform3D(Basis.IDENTITY, from)
+		)
 
 
 func _process(delta: float) -> void:
@@ -47,10 +50,10 @@ func _process(delta: float) -> void:
 	var eased: float = t * t
 
 	for index in _from.size():
-		var position: Vector3 = _from[index].lerp(_to[index], eased)
+		var instance_position: Vector3 = _from[index].lerp(_to[index], eased)
 		multimesh.set_instance_transform(
 			index,
-			Transform3D(Basis.IDENTITY, position)
+			Transform3D(Basis.IDENTITY, instance_position)
 		)
 
 	if t >= 1.0:
