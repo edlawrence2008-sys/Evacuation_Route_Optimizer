@@ -97,37 +97,40 @@ rule.
 - The local search solve itself worked (`solver_solves = 1`); the failure is in
   crowd movement after assignment.
 
-### Root cause hypothesis
+### Root cause: inherited streamed terrain
 
-The active agents have very high `route_changes` while `stuck_strikes` stays 0.
-Corner/congestion repaths fire every 1-2 s, each new path resets the stuck
-sample, and the stuck handler never runs. At high density the agents cycle
-between routes instead of yielding or pushing through. This is a
-pathing/stuck-detection interaction, not an exit-capacity shortage: exit queues
-peak at 4-12, while 115-135 agents are stuck in the room.
+Raw `tick` data at 300 s shows the 115 active agents are all `seeking_exit`,
+at speed 0.001-0.05, with `route_points=1-2` and a remaining path of 2-5 m.
+Their y positions are **1.75-2.75 m**, while the exit trigger is a 1 m radius /
+2 m tall cylinder at y=1. They are standing on the open save's streamed
+terrain, above the fixture floor. The fixture disabled the `ChunkStreamer` but
+left its already-built chunk meshes/collision in place. The 436-538 route
+changes are a symptom of being stranded above the trigger, not the primary
+cause.
 
-### Fix attempt 1: repath intervals (failed)
+Earlier repath-interval tuning and the instant-exit diagnostic are superseded
+by this finding.
 
-`CORNER_REPATH_INTERVAL` 1.0 -> 3.0 s and `CONGESTION_REPATH_INTERVAL`
-2.0 -> 5.0 s made throughput worse: **248 active at 30 s and 237 at 60 s**,
-versus 232 and 179 on the original build. The change was reverted.
+### Fix applied
 
-### Diagnostic: instant admission
+`ExperimentFixture._disable_auxiliary_systems()` now clears the streamer's
+`_mesher` after disabling it. `tests/pilot_runner.tscn` now instances
+`scenes/player.tscn` only (no `Maps/test.tscn`, no save, no streamer), so the
+pilot cannot inherit the active save's terrain.
 
-`experiments/pilot_diagnostic.json` repeats S1 with the same 300 agents and
-1 m exits but `exit_service_rate = 0` (instant admission). It is a diagnostic,
-not the paper design. At 30 s it had **166 active** versus 232 on the finite-rate
-baseline, but at 61 s it was still **159 active**; instant admission only
-delayed the jam. The bottleneck is **crowd movement/pathing at 300 agents**, not
-exit service capacity. The diagnostic was stopped early.
+### Clean-scene results
+
+| Cell | Active at 30 s | Note |
+|---|---:|---|
+| S1 300 baseline, clean scene | 208 | improved from 232; not complete; stopped at 30 s |
+| S1 150 baseline, clean scene | 38 | strong improvement; stopped at 30 s; likely completes |
+
+The 150-agent fallback is the viable reduced design if the clean 300-agent cell
+still jams. The batch stays blocked until a full clean 300 cell completes, or
+the paper adopts 150 agents for S1/S2.
 
 ### Conclusion
 
-The 300-agent S1 design is not runnable on the current movement model: both the
-baseline and local search plateau with 115-135 active agents, and instant exits
-do not clear the crowd. Do not start the 200-cell batch. The next work item is a
-movement investigation, not more data collection:
-
-1. Test `use_physics_contact = true` / engine collision for the 300-agent cell.
-2. Test a lower density (150 agents) as a fallback design.
-3. Only then revisit the exit-rate/trigger-radius assumptions.
+Do not start the 200-cell batch yet. Run the clean 300 baseline and local search
+to completion. If they complete, keep 300. If not, switch S1/S2 to 150 agents
+and update Chapter 3 / Table 7 before running the batch.

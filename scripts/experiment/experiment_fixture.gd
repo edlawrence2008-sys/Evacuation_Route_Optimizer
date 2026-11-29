@@ -334,6 +334,16 @@ func _disable_auxiliary_systems(tree: SceneTree, host: Node) -> void:
 		streamer.set_physics_process(false)
 		streamer.process_mode = Node.PROCESS_MODE_DISABLED
 
+		# A fixture must not inherit the open save's streamed terrain. Disabling
+		# the streamer alone leaves the already-built chunk collision in place,
+		# which can put the agent floor several metres above the fresh fixture
+		# grid. Clear the built chunk meshes directly; do not call
+		# reset_streaming() here because it immediately rebuilds the view.
+		var streamer_mesher: Variant = streamer.get("_mesher")
+
+		if streamer_mesher != null and streamer_mesher.has_method("clear_chunks"):
+			streamer_mesher.call("clear_chunks")
+
 
 ## Removes experiment-relevant placeables from a loaded save before a fixture is
 ## built: exits and NPC spawners. Other props are left alone. This keeps the

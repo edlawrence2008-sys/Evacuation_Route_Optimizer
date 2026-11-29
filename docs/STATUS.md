@@ -68,9 +68,11 @@ the build as apparatus, but they must not appear in the paper's claims.
 - Tests: `tools/run_tests.ps1` passes **726 checks, 0 failures, 20 harnesses**
   (18 assertion harnesses + 2 benchmarks); see `tests/README.md`.
 - Experiment batch: **blocked**. The 300-agent pilot jammed at 115-135 active
-  agents on both baseline and local search; instant exits did not clear the
-  crowd. Do not run the 200-cell batch until the movement issue is fixed. See
-  `docs/PILOT.md`.
+  agents. Root cause: the fixture inherited the open save's streamed terrain
+  above the exit triggers. The fixture now clears the streamer meshes and the
+  pilot uses a player-only scene. A clean 150-agent cell reached 38 active at
+  30 s; a clean 300-agent cell reached 208 and was not completed. Validate the
+  clean 300 cell or adopt 150 before the batch. See `docs/PILOT.md`.
 - Build: version `1.0.0`; export preset in `export_presets.cfg`; export
   templates must be installed locally before building.
 
@@ -79,16 +81,19 @@ the build as apparatus, but they must not appear in the paper's claims.
 - Commit: `990103b` (code freeze); tag `experiment-v1` points at this commit.
   Documentation commits after the freeze do not change the build.
 - Tags: `experiment-v1` (original code freeze), `experiment-v1.1` (pilot
-  harness + `agents.csv` condition fix; movement not fixed).
-- Code changes after the freeze require a new tag (`experiment-v1.1` or later)
+  harness + `agents.csv` condition fix), `experiment-v1.2` (clean-scene fixture
+  fix: clear inherited streamer meshes; player-only pilot scene).
+- Code changes after the freeze require a new tag (`experiment-v1.2` or later)
   and a rerun of the affected cells.
 
 ## Known release gaps
 
 - 300-agent pilot ran and **failed**: both baseline and local search plateau
-  with 115-135 active agents; instant exits did not clear the crowd. The
-  200-cell batch is blocked pending a movement/pathing fix or a lower-density
-  design. See `docs/PILOT.md`.
+  with 115-135 active agents. Root cause: the fixture inherited the open save's
+  streamed terrain above the exit triggers. The fixture now clears the streamer
+  meshes; a clean 300 cell reached 208 active at 30 s (from 232) and a clean
+  150 cell reached 38. Validate the clean 300 cell or adopt 150 before the
+  batch. The 200-cell batch remains blocked. See `docs/PILOT.md`.
 - Chapter 4/5 not written.
 - Parameter provenance table and missing empirical references are pending.
 - Figure pipeline currently covers box, predicted-vs-measured and Bland–Altman;
