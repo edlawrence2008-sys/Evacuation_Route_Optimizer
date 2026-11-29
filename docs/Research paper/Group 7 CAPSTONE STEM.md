@@ -127,9 +127,9 @@ Exit admission is a policy model, not door geometry. Each exit is a trigger volu
 
 This study is guided by an Input–Process–Output–Feedback (IPO-F) model rather than a one-way IPO model, because the implemented system can re-solve during a run.
 
-![Conceptual framework](conceptualframework.png)
+![Conceptual framework](conceptualframework_ipo_f.png)
 
-**Figure 1.** Input–Process–Output–Feedback framework for the comparative evaluation of multi-exit assignment methods. The current image is the group's earlier framework and must be regenerated to show the ten conditions (C0–C9), the single-solve versus continuous-re-solve policies, and the predicted-versus-measured output. The labels in the table below define the implemented framework.
+**Figure 1.** Input–Process–Output–Feedback framework for the comparative evaluation of multi-exit assignment methods. The diagram shows the ten conditions (C0–C9), the 150-agent S1/S2 single-solve design, the omitted scale/disruption studies, and the predicted-versus-measured output. It was generated from `tools/make_figure1.py`.
 
 | Component | Contents |
 |---|---|
