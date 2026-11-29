@@ -723,6 +723,78 @@ def _convergence_figures(export_dir: Path, figures_dir: Path, plt) -> None:
     plt.close(figure)
 
 
+def _density_queue_figures(export_dir: Path, runs: list[dict[str, str]], figures_dir: Path, plt) -> None:
+    run_map = {row.get("demo_id", "").lower(): row for row in runs}
+    recordings = list(export_dir.rglob("recording.jsonl"))
+    if not recordings:
+        return
+    grouped: dict[tuple[str, str], dict[int, list[float]]] = defaultdict(
+        lambda: {"density": defaultdict(list), "queue": defaultdict(list)}
+    )
+    seen: set[tuple[str, str]] = set()
+    for path in sorted(recordings):
+        demo_id = path.parent.name.lower()
+        run = run_map.get(demo_id)
+        if not run:
+            continue
+        key = (run.get("scenario", ""), run.get("condition", ""))
+        if key in seen:
+            continue
+        seen.add(key)
+        with path.open(encoding="utf-8") as handle:
+            for line in handle:
+                try:
+                    record = __import__("json").loads(line)
+                except Exception:
+                    continue
+                if record.get("type") != "tick":
+                    continue
+                sim = record.get("sim", {})
+                second = int(float(sim.get("time", record.get("t", 0.0))))
+                density = as_float(str(sim.get("density_mean", 0.0)))
+                if density is not None:
+                    grouped[key]["density"][second].append(density)
+                queue = 0.0
+                for exit_row in record.get("exits", []):
+                    if isinstance(exit_row, list) and len(exit_row) > 5:
+                        queue += float(exit_row[5])
+                grouped[key]["queue"][second].append(queue)
+    if not grouped:
+        return
+    for scenario in sorted({key[0] for key in grouped}):
+        density_figure, density_axis = plt.subplots(figsize=(9, 5))
+        queue_figure, queue_axis = plt.subplots(figsize=(9, 5))
+        drew = False
+        for (row_scenario, condition), data in sorted(grouped.items()):
+            if row_scenario != scenario:
+                continue
+            for axis, field in ((density_axis, "density"), (queue_axis, "queue")):
+                bins = sorted(data[field])
+                if not bins:
+                    continue
+                values = [statistics.fmean(data[field][second]) for second in bins]
+                axis.plot(bins, values, label=label(condition))
+            drew = True
+        if not drew:
+            plt.close(density_figure)
+            plt.close(queue_figure)
+            continue
+        density_axis.set_xlabel("Time since run start (s)")
+        density_axis.set_ylabel("Mean local density (persons/m²)")
+        density_axis.set_title(f"{scenario}: mean density")
+        density_axis.legend(fontsize=8)
+        density_figure.tight_layout()
+        density_figure.savefig(figures_dir / f"density_{scenario}.png", dpi=160)
+        plt.close(density_figure)
+        queue_axis.set_xlabel("Time since run start (s)")
+        queue_axis.set_ylabel("Total queued agents")
+        queue_axis.set_title(f"{scenario}: exit queues")
+        queue_axis.legend(fontsize=8)
+        queue_figure.tight_layout()
+        queue_figure.savefig(figures_dir / f"queue_{scenario}.png", dpi=160)
+        plt.close(queue_figure)
+
+
 def make_figures(rows: list[dict[str, str]], output_dir: Path) -> str:
     try:
         import matplotlib.pyplot as plt
@@ -799,6 +871,7 @@ def make_figures(rows: list[dict[str, str]], output_dir: Path) -> str:
     _arrival_figures(output_dir, rows, figures_dir, plt)
     _exit_share_figures(output_dir, rows, figures_dir, plt)
     _convergence_figures(output_dir, figures_dir, plt)
+    _density_queue_figures(output_dir, rows, figures_dir, plt)
 
     return f"Figures written to {figures_dir}.\n"
 

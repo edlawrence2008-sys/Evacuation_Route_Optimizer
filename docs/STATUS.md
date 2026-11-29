@@ -96,9 +96,9 @@ the build as apparatus, but they must not appear in the paper's claims.
 - Parameter provenance table (§3.13.8) and the missing empirical references
   are added; the full-text reference audit and Figure 1 regeneration are still
   pending.
-- Figure pipeline: box, arrival/survival, exit shares, convergence,
-  predicted-vs-measured and Bland-Altman are implemented. Density/queue time
-  series and overlay screenshots remain.
+- Figure pipeline: box, arrival/survival, exit shares, density/queue,
+  convergence, predicted-vs-measured and Bland-Altman are implemented. Overlay
+  screenshots remain manual.
 - `docs/CODEBASE_ANALYSIS.md` is archived; `docs/ARCHITECTURE.md` is the
   current architecture page.
 - The local `.godot_broken2/` directory is corrupt at the filesystem level. It
