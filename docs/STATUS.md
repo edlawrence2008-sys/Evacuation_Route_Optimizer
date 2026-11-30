@@ -68,9 +68,9 @@ the build as apparatus, but they must not appear in the paper's claims.
 - Tests: `tools/run_tests.ps1` passes **726 checks, 0 failures, 20 harnesses**
   (18 assertion harnesses + 2 benchmarks); see `tests/README.md`.
 - Experiment batch: **running**. S1 is complete (**100/100 cells**; Friedman
-  p = 0.000581; all nine C0 contrasts significant after Holm; S1 draft in
-  Chapter 4.0). S2 is still running. Resume from
-  `user://experiments/assignment_150_v1/completed.json`.
+  p = 0.000581; all nine C0 contrasts significant after Holm). S2 has completed
+  its baseline block (**110/200 cells**; S2 baseline 77.25 s, SD 12.27, CV
+  15.9%). Resume from `user://experiments/assignment_150_v1/completed.json`.
 - Build: version `1.0.0`; export preset in `export_presets.cfg`; export
   templates must be installed locally before building.
 
@@ -91,8 +91,9 @@ the build as apparatus, but they must not appear in the paper's claims.
   30 s; the 150-agent baseline completed 150/150 in 56.8 s simulation / 60.8 s
   wall, 6.7 MB per cell. The 200-cell S1/S2 batch is running from
   `assignment_150_v1`. See `docs/PILOT.md`.
-- Chapter 4 now has a complete S1 results draft (Table 9a-12a and findings);
-  Chapter 5 and the S2 rows wait for the S2 batch.
+- Chapter 4 now has S1 results (Tables 9a-12a), the evidence-backed discussion
+  and the limitations. The cross-scenario summary, S2 rows and Chapter 5 final
+  evidence wait for the S2 batch.
 - Parameter provenance table (§3.13.8) and the missing empirical references
   are added; the reference audit (`tools/audit_references.py`) passes with 57
   cited entries and no unknown citations; Figure 1 is regenerated
