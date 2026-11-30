@@ -851,6 +851,36 @@ C0 has no solver, so it has no prediction row. Bias is `measured - predicted fro
 
 
 
+![S1 total time by condition](../analysis/S1_prelim/figures/box_total_S1_symmetric.png)
+
+**Figure 4.1.** S1 total evacuation time by condition (complete runs, ten seeds). The logit baseline is centred near 64 s; the assignment conditions are centred near 39-45 s. Overlapping intervals mean the figure does not identify a single best optimizer.
+
+![S1 arrival curves](../analysis/S1_prelim/figures/arrival_S1_symmetric.png)
+
+**Figure 4.2.** S1 arrival / survival curves. The assignment conditions reach full evacuation earlier than the baseline.
+
+![S1 density](../analysis/S1_prelim/figures/density_S1_symmetric.png)
+
+**Figure 4.3.** S1 mean local density over time.
+
+![S1 queue](../analysis/S1_prelim/figures/queue_S1_symmetric.png)
+
+**Figure 4.4.** S1 total queued agents over time.
+
+![S1 predicted versus measured](../analysis/S1_prelim/figures/predicted_vs_measured.png)
+
+**Figure 4.5.** S1 predicted versus measured completion. The identity line is dashed; the optimizer generally under-predicts measured time.
+
+![S1 Bland-Altman](../analysis/S1_prelim/figures/bland_altman.png)
+
+**Figure 4.6.** S1 Bland-Altman agreement plot.
+
+![S1 convergence](../analysis/S1_prelim/figures/convergence.png)
+
+**Figure 4.7.** S1 convergence of the budgeted search conditions.
+
+### **4.1 Summary of Key Findings** [BLUEPRINT]
+
 The final chapter must contain, at minimum:
 
 **Table 9. Descriptive outcomes by condition and scenario**
