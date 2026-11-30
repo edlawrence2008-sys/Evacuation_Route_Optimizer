@@ -136,7 +136,7 @@ This study is guided by an Input–Process–Output–Feedback (IPO-F) model rat
 | **Input** | A fixed 30 × 20 m voxel fixture with four exits and spawn cells (the scale replication was dropped); 150 agents in the primary scenarios; 1.0 m spawn clearance; desired-speed and pre-movement distributions (6.0 s mean); exit admission rates; navigation graph and flow fields; assignment method and objective weights; cohort size and search budget; solve policy; fixed random seed |
 | **Process** | Build spatial cohorts → bake one cost field per exit → evaluate candidate cohort-to-exit assignments with the common objective → validate and apply assignments → simulate Social Force movement and exit admission → re-solve on the configured policy or disruption → record snapshots and events |
 | **Output** | Measured evacuation time (total, average, median, P95, maximum), exit distribution, local density, queue behaviour, contact-force exposure, route changes, computational time, and the gap between predicted and measured completion time |
-| **Feedback** | Single-solve for S1/S2; assignment persistence, a 4 m commitment radius, a 2 s minimum gap between solves, and a 10% hysteresis guard |
+| **Feedback** | Single-solve for S1/S2; assignment persistence, a 4 m commitment radius, a 2 s minimum gap between solves, and a 10% hysteresis guard (the gap and hysteresis are inactive after the single solve) |
 
 The framework supports two comparisons. The **primary** comparison holds the environment fixed and compares assignment methods. The secondary scale and disruption comparisons were dropped after the 300-agent density pilot; only the primary S1/S2 comparison is reported.
 
@@ -422,9 +422,9 @@ The design supports causal language about **differences among the implemented co
 | Controlled | Crowd model and navigation parameters | Same Social Force, kinematic, graph, flow-field, and congestion-heat settings |
 | Controlled | Exit configuration | Same exits, positions, service rates, queue limits, retention policy |
 | Controlled | Objective and search settings | Balanced weights (1.0, 0.4, 0.3); 4 m cohorts; 60 cohort cap; 2000 ms wall-clock limit for C5–C7; actual effort reported for all |
-| Controlled | Solve policy | S1/S2 single solve with first solve at start; S3/S4 omitted; hysteresis 0.10; 2 s solve gap |
+| Controlled | Solve policy | S1/S2 single solve with first solve at start; S3/S4 omitted; the 0.10 hysteresis and 2 s re-solve gap are implemented but inactive after the single solve |
 | Controlled | Measurement settings | 30 Hz physics; 0.25 s recording interval; same run horizon; run-relative time fields |
-| Measured nuisance | Real-time scheduling | Same-seed repeat sub-study; report variance rather than assuming determinism |
+| Measured nuisance | Real-time scheduling | Same-seed repeat sub-study was not run; across-seed variance is reported instead |
 
 ### **3.3 Flow of the Study** [BLUEPRINT]
 
