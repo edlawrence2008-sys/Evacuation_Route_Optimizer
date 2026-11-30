@@ -968,6 +968,25 @@ Report, at minimum: number of seeds and the descriptive minimum detectable diffe
 11. **Archive the design and data.** Keep the manifest, tidy tables, analysis script, and build/hardware fingerprint with the manuscript so the comparison can be reproduced.
 12. **Report coverage and solve count.** In any re-solve condition, report what fraction of agents were actually governed by the optimizer and how many solves occurred; otherwise the treatment is not auditable.
 
+**Evidence check from the completed S1 block (2026-11-30).**
+
+| Recommendation | S1 evidence | Status |
+|---|---|---|
+| 1. Report assignment methods as a family, not a winner | All nine conditions beat C0; time-expanded flow is fastest but the CIs overlap; no single winner is defensible | Supported |
+| 2. Report hybrids honestly | ACO/PSO are not better than capacity greedy or local search in S1; convergence files show the shared seed supplies much of the gain | Supported; report seed cost |
+| 3. Keep exact and local references | Local search is the practical reference at 150 agents; exhaustive remains small-instance only | Supported |
+| 4. Treat predicted cost as a plan estimate | Bias is +4.4 to +11.1 s; the optimizer under-predicts measured time | Supported |
+| 5. Configure exits deliberately | Finite 1.2 persons/s exits produce the baseline/optimized difference; zero-rate would remove the queue signal | Supported |
+| 6. Extend the decision space only with evidence | The study remains exit-only; no route-level claim | Supported |
+| 7. Add hazard coupling after the loop is validated | Gas/smoke/fire are not in the objective or experiment | Pending (future work) |
+| 8. Automate the experiment | Manifest runner, tidy export, analysis script and this batch are automated | Supported |
+| 9. Validate externally when possible | No drill or door-flow calibration | Pending; state the limitation |
+| 10. Pre-register the comparison family and data freeze | Nine C0 contrasts, ten seeds, Holm correction, frozen manifest | Supported |
+| 11. Archive the design and data | S1 tidy data, figures and summary are archived in `docs/analysis/S1_prelim/` | Supported |
+| 12. Report coverage and solve count | S1 is single-solve; C0 has 0 solves and optimized conditions have 1; coverage is reported in `runs.csv` | Supported |
+
+S2 was still running when this table was written. The table is a check against S1, not a substitute for the S2 replication.
+
 ### **Data Availability** [REVISED]
 
 The experiment manifest, scenario fixtures, tidy exports (`runs.csv`, `agents.csv`, `exits.csv`, `solves.csv`, `convergence.csv`, `routes.csv`), analysis script, and build/hardware fingerprint will be archived with the manuscript. The analysis will use the frozen export hash stated in the final report. Raw `recording.jsonl` files are retained for audit; if storage requires a subset, the retention rule is stated in the report. The dataset contains simulated agents only and no personal data.
