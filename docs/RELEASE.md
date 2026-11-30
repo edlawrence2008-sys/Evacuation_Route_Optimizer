@@ -7,10 +7,11 @@
 
 - [ ] `git status` is clean (the only allowed exception is the local corrupted
   `.godot_broken2/`, which is git-ignored and must not be committed).
-- [ ] The experiment build is tagged `experiment-v1`; its commit hash is
-  recorded in `docs/STATUS.md`.
-- [ ] No code changes during data collection. A fix requires `experiment-v1.1`
-  and a rerun of the affected cells.
+- [ ] The experiment build is tagged; the current 150-agent build is
+  `experiment-v1.3`. The earlier `experiment-v1` / `v1.1` / `v1.2` tags record
+  the superseded 300-agent and pilot stages.
+- [ ] No code changes during data collection. A fix requires a new tag
+  (`experiment-v1.4` or later) and a rerun of the affected cells.
 
 ## 2. Tests
 
@@ -60,13 +61,15 @@ On a folder/machine without the editor:
 
 ## 5. Data package
 
-- [ ] `user://experiments/<manifest>/` exports are copied to the archive.
+- [ ] `user://experiments/assignment_150_v1/` exports are copied to the archive.
 - [ ] `runs.csv`, `agents.csv`, `exits.csv`, `solves.csv`, `convergence.csv`,
   `routes.csv`, `data_dictionary.md`, raw recordings and plans are retained
-  according to the stated retention rule.
+  according to the stated retention rule. The manuscript repository keeps the
+  aggregate tables and figures; `routes.csv` and raw recordings stay in the
+  experiment archive.
 - [ ] Commit hash, manifest hash, export hash and hardware/OS/GPU/RAM are
   recorded in the paper's Data Availability section.
-- [ ] The analysis script reproduces Tables 9–13 and the figures.
+- [ ] The analysis script reproduces Tables 9a-12b and the figures.
 
 ## 6. Tag and package
 
@@ -79,8 +82,8 @@ On a folder/machine without the editor:
 
 ## 7. Known gaps to state in the release notes
 
-- S3/S4, repeats and the 250 ms sensitivity check are optional and may be
-  omitted; state the reduced design.
+- The reported design is S1 + S2 at 150 agents; S3/S4, the same-seed repeats
+  and the 250 ms sensitivity check are omitted. State this in the release notes.
 - Hazard-aware routing, route-level optimisation, empirical calibration and
   multi-objective terms are future work.
 - Sound-effect provenance is still being finalised; do not claim the current
