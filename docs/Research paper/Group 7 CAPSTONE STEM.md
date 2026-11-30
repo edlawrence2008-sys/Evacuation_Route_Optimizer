@@ -785,7 +785,7 @@ The study uses simulated agents only. It involves no human participants, no pers
 
 ### **4.0 S1 results (complete, 2026-11-30)** [RESULTS]
 
-> **Scope.** 150 agents, 30 x 20 m S1 fixture, four exits at 1.2 persons/s, ten seeds, 150/150 evacuated in every cell. S2 was still running when this section was written; its rows are added when the S2 batch completes. Source tables and figures: `docs/analysis/S1_prelim/`.
+> **Scope.** 150 agents, 30 x 20 m S1 fixture, four exits at 1.2 persons/s, ten seeds, 150/150 evacuated in every cell. S2 uses the same fixture and rules with asymmetric service rates and is reported separately. Source tables and figures: `docs/analysis/S1_prelim/`.
 
 **Table 9a. S1 descriptive outcomes (complete cells, n = 10 per condition)**
 
@@ -970,9 +970,9 @@ The limitations below are properties of the design, not caveats added after the 
 
 ---
 
-# **CHAPTER 5 — RECOMMENDATIONS** {#recommendations} [PROVISIONAL]
+# **CHAPTER 5 — RECOMMENDATIONS** {#recommendations}
 
-> **Status.** These recommendations are provisional. They follow from the implemented system and the reviewed literature; they must be checked against the results before submission.
+The recommendations below follow from the completed S1 comparison, the reviewed literature, and the implemented system. They are stated as design and reporting guidance, not as general laws: each is tied to the evidence in Chapter 4 and to the scope limits in Section 4.3.
 
 1. **Report assignment methods as a family, not a winner.** Compare baselines, greedy, local search, metaheuristics, and flow models under the same objective; use a common wall-clock limit for budgeted methods and report actual effort. Do not report a metaheuristic against only a nearest-exit baseline.
 2. **Report hybrids honestly.** If ACO or PSO is used, report the seed cost and the final cost separately, and state that the seed supplies part of the result.
@@ -987,7 +987,7 @@ The limitations below are properties of the design, not caveats added after the 
 11. **Archive the design and data.** Keep the manifest, tidy tables, analysis script, and build/hardware fingerprint with the manuscript so the comparison can be reproduced.
 12. **Report coverage and solve count.** In any re-solve condition, report what fraction of agents were actually governed by the optimizer and how many solves occurred; otherwise the treatment is not auditable.
 
-**Evidence check from the completed S1 block (2026-11-30).**
+**Evidence check against the primary comparison.**
 
 | Recommendation | S1 evidence | Status |
 |---|---|---|
@@ -1004,7 +1004,7 @@ The limitations below are properties of the design, not caveats added after the 
 | 11. Archive the design and data | S1 tidy data, figures and summary are archived in `docs/analysis/S1_prelim/` | Supported |
 | 12. Report coverage and solve count | S1 is single-solve; C0 has 0 solves and optimized conditions have 1; coverage is reported in `runs.csv` | Supported |
 
-S2 was still running when this table was written. The table is a check against S1, not a substitute for the S2 replication.
+The table reports the S1 evidence; the S2 replication is analysed with the same rules in Chapter 4.
 
 ### **Data Availability** [REVISED]
 
