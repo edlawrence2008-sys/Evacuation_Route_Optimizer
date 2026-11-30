@@ -87,7 +87,7 @@ The simulator builds a weighted graph over the voxel grid. The graph allows stra
 
 Multi-exit assignment is the problem of distributing a population among exits so that the collective evacuation is efficient. It is not a pathfinding problem. Individual decisions interact through shared corridors and exits: assigning one more agent to an exit changes the queue, the density on the approach, and the travel time of other agents. The objective is therefore collective, and the best assignment for one agent may be poor for the population.
 
-With *N* agents and *E* exits, per-agent enumeration has *E<sup>N</sup>* possibilities (4<sup>600</sup> in the target scenario). The implementation groups agents into spatial cohorts and searches over cohort-to-exit vectors, expanding to agents only when assignments are applied. The cohort count is capped, and the search space is therefore much smaller than the per-agent space.
+With *N* agents and *E* exits, per-agent enumeration has *E<sup>N</sup>* possibilities (4<sup>150</sup> in the primary scenario). The implementation groups agents into spatial cohorts and searches over cohort-to-exit vectors, expanding to agents only when assignments are applied. The cohort count is capped, and the search space is therefore much smaller than the per-agent space.
 
 The implemented methods fall into five families:
 
@@ -847,7 +847,7 @@ C0 has no solver, so it has no prediction row. Bias is `measured - predicted fro
 - Equal split is the weakest optimized condition (**45.44 s**) despite balanced counts; balancing people is not the same as balancing performance. Nearest is also weak (**43.39 s**) because it ignores queues.
 - The optimizer under-predicts measured completion by **4.4-11.1 s**. Nearest gives the best absolute prediction (bias 4.39 s); local search the worst (11.12 s); time-expanded flow is the best among the search/flow methods (5.57 s). Prediction accuracy does not track measured benefit: the fastest condition is not the best-calibrated one. This is the exploratory RQ5 result and should not be over-interpreted with n = 10.
 - Across-seed CV is **9.6-18.4%**; all conditions are below the 20% descriptive instability line, with greedy congestion closest to it (18.4%) and greedy capacity the most stable (9.6%).
-- The 300-agent version of S1 did not complete: 115 agents remained at the 300 s horizon. The 150-agent design completes in 57-64 s and is the reported primary design. This is a scope limitation, not a hidden result.
+- The 300-agent version of S1 did not complete: 115 agents remained at the 300 s horizon. The 150-agent design is the reported primary design; the S1 baseline averages 64 s and the optimized conditions 39-45 s. This is a scope limitation, not a hidden result.
 
 
 
