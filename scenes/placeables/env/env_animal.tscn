@@ -2,9 +2,28 @@
 
 [ext_resource type="PackedScene" uid="uid://c6d6k11emp7h3" path="res://addons/cheap_kinesis_based_npcs/Animal.tscn" id="1_animal"]
 
-[node name="Animal" instance=ExtResource("1_animal") groups=["env", "placeables", "kinesis", "animal", "herbivore", "prey"]]
-metabolism_rate = 0.04
+[node name="Animal" instance=ExtResource("1_animal") groups=["env", "placeables", "kinesis", "animal", "grazer", "prey"]]
+role = 0
+base_speed = 1.0
+max_speed = 8.0
+vision_radius = 8.0
+uncomfortability_increase_rate = 4.0
+food_calm_radius = 3.5
+food_calm_strength = 0.4
+eat_radius = 1.1
+eat_damage = 1.0
+eat_interval = 1.5
+food_energy = 1.0
+metabolism_rate = 0.008
 start_energy = 1.5
-corpse_energy = 1.5
+max_energy = 6.0
+breed_energy = 6.0
+breed_cooldown = 45.0
+corpse_energy = 2.0
+lifespan = 180.0
 role_population_cap = 500
 ecosystem_population_cap = 1000
+description = "A normal grazer. Slows down near producers, sways gently when well fed, and sprints when a hunter is close."
+
+[node name="HealthComponent" parent="." index="2"]
+max_health = 5.0

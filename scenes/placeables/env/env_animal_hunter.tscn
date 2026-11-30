@@ -1,0 +1,40 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="PackedScene" uid="uid://c6d6k11emp7h3" path="res://addons/cheap_kinesis_based_npcs/Animal.tscn" id="1_animal"]
+
+[sub_resource type="StandardMaterial3D" id="Material_hunter"]
+albedo_color = Color(0.3, 0.2, 0.18, 1)
+roughness = 1.0
+
+[node name="Animal" instance=ExtResource("1_animal") groups=["env", "placeables", "kinesis", "animal", "hunter", "predator"]]
+role = 2
+scale = Vector3(0.85, 0.85, 0.85)
+base_speed = 1.5
+max_speed = 7.0
+turn_speed = 2.2
+vision_radius = 12.0
+enable_idle = false
+eat_radius = 1.1
+eat_damage = 1.5
+eat_interval = 1.5
+food_energy = 3.0
+metabolism_rate = 0.015
+start_energy = 3.0
+max_energy = 12.0
+breed_energy = 12.0
+breed_cooldown = 60.0
+corpse_energy = 4.0
+lifespan = 240.0
+role_population_cap = 150
+ecosystem_population_cap = 1000
+flee_from_predators = false
+description = "A hunter. Uses the same kinesis rules as the normal animal: slow and calm when fed, fast and erratic when hungry. Eats grazers."
+
+[node name="MeshInstance3D" parent="." index="0"]
+material_override = SubResource("Material_hunter")
+
+[node name="HealthComponent" parent="." index="2"]
+max_health = 8.0
+
+[node name="MeshInstance3D2" parent="." index="7"]
+material_override = SubResource("Material_hunter")

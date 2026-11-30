@@ -2,26 +2,36 @@ extends CharacterBody3D
 
 ## Cheap, non-directional wanderer tuned for running hundreds to 1000+ instances.
 ##
+## Kinesis model:
+## - `energy` is the only resource state. `hunger = 1 - energy / max_energy`.
+## - Favourable conditions (full energy, no fear) slow the body down and soften
+##   the wander oscillation. Poor conditions (hunger or fear) raise speed and
+##   the turn oscillation, which is cheap orthokinesis/klinokinesis.
+## - Food is still detected by proximity only; nothing steers toward a target.
+##
 ## Performance notes:
-## - Scare detection uses a cached tree-group list plus a squared-distance test,
+## - Scare detection uses a cached spatial hash plus a squared-distance test,
 ##   so no per-animal physics shape query is performed (this was previously the
 ##   dominant cost by an order of magnitude at high NPC counts).
-## - The cached group list is refreshed at most every `vision_group_cache_frames`
-##   physics ticks and shared by every animal using that group.
+## - The cached scare spatial hash is refreshed at most every
+##   `vision_group_cache_frames` physics ticks and shared by every animal.
 ## - Gravity and turn direction are cached once in `_ready()`.
 ## - `move_and_slide()` is skipped while grounded and standing still.
 ## - The eye/floor probes are the only per-animal physics queries left.
 ## - The old SpeedJumpComponent is folded into this script (no extra node or
 ##   physics callback per animal).
-## - Calm animals randomly idle; idle updates skip both probes and the move
-##   solver, so a herd spends less time in physics work.
+## - Calm, well-fed animals randomly idle; idle updates skip both probes and
+##   the move solver, so a herd spends less time in physics work.
+
+## Role decides the food chain and the role cap. Every animal is one role.
+enum Role { GRAZER, PRODUCER, HUNTER }
 
 ## Configuration
 @export var is_left_handed: bool = false
 @export var scare_groups: Array[String] = ["player", "enemy", "monster"]
 
 ## Speeds
-@export var base_speed: float = 1.5
+@export var base_speed: float = 1.0
 @export var max_speed: float = 8.0
 @export var turn_speed: float = 2.0
 
@@ -32,7 +42,16 @@ extends CharacterBody3D
 
 ## Oscillation (Wander) Settings
 @export var sway_frequency: float = 3.0  # How fast it sways back and forth
-@export var max_sway_angle: float = 1.5   # Turning strength at 0 uncomfortability
+@export var max_sway_angle: float = 1.5   # Turning strength at 0 drive
+## Kinesis gain: at full hunger/fear the sway amplitude and rate are multiplied
+## by (1 + gain). Both are plain multiplications, so they stay cheap.
+@export_range(0.0, 4.0, 0.05) var kinesis_sway_gain: float = 1.5
+@export_range(0.0, 3.0, 0.05) var kinesis_turn_gain: float = 1.0
+## Local food calming. At the centre of a food patch the effective drive is
+## reduced by `food_calm_strength` (0..1). Fear still overrides it, so an animal
+## grazing near a plant slows down but sprints if a predator arrives.
+@export var food_calm_radius: float = 4.0
+@export_range(0.0, 1.0, 0.01) var food_calm_strength: float = 0.0
 
 ## Performance Settings
 @export_range(1, 10, 1) var vision_update_interval: int = 2
@@ -83,23 +102,13 @@ extends CharacterBody3D
 @export var requires_voxel_below: bool = true
 @export var grid_xz_offset: Vector2 = Vector2.ZERO
 
-@export_group("Predator")
-## Beam-bot-style predator: it runs in straight lines, turns at walls/ledges,
-## and eats herbivores that come near it. It never searches for or steers
-## toward a target, so it is barely more expensive than a normal animal.
-@export var is_predator: bool = false
-@export var beam_speed: float = 7.0
-
 @export_group("Ecosystem")
-## Stationary-ish "slider" that eats corpses and is eaten by herbivores.
-@export var is_producer: bool = false
-## Omnivores eat both producers and predators. They join the "omnivore" group
-## as a diet marker but keep the same role cap as herbivores.
-@export var is_omnivore: bool = false
+## GRAZER eats producers, PRODUCER eats corpses, HUNTER eats grazers.
+@export var role: Role = Role.GRAZER
 ## Food is detected by proximity only; the animal never steers toward it.
-@export var eat_radius: float = 2.0
+@export var eat_radius: float = 1.0
 @export var eat_damage: float = 1.0
-@export var eat_interval: float = 0.8
+@export var eat_interval: float = 1.5
 ## Energy gained per bite of an animal, or the value of this animal's corpse.
 @export var food_energy: float = 1.0
 @export var corpse_energy: float = 2.0
@@ -107,15 +116,20 @@ extends CharacterBody3D
 ## own energy (like plants). It is what keeps the base of the food chain alive
 ## when there are no corpses yet, and it costs one add per update.
 @export var passive_energy_rate: float = 0.0
-## Energy burned just staying alive. Zero for producers; herbivores and
-## predators starve if they cannot find food, which lets prey recover.
-@export var metabolism_rate: float = 0.0
-@export var start_energy: float = 0.0
+## Energy burned just staying alive. Zero for producers; consumers starve if
+## they cannot find food, which lets prey recover.
+@export var metabolism_rate: float = 0.008
+@export var start_energy: float = 1.5
+@export var max_energy: float = 6.0
 ## Seconds spent at zero energy before the animal dies and drops a corpse.
 @export var starve_time: float = 12.0
-@export var breed_energy: float = 4.0
-@export var breed_cooldown: float = 25.0
-@export var role_population_cap: int = 400
+@export var breed_energy: float = 6.0
+@export var breed_cooldown: float = 45.0
+## Natural lifespan. 0 = immortal. Consumers need this so a predator population
+## cannot sit at its cap forever after the prey is gone.
+@export var lifespan: float = 180.0
+@export_range(0.0, 0.5, 0.01) var lifespan_variation: float = 0.2
+@export var role_population_cap: int = 500
 @export var ecosystem_population_cap: int = 1000
 ## Prey set this true; it appends the "predator" group to the scare list.
 @export var flee_from_predators: bool = true
@@ -161,11 +175,17 @@ var energy: float = 0.0
 var _eat_cooldown_left: float = 0.0
 var _breed_cooldown_left: float = 0.0
 var _starve_time_left: float = 0.0
+var _hunger: float = 0.0
+var _age_left: float = 0.0
+var _food_calm: float = 0.0
+var _food_calm_check_left: float = 0.0
 var _cached_food_groups: Array[StringName] = []
 
-# Shared across every animal instance: group name -> node list / refresh frame.
-static var _group_cache_nodes: Dictionary = {}
-static var _group_cache_frame: Dictionary = {}
+# Shared across every animal instance: group name -> spatial hash of scare
+# nodes. Rebuilt a few times a second and shared, so 500 grazers do not each
+# scan the whole hunter group every vision tick.
+const SCARE_CELL_SIZE := 8.0
+static var _scare_grids: Dictionary = {}
 
 # Shared player lookup for the distance LOD.
 static var _player_cache: Node3D = null
@@ -201,19 +221,30 @@ func _ready() -> void:
 		_scare_group_names.append(StringName(group_name))
 	if (
 		flee_from_predators
-		and not is_predator
+		and role != Role.HUNTER
 		and not _scare_group_names.has(&"predator")
 	):
 		_scare_group_names.append(&"predator")
 	if health_component != null:
 		health_component.damaged.connect(_on_damaged)
 		health_component.health_depleted.connect(_on_health_depleted)
-	if is_omnivore:
-		add_to_group(&"omnivore")
+	add_to_group(_role_group())
+	if role == Role.HUNTER:
+		add_to_group(&"predator")
+	elif role == Role.GRAZER:
+		add_to_group(&"prey")
 	_cached_food_groups = _build_food_groups()
 	_breed_cooldown_left = randf() * breed_cooldown
 	energy = start_energy
 	_starve_time_left = starve_time
+	_hunger = clampf(1.0 - energy / maxf(max_energy, 0.001), 0.0, 1.0)
+	if lifespan > 0.0:
+		_age_left = lifespan * randf_range(
+			1.0 - lifespan_variation,
+			1.0 + lifespan_variation
+		)
+	else:
+		_age_left = 0.0
 	_idle_roll_left = randf_range(0.5, 2.0)
 	_look_yaw = rotation.y
 	# Query the probes on demand from active LOD updates instead of every tick.
@@ -277,10 +308,7 @@ func _physics_process(delta: float) -> void:
 	# 2c. Primary production. Producers make a little energy on their own so the
 	# food chain has a base supply even before the first corpse exists.
 	if passive_energy_rate > 0.0:
-		energy = minf(
-			energy + passive_energy_rate * step_delta,
-			breed_energy * 2.0
-		)
+		energy = minf(energy + passive_energy_rate * step_delta, max_energy)
 		if energy >= breed_energy and _breed_cooldown_left <= 0.0:
 			_try_breed()
 
@@ -296,10 +324,37 @@ func _physics_process(delta: float) -> void:
 		else:
 			_starve_time_left = starve_time
 
+	# 2e. Natural lifespan. A constant death rate keeps a predator population
+	# from sitting at its cap forever after the prey has gone.
+	if _age_left > 0.0:
+		_age_left -= step_delta
+		if _age_left <= 0.0:
+			_on_health_depleted()
+			return
+
+	# 2f. Kinesis drive. Hunger and fear both push the body into its fast,
+	# strongly-turning mode; food and calm pull it back to a slow gentle drift.
+	# Local food proximity is the "favourable conditions" half: a hungry grazer
+	# slows down as it enters a producer patch, but fear still overrides it.
+	_hunger = clampf(1.0 - energy / maxf(max_energy, 0.001), 0.0, 1.0)
+	if food_calm_strength > 0.0:
+		_food_calm_check_left -= step_delta
+		if _food_calm_check_left <= 0.0:
+			_food_calm_check_left = 0.5
+			_food_calm = _measure_food_calm()
+	var hunger_drive := (
+		_hunger * (1.0 - _food_calm * food_calm_strength)
+	)
+	var drive := maxf(uncomfortability, hunger_drive)
+
 	# 3. Calm idle state. Idle animals skip probes and the move solver entirely.
-	# Predators never idle; they are always running their beam.
+	# Only well-fed, calm animals idle; hungry animals keep searching.
 	if _idle:
-		if _sees_scary or uncomfortability > idle_max_uncomfortability:
+		if (
+			_sees_scary
+			or uncomfortability > idle_max_uncomfortability
+			or _hunger > idle_max_uncomfortability
+		):
 			_idle = false
 			_idle_roll_left = randf_range(0.5, 2.0)
 			# React/resume on the very next tick, not after the LOD gap.
@@ -312,10 +367,10 @@ func _physics_process(delta: float) -> void:
 			return
 	elif (
 		enable_idle
-		and not is_predator
 		and on_floor
 		and not _sees_scary
 		and uncomfortability <= idle_max_uncomfortability
+		and _hunger <= idle_max_uncomfortability
 	):
 		_idle_roll_left -= step_delta
 		if _idle_roll_left <= 0.0:
@@ -327,13 +382,12 @@ func _physics_process(delta: float) -> void:
 				velocity.y = 0.0
 				return
 
-	# 4. Determine base movement speed based on uncomfortability
-	var current_speed: float = base_speed + (max_speed - base_speed) * uncomfortability
+	# 4. Kinesis speed: slow when full and calm, fast when hungry or scared.
+	var current_speed: float = base_speed + (max_speed - base_speed) * drive
 
 	# 5. Check environmental conditions (probes are forced on demand).
 	floor_cast.force_raycast_update()
-	var ledge_here := not floor_cast.is_colliding()
-	if ledge_here:
+	if not floor_cast.is_colliding():
 		# Complete stop while turning when no floor is detected directly ahead
 		current_speed = 0.0
 		rotate_y(_turn_direction * turn_speed * step_delta)
@@ -343,19 +397,21 @@ func _physics_process(delta: float) -> void:
 			# Slow down to half speed and turn when hitting a wall OR mid-air
 			current_speed *= 0.5
 			rotate_y(_turn_direction * turn_speed * step_delta)
-		elif not is_predator:
-			# Apply directional oscillation when path is clear on the ground.
-			# Predators keep a straight "beam" heading instead.
-			sway_timer += step_delta * sway_frequency
-			rotate_y(sin(sway_timer) * max_sway_angle * (1.0 - uncomfortability) * step_delta)
+		else:
+			# Poor conditions increase both the rate and the amplitude of the
+			# wander oscillation. This is the klinokinesis half of the response.
+			sway_timer += (
+				step_delta
+				* sway_frequency
+				* (1.0 + drive * kinesis_turn_gain)
+			)
+			var sway_amplitude := (
+				max_sway_angle * (1.0 + drive * kinesis_sway_gain)
+			)
+			rotate_y(sin(sway_timer) * sway_amplitude * step_delta)
 
-	# 5b. Beam-bot predator: a fast straight run. It does not seek anything; it
-	# only turns when the wall/ledge probes above make it turn. A grounded
-	# predator still stops at a ledge instead of running off it.
 	var basis: Basis = transform.basis
 	var move_dir := -basis.z
-	if is_predator and not (ledge_here and on_floor):
-		current_speed = maxf(current_speed, beam_speed)
 
 	# 6. Vertical motion + speed jump (the old SpeedJumpComponent behaviour).
 	_jump_cooldown_left = maxf(_jump_cooldown_left - step_delta, 0.0)
@@ -405,31 +461,30 @@ func _physics_process(delta: float) -> void:
 # ---------------------------------------------------------------------------
 
 func _role_group() -> StringName:
-	if is_producer:
-		return &"producer"
-	if is_predator:
-		return &"predator"
-	if is_omnivore:
-		return &"omnivore"
-	return &"herbivore"
+	match role:
+		Role.PRODUCER:
+			return &"producer"
+		Role.HUNTER:
+			return &"hunter"
+		_:
+			return &"grazer"
 
 
-## The role default plus any extra groups. Boars are omnivores, so they eat
-## producers (plants) and predators (meat). Predators also eat omnivores, so a
-## boar is still valid prey for a wolf or fox.
+## Food groups for this role. One lookup for grazers/producers, one for
+## hunters. No target search, no preference table.
 func _build_food_groups() -> Array[StringName]:
-	if is_producer:
-		return [&"corpse"]
-	if is_predator:
-		return [&"herbivore", &"omnivore"]
-	if is_omnivore:
-		return [&"producer", &"predator"]
-	return [&"producer"]
+	match role:
+		Role.PRODUCER:
+			return [&"corpse"]
+		Role.HUNTER:
+			return [&"grazer"]
+		_:
+			return [&"producer"]
 
 
 ## Nearest valid food inside eat_radius across every food group this animal
-## eats. Uses one shared spatial hash per group, so an omnivore only pays for a
-## second small lookup, never a target search.
+## eats. Uses one shared spatial hash per group, so an eater only pays for the
+## groups in its own diet, never a target search.
 func _find_food() -> Node3D:
 	var origin := global_position
 	var cell := Vector2i(
@@ -458,6 +513,41 @@ func _find_food() -> Node3D:
 						best = node
 
 	return best
+
+
+## 0..1 proximity to the nearest food in this animal's diet, used only for the
+## local kinesis calm. Refreshed twice a second from the shared food hash.
+func _measure_food_calm() -> float:
+	if food_calm_radius <= 0.0:
+		return 0.0
+
+	var origin := global_position
+	var cell := Vector2i(
+		int(floor(origin.x / FOOD_CELL_SIZE)),
+		int(floor(origin.z / FOOD_CELL_SIZE))
+	)
+	var reach := int(ceil(food_calm_radius / FOOD_CELL_SIZE))
+	var best_sq := food_calm_radius * food_calm_radius
+
+	for group in _cached_food_groups:
+		var cells := _food_grid_for(group)
+		for dx in range(-reach, reach + 1):
+			for dz in range(-reach, reach + 1):
+				var list: Array = cells.get(cell + Vector2i(dx, dz), [])
+				for node in list:
+					if node == self or not is_instance_valid(node):
+						continue
+					if node.is_queued_for_deletion() or node.get("_dead") == true:
+						continue
+					var distance := origin.distance_squared_to(
+						(node as Node3D).global_position
+					)
+					if distance < best_sq:
+						best_sq = distance
+
+	if best_sq >= food_calm_radius * food_calm_radius:
+		return 0.0
+	return clampf(1.0 - sqrt(best_sq) / food_calm_radius, 0.0, 1.0)
 
 
 func _food_grid_for(group: StringName) -> Dictionary:
@@ -495,12 +585,12 @@ func _eat(food: Node3D) -> void:
 	if _dead or not is_instance_valid(food) or food.is_queued_for_deletion():
 		return
 
-	if is_producer:
+	if role == Role.PRODUCER:
 		# Producers eat corpses outright.
 		var gained := 1.0
 		if "energy" in food:
 			gained = float(food.get("energy"))
-		energy = minf(energy + gained, breed_energy * 2.0)
+		energy = minf(energy + gained, max_energy)
 		food.queue_free()
 	else:
 		var target_health := (
@@ -509,7 +599,7 @@ func _eat(food: Node3D) -> void:
 		if target_health == null:
 			return
 		target_health.take_damage(eat_damage)
-		energy = minf(energy + food_energy, breed_energy * 2.0)
+		energy = minf(energy + food_energy, max_energy)
 
 	_eat_cooldown_left = eat_interval
 	_try_breed()
@@ -733,8 +823,8 @@ func _update_idle(step_delta: float) -> void:
 
 
 ## True when any node in the configured scare groups is within `vision_radius`.
-## Uses a shared, periodically refreshed group cache and a squared-distance
-## test, avoiding a physics shape query per animal per tick.
+## Uses a shared, periodically rebuilt spatial hash, so a grazer only checks the
+## few cells around itself instead of every hunter in the level.
 func _check_for_scary_objects() -> bool:
 	if not enable_vision_check:
 		return false
@@ -743,36 +833,64 @@ func _check_for_scary_objects() -> bool:
 	if tree == null:
 		return false
 
-	var frame := Engine.get_physics_frames()
 	var origin := global_position
 	var radius_sq: float = vision_radius * vision_radius
-	var cache_frames: int = maxi(vision_group_cache_frames, 1)
+	var reach := int(ceil(vision_radius / SCARE_CELL_SIZE))
+	var cell := Vector2i(
+		int(floor(origin.x / SCARE_CELL_SIZE)),
+		int(floor(origin.z / SCARE_CELL_SIZE))
+	)
 
 	for group_name in _scare_group_names:
-		var last_frame := int(_group_cache_frame.get(group_name, -1000000))
-		var nodes: Array
-		if (
-			frame - last_frame >= cache_frames
-			or not _group_cache_nodes.has(group_name)
-		):
-			nodes = tree.get_nodes_in_group(group_name)
-			_group_cache_nodes[group_name] = nodes
-			_group_cache_frame[group_name] = frame
-		else:
-			nodes = _group_cache_nodes[group_name]
-
-		for node in nodes:
-			if not is_instance_valid(node):
-				continue
-			if not node is Node3D:
-				continue
-			if (
-				origin.distance_squared_to((node as Node3D).global_position)
-				<= radius_sq
-			):
-				return true
+		var cells := _scare_grid_for(group_name)
+		for dx in range(-reach, reach + 1):
+			for dz in range(-reach, reach + 1):
+				var list: Array = cells.get(cell + Vector2i(dx, dz), [])
+				for node in list:
+					if not is_instance_valid(node) or not node is Node3D:
+						continue
+					if (
+						origin.distance_squared_to(
+							(node as Node3D).global_position
+						)
+						<= radius_sq
+					):
+						return true
 
 	return false
+
+
+## Shared scare spatial hash. The group is rebuilt at most every
+## `vision_group_cache_frames` physics ticks.
+func _scare_grid_for(group: StringName) -> Dictionary:
+	var frame := Engine.get_physics_frames()
+	var entry: Dictionary = _scare_grids.get(group, {})
+	if (
+		not entry.is_empty()
+		and frame - int(entry.get("frame", -1000000))
+		< maxi(vision_group_cache_frames, 1)
+	):
+		return entry.get("cells", {})
+
+	var cells: Dictionary = {}
+	var tree := get_tree()
+	if tree != null:
+		for node in tree.get_nodes_in_group(group):
+			if not is_instance_valid(node) or not node is Node3D:
+				continue
+			if node.is_queued_for_deletion() or node.get("_dead") == true:
+				continue
+			var pos := (node as Node3D).global_position
+			var cell := Vector2i(
+				int(floor(pos.x / SCARE_CELL_SIZE)),
+				int(floor(pos.z / SCARE_CELL_SIZE))
+			)
+			var list: Array = cells.get(cell, [])
+			list.append(node)
+			cells[cell] = list
+
+	_scare_grids[group] = {"frame": frame, "cells": cells}
+	return cells
 
 
 # ---------------------------------------------------------------------------

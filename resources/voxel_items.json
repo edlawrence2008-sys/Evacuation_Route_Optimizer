@@ -18,40 +18,16 @@
 			"scene": "res://scenes/placeables/env/env_animal.tscn",
 			"viewmodel": "scene"
 		},
-		"res://scenes/placeables/env/env_animal_boar.tscn": {
-			"icon": "res://resources/voxel_items/env_animal_boar.tres",
+		"res://scenes/placeables/env/env_animal_hunter.tscn": {
+			"icon": "res://resources/voxel_items/env_animal_hunter.tres",
 			"mesh": "",
-			"scene": "res://scenes/placeables/env/env_animal_boar.tscn",
-			"viewmodel": "scene"
-		},
-		"res://scenes/placeables/env/env_animal_deer.tscn": {
-			"icon": "res://resources/voxel_items/env_animal_deer.tres",
-			"mesh": "",
-			"scene": "res://scenes/placeables/env/env_animal_deer.tscn",
-			"viewmodel": "scene"
-		},
-		"res://scenes/placeables/env/env_animal_fox.tscn": {
-			"icon": "res://resources/voxel_items/env_animal_fox.tres",
-			"mesh": "",
-			"scene": "res://scenes/placeables/env/env_animal_fox.tscn",
-			"viewmodel": "scene"
-		},
-		"res://scenes/placeables/env/env_animal_hare.tscn": {
-			"icon": "res://resources/voxel_items/env_animal_hare.tres",
-			"mesh": "",
-			"scene": "res://scenes/placeables/env/env_animal_hare.tscn",
+			"scene": "res://scenes/placeables/env/env_animal_hunter.tscn",
 			"viewmodel": "scene"
 		},
 		"res://scenes/placeables/env/env_animal_producer.tscn": {
 			"icon": "res://resources/voxel_items/env_animal_producer.tres",
 			"mesh": "",
 			"scene": "res://scenes/placeables/env/env_animal_producer.tscn",
-			"viewmodel": "scene"
-		},
-		"res://scenes/placeables/env/env_animal_wolf.tscn": {
-			"icon": "res://resources/voxel_items/env_animal_wolf.tres",
-			"mesh": "",
-			"scene": "res://scenes/placeables/env/env_animal_wolf.tscn",
 			"viewmodel": "scene"
 		},
 		"res://scenes/placeables/env/env_false_boid_emitter.tscn": {
