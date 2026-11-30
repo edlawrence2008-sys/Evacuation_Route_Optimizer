@@ -72,8 +72,12 @@ the build as apparatus, but they must not appear in the paper's claims.
   p = 2.933e-09, eight of nine contrasts significant; nearest and equal split
   are slower than the baseline under asymmetric rates. Archive:
   `docs/analysis/S1_prelim/` and `docs/analysis/S2_prelim/`.
-- Build: version `1.0.0`; export preset in `export_presets.cfg`; export
-  templates must be installed locally before building.
+- Manuscript: **finalized**. Revision tags and Appendices A-B removed; 57
+  references all cited; image/anchor and reference audits pass.
+- Build: version `1.0.0`; Windows release exported and smoke-tested headless
+  (exit 0); tag `v1.0.0`.
+- Packages: `dist/EvacuationRouteOptimizer-1.0.0-windows.zip`,
+  `dist/Group7-paper-1.0.0.zip`, `dist/Group7-data-1.0.0.zip`.
 
 ## Frozen experiment build
 
@@ -90,16 +94,10 @@ the build as apparatus, but they must not appear in the paper's claims.
 
 - 300-agent design **rejected**: the clean scene still jammed at 202 active at
   30 s; the 150-agent baseline completed 150/150 in 56.8 s simulation / 60.8 s
-  wall, 6.7 MB per cell. The 200-cell S1/S2 batch is running from
-  `assignment_150_v1`. See `docs/PILOT.md`.
-- Chapter 4 is complete: S1 and S2 results, cross-scenario summary, discussion
-  and limitations. Chapter 5 is evidence-checked against both blocks. Final
-  manuscript cleanup, tests, export and packaging remain.
-- Parameter provenance table (§3.13.8) and the missing empirical references
-  are added; the reference audit (`tools/audit_references.py`) passes with 57
-  cited entries and no unknown citations; Figure 1 is regenerated
-  (`tools/make_figure1.py`). The internal image/anchor check
-  (`tools/check_links.py`) also passes.
+  wall, 6.7 MB per cell. The 200-cell S1/S2 batch completed with 0 failures.
+  See `docs/PILOT.md`.
+- S3/S4, same-seed repeats and the 250 ms sensitivity check were not run and
+  are reported as omitted, not as null results.
 - Figure pipeline: box, arrival/survival, exit shares, density/queue,
   convergence, predicted-vs-measured and Bland-Altman are implemented. Overlay
   screenshots remain manual.

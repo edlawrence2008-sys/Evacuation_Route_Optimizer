@@ -2,6 +2,10 @@
 
 > Version: 1.0.0. This page covers the build and submission package. It is not
 > the paper checklist; see `STATUS.md` and the paper's Definition of Done.
+>
+> **Status (2026-11-30):** tag `v1.0.0` created; 726 tests pass; Windows build
+> exported and smoke-tested headless (exit 0); paper, data and Windows packages
+> are in `dist/`.
 
 ## 1. Freeze
 
