@@ -20,8 +20,8 @@ S2 was still running when this folder was generated.
 
 - `analysis_summary.md` - full descriptive, prediction, stability, inferential
   and exit tables.
-- `runs.csv`, `exits.csv`, `solves.csv`, `convergence.csv` - tidy data used by
-  the analysis.
+- `runs.csv`, `agents.csv`, `exits.csv`, `solves.csv`, `convergence.csv` - tidy
+  data used by the analysis.
 - `figures/` - box, arrival, exit-share, density, queue, convergence,
   predicted-vs-measured and Bland-Altman figures.
 - `data_dictionary.md` - field definitions.

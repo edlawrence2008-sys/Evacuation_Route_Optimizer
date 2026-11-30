@@ -989,7 +989,7 @@ S2 was still running when this table was written. The table is a check against S
 
 ### **Data Availability** [REVISED]
 
-The experiment manifest, scenario fixtures, tidy exports (`runs.csv`, `agents.csv`, `exits.csv`, `solves.csv`, `convergence.csv`, `routes.csv`), analysis script, and build/hardware fingerprint will be archived with the manuscript. The analysis will use the frozen export hash stated in the final report. Raw `recording.jsonl` files are retained for audit; if storage requires a subset, the retention rule is stated in the report. The dataset contains simulated agents only and no personal data.
+The experiment manifest, scenario fixtures, tidy exports (`runs.csv`, `agents.csv`, `exits.csv`, `solves.csv`, `convergence.csv`), analysis script, and build/hardware fingerprint are archived with the manuscript. The multi-megabyte per-agent `routes.csv` and the raw `recording.jsonl` files are retained in the experiment archive rather than duplicated in the manuscript repository. The analysis uses the frozen export hash stated in the final report. If storage requires a subset, the retention rule is stated in the report. The dataset contains simulated agents only and no personal data.
 
 ---
 
