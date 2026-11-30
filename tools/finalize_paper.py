@@ -33,7 +33,7 @@ def transform(text: str) -> tuple[str, dict[str, int]]:
 
     text, n = re.subn(
         r"^> Rows are based on the cited records and abstracts; the full texts still need to be checked before the method and evaluation columns are treated as final \(see Appendix B, B\.4\)\.\n\n",
-        "",
+        "> Rows summarise the cited records and abstracts.\n\n",
         text,
         flags=re.M,
     )
