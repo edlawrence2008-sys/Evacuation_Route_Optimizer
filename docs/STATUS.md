@@ -32,7 +32,7 @@ It does **not** claim:
 | Block | Design | Status |
 |---|---|---|
 | S1 symmetric | 150 agents, 30 × 20 m, 4 exits at 1.2 p/s, single solve | Complete, 100/100 cells |
-| S2 asymmetric | 150 agents, 30 × 20 m, 4 exits at 1.6/1.1/0.7/0.4 p/s, single solve | Running |
+| S2 asymmetric | 150 agents, 30 × 20 m, 4 exits at 1.6/1.1/0.7/0.4 p/s, single solve | Complete, 100/100 cells |
 | S3 scale | 600 spawned, 40 × 24 m, continuous re-solve, 4 conditions | Omitted |
 | S4 disruption | 150 agents, E4 disabled at 20 s, 4 conditions | Omitted |
 | Same-seed repeats | C0/C1/C5 × 3 × S1/S2 | Optional |
