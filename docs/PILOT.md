@@ -155,3 +155,9 @@ headless from `tests/pilot_runner.tscn` with `PILOT_ALL=1`; resume from
 
 Chapter 4/5 and the remaining figures wait for this batch.
 
+S1 is complete at 100/100 cells. The S1 analysis gives Friedman
+chi2=29.280, p=0.000581, Kendall W=0.325; all nine C0 contrasts survive Holm
+correction. Mean total time falls from 64.05 s (C0) to 38.77-45.44 s for the
+nine optimized conditions. The S1 tables and eight figures are archived under
+`docs/analysis/S1_prelim/` and written into Chapter 4.0.
+

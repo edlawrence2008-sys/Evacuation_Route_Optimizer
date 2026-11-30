@@ -783,7 +783,73 @@ The study uses simulated agents only. It involves no human participants, no pers
 
 > **Status.** No experimental results are reported here. The original draft contained sentence fragments; they have been removed rather than filled with invented numbers. This chapter must be written only after the runs in Chapter 3 are complete.
 
-### **4.1 Summary of Key Findings** [BLUEPRINT]
+### **4.0 S1 results (complete, 2026-11-30)** [RESULTS]
+
+> **Scope.** 150 agents, 30 x 20 m S1 fixture, four exits at 1.2 persons/s, ten seeds, 150/150 evacuated in every cell. S2 was still running when this section was written; its rows are added when the S2 batch completes. Source tables and figures: `docs/analysis/S1_prelim/`.
+
+**Table 9a. S1 descriptive outcomes (complete cells, n = 10 per condition)**
+
+| Condition | Mean total (s) | SD | Median (s) | IQR (s) | P95 (s) | CV |
+|---|---:|---:|---:|---|---:|---:|
+| C0 Logit baseline | 64.05 | 9.66 | 62.52 | 57.80-70.33 | 83.47 | 0.151 |
+| C1 Nearest | 43.39 | 7.21 | 42.02 | 38.93-44.37 | 59.93 | 0.166 |
+| C2 Equal split | 45.44 | 7.08 | 44.52 | 40.70-48.23 | 58.10 | 0.156 |
+| C3 Greedy capacity | 41.39 | 3.96 | 40.45 | 38.03-44.77 | 47.27 | 0.096 |
+| C4 Greedy congestion | 42.62 | 7.83 | 40.37 | 38.17-41.07 | 59.87 | 0.184 |
+| C5 Local search | 42.92 | 4.98 | 41.87 | 39.73-44.87 | 54.63 | 0.116 |
+| C6 ACO | 40.69 | 4.99 | 39.78 | 36.47-45.23 | 49.60 | 0.123 |
+| C7 PSO | 40.68 | 5.43 | 39.20 | 37.83-41.27 | 54.97 | 0.134 |
+| C8 Static flow | 41.66 | 5.44 | 40.60 | 38.07-44.80 | 49.87 | 0.131 |
+| C9 Time-expanded flow | 38.77 | 3.87 | 37.52 | 35.53-41.50 | 45.93 | 0.100 |
+
+**Table 10a. S1 primary inferential result**
+
+| Comparison | Test | Statistic | df | p | Effect size | Decision |
+|---|---|---:|---:|---:|---|---|
+| S1: ten conditions, total time | Friedman | chi2 = 29.280 | 9 | 0.000581 | Kendall W = 0.325 | Reject H0 |
+
+The pre-specified family is the nine C1-C9 contrasts against C0, Holm-corrected. The minimum detectable difference for a paired t-test at alpha = .05, power = .80, n = 10 is approximately **7.04 s** (SD of differences 7.07 s). All observed C0 differences exceed this.
+
+**Table 11a. S1 pre-specified contrasts against C0**
+
+| Condition | Mean difference (s) | % difference | 95% CI | Holm p | Effect size (d) |
+|---|---:|---:|---|---:|---:|
+| C6 ACO | -23.36 | -36.47 | -27.74 to -19.29 | 2.24e-05 | -3.302 |
+| C7 PSO | -23.37 | -36.49 | -27.41 to -18.98 | 2.49e-05 | -3.215 |
+| C9 Time-expanded flow | -25.27 | -39.46 | -30.49 to -20.48 | 4.25e-05 | -2.967 |
+| C8 Static flow | -22.39 | -34.96 | -28.51 to -16.56 | 0.000417 | -2.187 |
+| C3 Greedy capacity | -22.65 | -35.37 | -29.16 to -15.99 | 0.000466 | -2.105 |
+| C4 Greedy congestion | -21.43 | -33.46 | -28.25 to -15.71 | 0.000536 | -2.006 |
+| C5 Local search | -21.13 | -32.99 | -27.89 to -14.66 | 0.000601 | -1.900 |
+| C1 Nearest | -20.65 | -32.25 | -27.40 to -13.41 | 0.000871 | -1.706 |
+| C2 Equal split | -18.61 | -29.06 | -26.47 to -10.06 | 0.001791 | -1.383 |
+
+**Table 12a. S1 predicted-versus-measured error (optimized conditions)**
+
+| Condition | Predicted mean (s) | Measured mean (s) | Bias (s) | MAE (s) | RMSE (s) | MAPE (%) | Pearson | Spearman |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| C1 Nearest | 39.01 | 43.39 | 4.39 | 4.61 | 7.87 | 9.29 | 0.355 | 0.636 |
+| C3 Greedy capacity | 31.77 | 41.39 | 9.62 | 9.62 | 10.32 | 22.62 | 0.118 | -0.006 |
+| C4 Greedy congestion | 34.10 | 42.62 | 8.52 | 8.66 | 11.44 | 18.33 | -0.033 | -0.345 |
+| C5 Local search | 31.80 | 42.92 | 11.12 | 11.12 | 12.08 | 25.13 | 0.106 | 0.321 |
+| C6 ACO | 31.86 | 40.69 | 8.83 | 8.83 | 9.96 | 20.73 | 0.291 | 0.430 |
+| C7 PSO | 32.06 | 40.68 | 8.61 | 8.61 | 10.15 | 20.10 | -0.230 | -0.042 |
+| C8 Static flow | 33.62 | 41.66 | 8.04 | 8.04 | 9.56 | 18.14 | 0.126 | 0.152 |
+| C9 Time-expanded flow | 33.20 | 38.77 | 5.57 | 5.77 | 6.81 | 14.18 | -0.085 | -0.055 |
+
+C0 has no solver, so it has no prediction row. Bias is `measured - predicted from run start`; positive values mean the optimizer under-predicted the completion time.
+
+**S1 findings.**
+
+- Every one of the nine assignment conditions reduced measured total evacuation time relative to the logit baseline. The mean reductions range from **18.61 s (29.1%)** for equal split to **25.27 s (39.5%)** for time-expanded flow, and all nine survive Holm correction at n = 10.
+- The best mean is time-expanded flow at **38.77 s**, followed by PSO and ACO at about **40.7 s**; capacity-aware greedy, static flow and local search are about **41-43 s**. The confidence intervals overlap, so this study does not identify a single best optimizer. The defensible claim is that global assignment is better than the behavioural baseline here, not that one search family wins.
+- The baseline is the slowest condition (**64.05 s**, SD 9.66), but it is not an exit-share outlier: all conditions, including the baseline, end near 25% per exit. The gain comes from the timing of assignment, queues and travel, not from a dramatic redistribution of final exit counts.
+- Equal split is the weakest optimized condition (**45.44 s**) despite balanced counts; balancing people is not the same as balancing performance. Nearest is also weak (**43.39 s**) because it ignores queues.
+- The optimizer under-predicts measured completion by **4.4-11.1 s**. Nearest gives the best absolute prediction (bias 4.39 s); local search the worst (11.12 s); time-expanded flow is the best among the search/flow methods (5.57 s). Prediction accuracy does not track measured benefit: the fastest condition is not the best-calibrated one. This is the exploratory RQ5 result and should not be over-interpreted with n = 10.
+- Across-seed CV is **9.6-18.4%**; all conditions are below the 20% descriptive instability line, with greedy congestion closest to it (18.4%) and greedy capacity the most stable (9.6%).
+- The 300-agent version of S1 did not complete: 115 agents remained at the 300 s horizon. The 150-agent design completes in 57-64 s and is the reported primary design. This is a scope limitation, not a hidden result.
+
+
 
 The final chapter must contain, at minimum:
 

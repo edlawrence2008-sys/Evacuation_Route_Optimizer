@@ -67,11 +67,10 @@ the build as apparatus, but they must not appear in the paper's claims.
   fonts, research model and method references.
 - Tests: `tools/run_tests.ps1` passes **726 checks, 0 failures, 20 harnesses**
   (18 assertion harnesses + 2 benchmarks); see `tests/README.md`.
-- Experiment batch: **running**. The 200-cell S1/S2 comparison at 150 agents is
-  executing from `experiments/assignment_150_v1.json`; resume from
-  `user://experiments/assignment_150_v1/completed.json`. The 300-agent design
-  was rejected after the pilot; the 150-agent baseline completed in 56.8 s
-  simulation / 60.8 s wall. See `docs/PILOT.md`.
+- Experiment batch: **running**. S1 is complete (**100/100 cells**; Friedman
+  p = 0.000581; all nine C0 contrasts significant after Holm; S1 draft in
+  Chapter 4.0). S2 is still running. Resume from
+  `user://experiments/assignment_150_v1/completed.json`.
 - Build: version `1.0.0`; export preset in `export_presets.cfg`; export
   templates must be installed locally before building.
 
@@ -92,7 +91,8 @@ the build as apparatus, but they must not appear in the paper's claims.
   30 s; the 150-agent baseline completed 150/150 in 56.8 s simulation / 60.8 s
   wall, 6.7 MB per cell. The 200-cell S1/S2 batch is running from
   `assignment_150_v1`. See `docs/PILOT.md`.
-- Chapter 4/5 not written; they wait for the batch.
+- Chapter 4 now has a complete S1 results draft (Table 9a-12a and findings);
+  Chapter 5 and the S2 rows wait for the S2 batch.
 - Parameter provenance table (§3.13.8) and the missing empirical references
   are added; the full-text reference audit and Figure 1 regeneration are still
   pending.
