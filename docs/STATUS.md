@@ -31,10 +31,10 @@ It does **not** claim:
 
 | Block | Design | Status |
 |---|---|---|
-| S1 symmetric | 300 agents, 30 × 20 m, 4 exits at 1.2 p/s, single solve | Planned |
-| S2 asymmetric | 300 agents, 30 × 20 m, 4 exits at 1.6/1.1/0.7/0.4 p/s, single solve | Planned |
-| S3 scale | 600 spawned, 40 × 24 m, continuous re-solve, 4 conditions | Optional |
-| S4 disruption | 300 agents, E4 disabled at 20 s, 4 conditions | Optional |
+| S1 symmetric | 150 agents, 30 × 20 m, 4 exits at 1.2 p/s, single solve | Complete, 100/100 cells |
+| S2 asymmetric | 150 agents, 30 × 20 m, 4 exits at 1.6/1.1/0.7/0.4 p/s, single solve | Running |
+| S3 scale | 600 spawned, 40 × 24 m, continuous re-solve, 4 conditions | Omitted |
+| S4 disruption | 150 agents, E4 disabled at 20 s, 4 conditions | Omitted |
 | Same-seed repeats | C0/C1/C5 × 3 × S1/S2 | Optional |
 | 250 ms sensitivity | C5–C7 × 10 seeds × S1/S2 | Optional |
 
@@ -94,8 +94,10 @@ the build as apparatus, but they must not appear in the paper's claims.
 - Chapter 4 now has a complete S1 results draft (Table 9a-12a and findings);
   Chapter 5 and the S2 rows wait for the S2 batch.
 - Parameter provenance table (§3.13.8) and the missing empirical references
-  are added; the full-text reference audit and Figure 1 regeneration are still
-  pending.
+  are added; the reference audit (`tools/audit_references.py`) passes with 57
+  cited entries and no unknown citations; Figure 1 is regenerated
+  (`tools/make_figure1.py`). The internal image/anchor check
+  (`tools/check_links.py`) also passes.
 - Figure pipeline: box, arrival/survival, exit shares, density/queue,
   convergence, predicted-vs-measured and Bland-Altman are implemented. Overlay
   screenshots remain manual.
