@@ -22,8 +22,8 @@ See [`font/LICENSES.md`](font/LICENSES.md) and [`font/OFL.txt`](font/OFL.txt).
 
 | Addon | Author / licence | Licence file |
 |---|---|---|
-| `addons/crt` | nofacer — upstream licence not included in this repository | Check the upstream addon page before redistribution |
-| `addons/day_and_night_cycle` | Max "maetzedev" Maetze — upstream licence not included in this repository | Check the upstream addon page before redistribution |
+| `addons/crt` | PosiNorth (nofacer) — MIT, Copyright (c) 2025 PosiNorth | `addons/crt/LICENSE` |
+| `addons/day_and_night_cycle` | Max "maetzedev" Maetze — MIT, Copyright (c) 2025 Max Maetze | `addons/day_and_night_cycle/LICENSE` |
 | `addons/EmacEArtStylizedGrass` | EmacEArt (Maciej) - custom asset licence; use allowed, no resale of the assets themselves | `addons/EmacEArtStylizedGrass/LICENSE.txt` |
 | `addons/cheap_kinesis_based_npcs` | Ed Lawrence Zenarosa - original project code | Root `LICENSE` |
 | `addons/content_generators` | Ed Lawrence Zenarosa — original project code | Root `LICENSE` |

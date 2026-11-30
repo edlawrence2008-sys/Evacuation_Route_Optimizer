@@ -68,11 +68,11 @@
 			"entries": [
 				{
 					"name": "CRT",
-					"roles": ["nofacer - CRT shader"]
+					"roles": ["PosiNorth (nofacer) - MIT - CRT shader"]
 				},
 				{
 					"name": "Day & Night Cycle",
-					"roles": ["Max \"maetzedev\" Maetze"]
+					"roles": ["Max \"maetzedev\" Maetze - MIT - day/night cycle"]
 				},
 				{
 					"name": "EmacEArt Stylized Grass",
