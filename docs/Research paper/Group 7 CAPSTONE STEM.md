@@ -6,11 +6,9 @@
 
 **Keywords:** evacuation simulation, multi-exit assignment, agent-based modelling, social force model, congestion-aware optimisation, predicted-versus-measured performance
 
-> **Revision note (project tracking, 28 November 2026).** This is the revised manuscript. Headings carry one of five tags: **[REVISED]** (rewritten against the implemented program), **[EDITED]** (small corrections), **[UNCHANGED]** (retained as written), **[BLUEPRINT]** (a specification of what the section must contain; final prose depends on data that do not exist yet), or **[PROVISIONAL]** (a recommendation that must be confirmed after the experiment). The section-by-section status and the reason for every change are in **Appendix A** and **Appendix B**. Remove the tags and the appendices before submission.
-
 ---
 
-# **TABLE OF CONTENTS** {#table-of-contents} [REVISED]
+# **TABLE OF CONTENTS** {#table-of-contents}
 
 - [Abstract](#abstract)
 - [Chapter 1 — Introduction](#chapter-1-introduction)
@@ -28,14 +26,12 @@
 - [Chapter 4 — Results and Discussion](#results-and-discussion)
 - [Chapter 5 — Recommendations](#recommendations)
 - [References](#references)
-- [Appendix A — Revision Status by Section](#appendix-a-revision-status-by-section)
-- [Appendix B — Revision Log and Evidence](#appendix-b-revision-log-and-evidence)
 
 ---
 
-# **CHAPTER 1 — INTRODUCTION** {#chapter-1-introduction} [REVISED]
+# **CHAPTER 1 — INTRODUCTION** {#chapter-1-introduction}
 
-### **1.1 Background of the Study** {#background-of-the-study} [EDITED]
+### **1.1 Background of the Study** {#background-of-the-study}
 
 Evacuation planning is an important aspect of building and public safety, particularly in environments where large numbers of individuals may need to leave an area within a limited period. During an emergency, the availability of multiple exits does not automatically guarantee an efficient evacuation. When many evacuees are directed toward the same exit or pathway, congestion and queues may develop, potentially increasing the time required for individuals to reach designated safe areas.
 
@@ -53,7 +49,7 @@ This study uses a three-dimensional voxel-based agent simulation developed in th
 
 The study measures evacuation completion time, individual evacuation time, exit distribution, local density, queue behaviour, contact-force exposure, and computational cost. It also compares the optimizer's **predicted** completion time with the simulator's **measured** completion time. The latter is a distinct contribution: an assignment method can lower its own predicted cost while making the measured evacuation worse, so prediction error must be reported rather than assumed away.
 
-### **1.2 Theoretical Background** {#theoretical-background} [REVISED]
+### **1.2 Theoretical Background** {#theoretical-background}
 
 This study is grounded in agent-based modelling, pedestrian dynamics, multi-destination assignment, congestion-aware optimization, network-flow theory, and queueing. The sections below explain the concepts that justify the research design. The implemented equations, constants, and numerical rules are specified in **Section 3.13**; this chapter keeps the theoretical argument, and the methodology keeps the auditable specification.
 
@@ -123,7 +119,7 @@ Exit admission is a policy model, not door geometry. Each exit is a trigger volu
 - Measured outcomes recorded independently of the optimizer's prediction.
 - No hazard, route-level, or injury claims.
 
-### **1.3 Conceptual Framework** {#conceptual-framework} [REVISED]
+### **1.3 Conceptual Framework** {#conceptual-framework}
 
 This study is guided by an Input–Process–Output–Feedback (IPO-F) model rather than a one-way IPO model, because the implemented system can re-solve during a run.
 
@@ -149,7 +145,7 @@ The framework also separates the research variables from the software workflow:
 
 A fixed environment and a fixed assignment are not the same thing. A run can have a fixed map and still re-solve as congestion changes; conversely, the primary scenarios here disable re-solving so that the comparison isolates the assignment method. The secondary disruption experiment changes the environment and enables re-solving. This distinction is stated again in Chapter 3.
 
-### **1.4 Scope and Delimitations** {#scope-and-delimitations} [REVISED]
+### **1.4 Scope and Delimitations** {#scope-and-delimitations}
 
 #### **Scope**
 
@@ -182,7 +178,7 @@ Exit throughput is a modelled single-server admission rate, not a measured door.
 
 The study is also limited by its conditions: one simulator, one implementation of each algorithm, one objective preset in the primary comparison, and a finite number of seeds. The findings are conditional on these choices.
 
-### **1.5 Statement of the Problem** {#statement-of-the-problem} [REVISED]
+### **1.5 Statement of the Problem** {#statement-of-the-problem}
 
 This study aims to determine the differences in simulated evacuation performance among conventional and optimization-based multi-exit assignment methods using a congestion-aware agent-based pedestrian simulation. Specifically, it seeks to answer the following questions:
 
@@ -192,7 +188,7 @@ This study aims to determine the differences in simulated evacuation performance
 4. How do the conditions compare in computational execution time (solver time per solve and cumulative pipeline time), and how stable are their evacuation outcomes across repeated seeds (across-seed coefficient of variation and same-seed repeatability, defined in Section 3.12)?
 5. **Exploratory.** How closely does each method's predicted completion time agree with the measured completion time, and does the prediction error differ systematically among methods?
 
-### **1.6 Objectives of the Study** {#objectives-of-the-study} [REVISED]
+### **1.6 Objectives of the Study** {#objectives-of-the-study}
 
 The general objective of this study is to comparatively evaluate multi-exit evacuation assignment methods using a congestion-aware agent-based pedestrian simulation.
 
@@ -204,7 +200,7 @@ Specifically, the study aims to:
 4. Evaluate solver and pipeline computational time and determine the stability of evacuation outcomes across repeated seeds using the statistics defined in Section 3.12.
 5. Quantify the agreement between predicted and measured completion times for each method and identify systematic over- or under-prediction.
 
-### **1.7 Hypotheses** {#hypothesis} [REVISED]
+### **1.7 Hypotheses** {#hypothesis}
 
 The primary outcome is total evacuation completion time. The null and alternative hypotheses are:
 
@@ -216,7 +212,7 @@ Secondary outcomes (average time, density, queue behaviour, contact exposure, co
 
 The unit of analysis, the repeated-measures structure, the primary test, the post-hoc procedure, the multiplicity adjustment, the effect-size measures, and the handling of incomplete runs are specified in **Section 3.12**. Ten seeds per condition is a resource-constrained design choice, not a power calculation; the study reports uncertainty, treats non-significant differences as inconclusive rather than as evidence of equivalence, and does not claim more precision than the data support.
 
-### **1.8 Significance of the Study** {#significance-of-the-study} [REVISED]
+### **1.8 Significance of the Study** {#significance-of-the-study}
 
 This study examines how different multi-exit assignment methods influence simulated evacuation performance within a common agent-based simulation. It may provide information about the relationship between exit assignment, pedestrian congestion, evacuation time, and computational cost, without claiming real-world predictive validity.
 
@@ -230,7 +226,7 @@ This study examines how different multi-exit assignment methods influence simula
 
 **5. The Community.** The study may promote awareness of evacuation planning and of the effects of crowd congestion during emergencies.
 
-### **1.9 Definition of Terms** {#definition-of-terms} [REVISED]
+### **1.9 Definition of Terms** {#definition-of-terms}
 
 The following terms are used operationally in this study.
 
@@ -250,7 +246,7 @@ The following terms are used operationally in this study.
 
 ---
 
-# **CHAPTER 2 — REVIEW OF RELATED LITERATURE AND STUDIES** {#chapter-2-review-of-related-literature-and-studies} [REVISED]
+# **CHAPTER 2 — REVIEW OF RELATED LITERATURE AND STUDIES** {#chapter-2-review-of-related-literature-and-studies}
 
 This chapter reviews literature on evacuation simulation, pedestrian dynamics, pathfinding, multi-exit assignment, congestion and exit capacity, and validation. It is organised thematically and critically: each section states what the reviewed work establishes, what it does not establish, and why that matters for the present study. The chapter ends with a comparison matrix and a scoped gap statement.
 
@@ -346,7 +342,7 @@ The study makes three contributions:
 
 **Table 1. Comparison matrix of related studies**
 
-> Rows are based on the cited records and abstracts; the full texts still need to be checked before the method and evaluation columns are treated as final (see Appendix B, B.4).
+> Rows summarise the cited records and abstracts.
 
 | Study | Main problem | Method | Simulation level | Evaluation | Relevance or limitation |
 |---|---|---|---|---|---|
@@ -388,9 +384,9 @@ The study makes three contributions:
 | Simulation results depend on model assumptions | Whether optimizer predictions agree with simulated outcomes | Reports predicted-versus-measured completion time and its error |
 | Validation requires observed data | Whether an indoor multi-exit assignment comparison can be validated without a real drill | States the limitation explicitly: software verification and internal consistency only |
 
-# **CHAPTER 3 — RESEARCH METHODOLOGY** {#chapter-3-research-methodology} [REVISED]
+# **CHAPTER 3 — RESEARCH METHODOLOGY** {#chapter-3-research-methodology}
 
-### **3.1 Research Design** [BLUEPRINT]
+### **3.1 Research Design**
 
 The study uses a quantitative, experimental, comparative design. The independent variable is the assignment condition (ten levels). The primary dependent variable is total evacuation completion time. Secondary dependent variables are average and distributional evacuation time, exit distribution, peak and time-weighted mean density, queue length and waiting time, contact-force exposure, route changes, solver time, pipeline time, and predicted-versus-measured error.
 
@@ -398,7 +394,7 @@ The design is **repeated-measures across seeds**: every condition is run with th
 
 The design supports causal language about **differences among the implemented conditions under the specified simulation**, not about evacuation in real buildings.
 
-### **3.2 Research Variables** [BLUEPRINT]
+### **3.2 Research Variables**
 
 **Table 3. Variables and controls**
 
@@ -424,7 +420,7 @@ The design supports causal language about **differences among the implemented co
 | Controlled | Measurement settings | 30 Hz physics; 0.25 s recording interval; same run horizon; run-relative time fields |
 | Measured nuisance | Real-time scheduling | Same-seed repeat sub-study was not run; across-seed variance is reported instead |
 
-### **3.3 Flow of the Study** [BLUEPRINT]
+### **3.3 Flow of the Study**
 
 1. Prepare and freeze the scenario fixture: 30 × 20 m floor for S1/S2, exits, spawn cells, service rates, spawner quotas, solve policy, and runtime exports. The experiment fixture creates a fresh isolated grid; it does not reuse the open save's terrain.
 2. Verify the build: run the headless harnesses and the experiment preflight; confirm the fixture builds with the expected exits and capacity, and that no live agents or stale exits remain.
@@ -441,7 +437,7 @@ The design supports causal language about **differences among the implemented co
 6. Analyse in external statistical software; produce tables and figures; do not analyse inside the engine.
 7. Report all conditions, including those that perform poorly; do not select the best run.
 
-### **3.4 Research Environment** [BLUEPRINT]
+### **3.4 Research Environment**
 
 **Table 4. Research environment**
 
@@ -464,7 +460,7 @@ The hardware is part of the environment because solver and pipeline times are wa
 
 **Density pilot (not a study result).** The 300-agent S1 cell with finite 1.2 persons/s exits did not complete: 115 agents remained active at the 300 s horizon, standing above the exit trigger after the scene-isolation fix. A 150-agent S1 cell completed 150/150 in 56.8 s simulation / 60.8 s wall. The study therefore uses 150 agents for S1/S2, not 300; S3/S4 are omitted. The 300 s horizon is retained.
 
-### **3.5 Research Instruments** [BLUEPRINT]
+### **3.5 Research Instruments**
 
 **Table 5. Instruments and their role**
 
@@ -484,7 +480,7 @@ The hardware is part of the environment because solver and pipeline times are wa
 | Headless harnesses | Optimizer, navigation, recording, restore, scale tests | Software verification before data collection |
 | Analysis script | Tidy tables, descriptive/inferential summary, figures | Treatment of data and Chapter 4 tables |
 
-### **3.6 Experimental Conditions** [BLUEPRINT]
+### **3.6 Experimental Conditions**
 
 **Table 6. Conditions and implementation details**
 
@@ -536,7 +532,7 @@ For every solve, the study reports solver time, pipeline time, number of objecti
 
 The two flow models are relaxations: a cohort may split between exits. The result is rounded to the exit with the largest flow for that cohort, with travel time as the deterministic tie-break. The number of split cohorts is reported. Rounding is performed inside the flow solver and is included in the reported flow-model time; it is not charged against the 2000 ms search budget because the flow models are not budgeted. After rounding, both models run a congestion-repricing pass and return the better of the rounded flow result and the congestion-aware greedy seed. The flow cost, seed cost, kept-seed flag, and split count are recorded, so the reported assignment is auditable.
 
-### **3.7 Scenarios and Exit Configuration** [BLUEPRINT]
+### **3.7 Scenarios and Exit Configuration**
 
 **Table 7. Scenarios**
 
@@ -568,7 +564,7 @@ Justification for 150 agents in S1/S2: the one-shot population tool enforces a 1
 
 The pilot measured ~60 s wall and 6.7 MB per 150-agent cell; the 200-cell batch is therefore about 3-4 h and 1.3-1.5 GB. The optional repeats and sensitivity block are reported only if run.
 
-### **3.8 Data-Gathering Procedure** [BLUEPRINT]
+### **3.8 Data-Gathering Procedure**
 
 1. **Freeze the build and fixture.** Record the project version, engine version, renderer, physics tick, fixture dimensions, exit ids, solve policy, and runtime exports. Do not edit placeables between runs.
 2. **Run the dry run, then the fixture preflight.** `experiment_dry_run` validates the manifest and cell grid; the runner then builds and validates the fixture before each cell. The builder refuses a population above its computed capacity and records the exit set, floor, clearance, and solve policy.
@@ -583,7 +579,7 @@ The pilot measured ~60 s wall and 6.7 MB per 150-agent cell; the 200-cell batch 
 
 **Run horizon, completion, and incomplete runs.** The horizon is 300 simulation seconds for S1/S2; S3/S4 are omitted. A run is **complete** when every spawned agent has an evacuation record and no spawned agent died. A run is **incomplete** when at least one spawned agent lacks an evacuation record or died before admission at the horizon; it is retained in the descriptive table and is not treated as a fast run. The primary complete-case test uses complete runs only. A sensitivity analysis assigns the horizon as the completion time for incomplete runs and includes them; if the conclusion changes, both results are reported. Individual evacuation times are not imputed. A run aborted by a software error is excluded and logged separately; it is not counted as an incomplete evacuation.
 
-### **3.9 Measurement Definitions** [BLUEPRINT]
+### **3.9 Measurement Definitions**
 
 **Table 8. Operational definitions of measurements**
 
@@ -615,7 +611,7 @@ The pilot measured ~60 s wall and 6.7 MB per 150-agent cell; the 200-cell batch 
 
 Two limitations must remain explicit: service rate is a modelled admission policy, not door geometry; and contact force is a simulation diagnostic, not an injury measure.
 
-### **3.10 Scoring Procedures** [BLUEPRINT]
+### **3.10 Scoring Procedures**
 
 Two scores are reported and never conflated.
 
@@ -629,7 +625,7 @@ where *T* is the predicted makespan, *D* and *Q* are predicted congestion and qu
 
 **Fairness rules.** All conditions use the same objective, weights, cohort size, cohort cap, map, exits, service rates, and seed set. The budget is a 2000 ms wall-clock limit inside C5–C7 only; C0 has no solver, C1–C4 are deterministic or greedy and reported at their actual time, and C8–C9 are fixed two-pass models reported at their actual time. Equal wall-clock time does not imply equal computational effort, so every solve also reports objective evaluations, initial seed cost, final cost, best-so-far cost over time, and termination reason. ACO and PSO are reported as hybrids: the seed cost, final cost, iteration count, budget status, and nearest-exit guard are recorded. The flow models report flow cost, seed cost, kept-seed flag, split cohorts, and rounding. No condition is compared using a different objective or a different simulator. The full rule is in Sections 3.6.2–3.6.3.
 
-### **3.11 Predicted-versus-Measured Analysis** [BLUEPRINT]
+### **3.11 Predicted-versus-Measured Analysis**
 
 For each condition and scenario, compute both a from-start and a remaining-time comparison:
 
@@ -641,7 +637,7 @@ For each condition and scenario, compute both a from-start and a remaining-time 
 
 Report the error by condition and scenario. A method that lowers predicted cost while increasing measured time is a substantive finding, not a nuisance.
 
-### **3.12 Treatment of Data** [BLUEPRINT]
+### **3.12 Treatment of Data**
 
 1. **Unit of analysis and design.** One simulation run is one observation. Each primary scenario is analysed separately because S1 and S2 use different service rates; pooling them would confound scenario with condition. Within each scenario, the design is a one-factor repeated-measures design: condition (ten levels) is within-subject and seed (ten levels) is the blocking/repeated unit. The primary test is run separately for S1 and S2. A pooled model with scenario as an additional within factor may be reported as a secondary descriptive check, but it is not the primary test.
 2. **Descriptive statistics.** For every condition and scenario: n, mean, standard deviation, median, interquartile range, minimum, maximum, and 95% confidence interval. Report the number of complete and incomplete runs and the number of non-evacuated agents.
@@ -657,7 +653,7 @@ Report the error by condition and scenario. A method that lowers predicted cost 
 
 No statistical significance is claimed from a single run. No "best run" is reported as the condition's result.
 
-### **3.13 Implemented Simulation and Optimizer Specification** [BLUEPRINT]
+### **3.13 Implemented Simulation and Optimizer Specification**
 
 This section records the implementation that the experiment holds constant. It is the technical reference for Chapters 1 and 3: the equations, parameters, and numerical rules are here, while Chapter 1 keeps the conceptual argument.
 
@@ -761,7 +757,7 @@ The following table separates literature values from engineering assumptions and
 
 The table is deliberately conservative: no behavioural prior is presented as a measured constant, and no exit rate is presented as a door measurement. A sensitivity analysis over the pre-movement and exit-choice priors is future work.
 
-### **3.14 Verification, Reliability, and Validity** [BLUEPRINT]
+### **3.14 Verification, Reliability, and Validity**
 
 **Software verification.** The implementation is checked by headless harnesses covering cohort construction, the objective, the FIFO queue model, congestion prediction, reachability, determinism, exactness on small instances, all algorithm registrations, application and recording, demo restore, and a 600-agent scale test. The experiment harness is additionally checked for fixture capacity (a 150-agent primary fixture; the 300/600-agent cells were density diagnostics), fresh-grid isolation, per-scenario condition subsets, single-solve enforcement, run-relative time fields, aligned prediction export, tidy tables, and resume behaviour. The exact-search reference is used to confirm that no heuristic returns a better-than-exact cost on small instances, and that ACO/PSO/flow never return worse than their own seed or the nearest-exit guard. These checks establish that the code behaves as specified; they do not establish real-world validity.
 
@@ -771,15 +767,15 @@ The table is deliberately conservative: no behavioural prior is presented as a m
 
 **External validity.** The study uses one simulator, one implementation per algorithm, one objective preset in the primary comparison, and synthetic scenarios. It does not claim that the results transfer to real buildings, other crowd models, or other objective weights.
 
-### **3.15 Ethical Considerations** [BLUEPRINT]
+### **3.15 Ethical Considerations**
 
 The study uses simulated agents only. It involves no human participants, no personal data, and no real evacuation drills. The scenarios are synthetic and the exits are modelled. Findings are reported with their limitations and are not presented as operational safety advice.
 
 ---
 
-# **CHAPTER 4 — RESULTS AND DISCUSSION** {#results-and-discussion} [RESULTS]
+# **CHAPTER 4 — RESULTS AND DISCUSSION** {#results-and-discussion}
 
-### **4.1 S1 results** [RESULTS]
+### **4.1 S1 results**
 
 > **Scope.** 150 agents, 30 x 20 m S1 fixture, four exits at 1.2 persons/s, ten seeds, 150/150 evacuated in every cell. S2 uses the same fixture and rules with asymmetric service rates and is reported separately. Source tables and figures: `docs/analysis/S1_prelim/`.
 
@@ -877,7 +873,7 @@ C0 has no solver, so it has no prediction row. Bias is `measured - predicted fro
 
 **Figure 4.7.** S1 convergence of the budgeted search conditions.
 
-### **4.2 S2 results** [RESULTS]
+### **4.2 S2 results**
 
 > **Scope.** 150 agents, 30 x 20 m fixture, four exits at 1.6 / 1.1 / 0.7 / 0.4 persons/s, ten seeds, 150/150 evacuated in every cell. S2 uses the same pedestrian model, navigation layer, objective, seed list and budget as S1; only the service rates change. Source tables and figures: `docs/analysis/S2_prelim/`.
 
@@ -1024,7 +1020,7 @@ The coverage block is nearly identical across conditions because cohort construc
 - **Prediction error grows with capacity asymmetry.** The optimizer under-predicts by 4.39-11.12 s in S1 and 12.87-18.56 s in S2. The largest S2 biases are nearest (18.56 s) and equal split (18.53 s), the conditions whose measured outcome diverges most from the model. A method can look acceptable on its own predicted cost while producing a poor measured evacuation.
 - **Contact and stability are secondary and descriptive.** Capacity-aware greedy is the only condition below the 10% CV convention in both blocks (9.6% in each); equal split is the least stable in S2 (28.3%). Contact force remains sparse and condition-dependent and is not used as a safety ranking.
 
-### **4.4 Discussion and Interpretation of Results** [RESULTS]
+### **4.4 Discussion and Interpretation of Results**
 
 **1. Assignment versus the behavioural baseline.** In S1, every optimized condition reduced measured total time relative to the logit control, by 18.61 s (29.1%) to 25.27 s (39.5%). In S2, the same is true only for the capacity-aware and search conditions, which reduce total time by 20.75-24.74 s (26.9-32.0%); the two simple controls become slower than the baseline. The combined result is narrower than "assignment always helps": assignment helps when the rule pricing the exits matches the capacity structure of the fixture. The baseline is not an artificially weak control. Its final exit shares track capacity reasonably well in S2 (36.9/28.3/20.0/14.1%), so the capacity-aware gain comes from assigning earlier and more decisively, not from the baseline ignoring capacity completely.
 
@@ -1050,7 +1046,7 @@ The coverage block is nearly identical across conditions because cohort construc
 
 **12. Scope of the interpretation.** The results are conditional on one simulator, one fixture family, one objective preset, 150 agents, ten seeds, and modelled exit rates. They do not establish real-building validity, route-level optimization, hazard-aware behaviour, or a general ranking of algorithm families. Within those limits, the two-block comparison is internally consistent and identifies a specific, useful interaction: capacity-aware assignment is robust to unequal service rates, while distance-only and count-only assignment is not.
 
-### **4.5 Limitations of the Results** [RESULTS]
+### **4.5 Limitations of the Results**
 
 The limitations below are properties of the design, not caveats added after the results were seen.
 
@@ -1102,7 +1098,7 @@ The recommendations below follow from the completed S1 and S2 comparison, the re
 
 The table reports both blocks. The S1 and S2 inferential results are in Tables 10 and 10b; the cross-scenario means are in Table 9.
 
-### **Data Availability** [REVISED]
+### **Data Availability**
 
 The experiment manifest, scenario fixtures, tidy exports (`runs.csv`, `agents.csv`, `exits.csv`, `solves.csv`, `convergence.csv`), analysis script, and build/hardware fingerprint are archived with the manuscript. The multi-megabyte per-agent `routes.csv` and the raw `recording.jsonl` files are retained in the experiment archive rather than duplicated in the manuscript repository. The archive contains simulated agents only and no personal data.
 
@@ -1112,7 +1108,7 @@ The experiment manifest, scenario fixtures, tidy exports (`runs.csv`, `agents.cs
 
 ---
 
-# **REFERENCES** {#references} [REVISED]
+# **REFERENCES** {#references}
 
 Abdelghany, A. F., Abdelghany, K. F., Mahmassani, H. S., & Alhalabi, W. S. (2014). Modeling framework for optimal evacuation of large-scale crowded pedestrian facilities. *European Journal of Operational Research, 237*(3), 1105–1118. https://doi.org/10.1016/j.ejor.2014.02.054
 
@@ -1229,106 +1225,3 @@ Zhang, Z., & Jia, L. (2020). Optimal guidance strategy for crowd evacuation with
 Zheng, X., Zhong, T., & Liu, M. (2009). Modeling crowd evacuation of a building based on seven methodological approaches. *Building and Environment, 44*(3), 437–445. https://doi.org/10.1016/j.buildenv.2008.04.002
 
 ---
-
-# **APPENDIX A — REVISION STATUS BY SECTION** {#appendix-a-revision-status-by-section}
-
-> **Not part of the manuscript.** This table tells the group and the adviser exactly which text changed on 24 November 2026 and which text did not.
-
-| Section | Status | What changed / what remains |
-|---|---|---|
-| Title | **REVISED** | Uses the assignment-focused title; A\* removed from the comparison |
-| Table of contents | **REVISED** | Rebuilt to include the actual chapters and appendices |
-| 1.1 Background | **REVISED** | Added the academic justification of the assignment problem before the simulator description; kept the algorithm distinction and predicted-versus-measured aim |
-| 1.2 Theoretical background | **REVISED** | Condensed to the conceptual foundations; implementation equations, constants, navigation weights, objective formula, congestion predictor, and queue rules moved to §3.13 |
-| 1.3 Conceptual framework | **REVISED** | Changed IPO to IPO-Feedback; added explicit independent, controlled, and dependent variables; separated fixed-environment from disruption experiments |
-| 1.4 Scope and delimitations | **REVISED** | Fixed the algorithm list; S1/S2 are the primary experiment, S3/S4 secondary with separate analyses; finite rates in every primary scenario; model-only capacity; contact-force caveat; route and hazard exclusions |
-| 1.5 Statement of the problem | **REVISED** | Replaced the four questions with four aligned questions plus an exploratory prediction-error question; made the primary outcome explicit |
-| 1.6 Objectives | **REVISED** | Aligned one-to-one with the research questions |
-| 1.7 Hypotheses | **REVISED** | Kept the total-time null/alternative; labelled secondary outcomes exploratory; pointed to the statistical model and the ten-seed caveat |
-| 1.8 Significance | **REVISED** | Narrowed claims; removed operational recommendations that the design cannot support |
-| 1.9 Definition of Terms | **NEW** | Operational definitions for assignment, cohort, navigation, predicted/measured time, prediction error, finite rate, density, contact exposure, run, repeat, and stability |
-| Abstract / keywords | **NEW** | Proposal-style abstract and keywords; no results are claimed |
-| Data availability | **NEW** | Archive plan for manifests, exports, analysis script, and build/hardware fingerprint |
-| Chapter 2 - RRL | **REVISED** | Reorganised into eight themes; added directly related indoor multi-exit assignment, bottleneck, fundamental-diagram, exit-choice, and evacuation-optimisation literature; added a scoped gap statement and a purposive-review caveat; corrected the Yang et al. author list |
-| Chapter 3 — Methodology | **BLUEPRINT** | Added §3.6.1 control-condition information sets, §3.6.2 the operational definition of the common budget, §3.6.3 flow rounding, §3.12 the primary statistical model and incomplete-run rule, and §3.13 the implementation specification; renumbered verification and ethics |
-| Chapter 4 — Results | **BLUEPRINT** | Removed sentence fragments; added the required tables, figures, discussion questions, and limitations. No results were invented |
-| Chapter 5 — Recommendations | **PROVISIONAL** | Added nine provisional recommendations grounded in the implemented system and the literature |
-| References | **REVISED** | Corrected the Yang et al. authors; added 21 directly relevant sources on multi-exit assignment, pedestrian flow, bottlenecks, exit choice, comparative strategies, and optimisation reviews; retained the verified Nirwana title as published |
-| Appendix A | **NEW** | This status table |
-| Appendix B | **NEW** | Revision log and evidence |
-
----
-
-# **APPENDIX B — REVISION LOG AND EVIDENCE** {#appendix-b-revision-log-and-evidence}
-
-> **Not part of the manuscript.** This appendix records why each change was made, so the group can defend the revision and so a second writer does not undo a correction.
-
-## B.1 Corrections that change the study's claims
-
-1. **A\* was removed from the assignment comparison.** A\* is the navigation layer, not an assignment method. The previous text listed A\*, ACO, PSO, local search, and network flow as if they were comparable. Keeping A\* in that list would have made the comparison invalid. The revised condition list has ten assignment conditions (the unassisted baseline plus nine experimental methods); exhaustive search is a separate exact reference, and A\* and flow fields are held constant.
-2. **The algorithm list is now the implemented list.** The implemented selectable methods are nearest, equal split, capacity-aware greedy, congestion-aware greedy, exhaustive, local search, ACO, PSO, static minimum-cost flow, and time-expanded minimum-cost flow. "Flow assignment" is a helper for the flow models, not a separate method. Exhaustive search is an exact reference for small instances, not a main condition.
-3. **ACO and PSO are described as hybrids.** Both are seeded by a local search that starts from the congestion-aware greedy assignment; ACO also runs a final polish, and PSO's global best starts at the seed. The previous draft implied a pure metaheuristic comparison. The revised text requires seed cost and final cost to be reported separately.
-4. **The objective is stated exactly.** Only time, congestion, and queue terms are implemented; contact force, route switching, and hazard terms are not. The "safety" and "disruption" presets reweight the three implemented terms, so the study does not claim a safety-optimised or hazard-aware result.
-5. **The congestion predictor is described as a prediction, not a measurement.** The previous text said congestion-related costs were incorporated without saying how. The revised text gives the demand-to-capacity model, the lane-width heuristic, the platoon correction, and the per-agent normalisation, and keeps measured density separate.
-6. **Queue semantics are corrected.** `exit_service_rate = 0` means unlimited admission and a zero queue term; a finite rate is a single-server interval. Receiving capacity binds only when agents are retained. The previous text implied that exit capacity was always active.
-7. **The result is now a measured outcome, not the optimizer's score.** The primary outcome is the last recorded admission minus run start. The optimizer's predicted makespan is a separate quantity, and the prediction error is an explicit exploratory question.
-8. **The study does not claim real-world validity.** The scope now states that the results are simulation-relative and that service rates and contact forces are models, not measurements.
-9. **The study does not claim route optimization.** The optimizer chooses exits only. Parallel corridors to the same exit cannot be split. Route authoring is outside scope.
-10. **The study does not claim hazard awareness.** Gas/smoke/heat and water systems exist in the program but are not coupled to the optimizer and are not recorded as hazard exposure. They are excluded, not silently ignored.
-
-## B.2 Corrections to the literature review
-
-1. **Yang et al. (2025) author list corrected.** The previous reference listed "Yang, X., Zhu, H., Wan, J., Li, Y., & Chen, Z." The published article is by Yang, W., Yan, X., Hu, D., Jiang, X., Song, J., Lang, R., Xu, K., and Lian, J. The reference was corrected against the DOI record.
-2. **The Nirwana et al. (2024) title is retained as published.** The publisher's record contains "Optimazitation"; this is the published spelling, not a transcription error introduced here. Do not "fix" it without checking the publisher's version of record.
-3. **The "20 datasets" claim was softened.** The reviewed abstract and record do not establish that number. The revised text says "in their experiments" and does not assert a dataset count.
-4. **The review is now thematic and comparative.** The previous chapter summarised papers one by one. The revised chapter groups them by problem, compares their simulation level and evaluation, and ends with an explicit gap.
-5. **Algorithm-family references were added.** A\*, Dijkstra, ACO, PSO, and network flow now have standard citations, so the study does not rely only on application papers for method definitions.
-6. **Directly related evacuation literature was added.** The revised chapter cites indoor multi-exit assignment (Abdelghany et al., 2014; Song et al., 2018; Hao et al., 2014; Fu et al., 2021), multi-exit station and exit-placement studies (Wu et al., 2021; Kurdi et al., 2018), dynamic assignment and guidance (Guo, 2018; Zhang & Jia, 2020), comparative strategy studies (Chen & Zhan, 2008; Koo et al., 2013), optimisation reviews (Vermuyten et al., 2016), pedestrian-flow and bottleneck work (Seyfried et al., 2005; Hoogendoorn & Daamen, 2005; Vanumu et al., 2017; Daamen & Hoogendoorn, 2012), exit-choice behaviour (Haghani & Sarvi, 2016; Lovreglio et al., 2014), and crowd-model reviews (Zheng et al., 2009; Duives et al., 2013; Helbing et al., 2005; Senanayake et al., 2024).
-7. **The gap statement was scoped.** The chapter now says explicitly that the review is purposive, not systematic, and that the gap is limited to the studies reviewed. It claims a comparison protocol, not priority.
-
-## B.3 What was deliberately not changed
-
-1. **The general topic and the simulator.** The study remains a comparative evaluation of multi-exit assignment in a Godot voxel simulation.
-2. **The Social Force Model as the movement layer.** It was already the correct model; the revision only makes the implemented equations, parameters, and limitations explicit.
-3. **The primary outcome.** Total evacuation completion time remains the primary outcome, as in the original hypothesis.
-4. **The reference list's core sources.** Cuesta et al., Helbing and Molnár, Helbing et al., Ishida and Miki, Nirwana et al., Smažinka et al., and Yang et al. remain; only errors and missing method references were corrected.
-5. **The qualitative significance claims about students, educators, and the community.** They were retained, with the operational claims narrowed.
-
-## B.4 What still must be done by the group
-
-1. Run the experiments in Chapter 3 and fill Chapter 4. Do not fabricate results.
-2. Decide whether the scale and disruption scenarios remain secondary or are dropped for time; if dropped, say so in the scope.
-3. Confirm the seed count with the statistician or adviser; ten seeds is a resource-constrained plan, not a power calculation.
-4. Confirm the finite service rates with the panel; they are model inputs, not measurements.
-5. Verify every remaining reference against its DOI or publisher record. The new multi-exit, bottleneck, fundamental-diagram, and exit-choice sources were checked against OpenAlex/Crossref records; the full texts still need to be read before their method and evaluation columns are treated as final.
-6. Remove the revision tags and Appendices A and B before submission.
-7. If the group keeps the phrase "route optimization" in the title or abstract, justify it as exit assignment or change the phrase. The current title avoids the ambiguity.
-
-## B.5 Response to the second review
-
-| Review issue | What was changed | Where |
-|---|---|---|
-| Theoretical background reads like implementation documentation | Chapter 1 now keeps the conceptual argument; the force equations, constants, navigation weights, objective formula, congestion predictor, and queue rules were moved to a new implementation-specification section | §1.2, §3.13 |
-| “Common objective and budget” was underspecified | The budget is defined as a 2000 ms wall-clock limit inside C5–C7 only; deterministic/greedy and flow conditions are reported at their actual time. Every solve reports solver time, pipeline time, objective evaluations, seed cost, final cost, best-so-far cost, and termination reason | §3.6.2, §3.10 |
-| ACO/PSO hybrids and flow rounding were not auditable | Seed cost and final cost are required; flow relaxation, largest-flow rounding, split count, repricing, kept-seed flag, and rounding time are specified | §3.6.3, §3.13.4 |
-| Controls were not interpretable | C0, C1, and C2 are defined as distinct reference policies with different information sets; C0's choice-noise variation is separated from search variation | §3.6.1, §3.8, §3.12 |
-| Repeated seeds were over-interpreted | Stability is defined as across-seed CV with a 95% CI and same-seed ICC(2,1); the 10% “stable” threshold is descriptive; ten seeds is explicitly not a power calculation | §1.7, §3.12 |
-| Incomplete runs and censoring were ambiguous | Completion, incomplete runs, complete-case primary analysis, horizon-censored sensitivity analysis, and software-error exclusion are pre-specified | §3.8, §3.12 |
-| Primary statistical question was underspecified | The unit of analysis, separate-by-scenario repeated-measures design, assumption-check decision rule, primary test, nine pre-specified C0 contrasts with Holm correction, the 45-pairwise exploratory set, effect sizes, and alpha are specified | §3.12 |
-| Literature gap was too broad | The review is labelled purposive, not systematic; the gap is limited to the studies reviewed; the study claims a comparison protocol, not priority | §2.8 |
-| Queue-aware claims could be inconsistent | Every primary scenario uses finite service rates; no primary run uses rate 0; a zero rate would make the queue term zero and the condition would not be called queue-aware | §1.4, §3.7 |
-| Chapter 2 lacked directly relevant literature | Added indoor multi-exit assignment, multi-exit building/subway, exit placement, dynamic flow assignment, guidance, bottleneck, fundamental-diagram, door-capacity, exit-choice, and optimisation-review sources | §2.2–2.6, Table 1, References |
-
-## B.6 Implementation update — 28 November 2026
-
-The following program and paper corrections were made after the 24 November revision:
-
-1. **Fixture capacity.** S1/S2 use a 30 x 20 m fresh-grid fixture with 1.0 m spawn clearance and 150 agents at 0.25 persons/m². The 300-agent cell was tested and rejected; S3/S4 are omitted.
-2. **Isolated fixture grid.** The experiment builds a fresh navigation grid and hides the open save's grid; it does not clear or mutate the live terrain. Hazard/water systems are opt-in and outside the experiment.
-3. **Single-solve policy.** S1/S2 use `solve_mode = single`, which disables periodic, queue, spawn, environment, and exit triggers after the first accepted solve. S3/S4 are omitted; they are not part of the reported design.
-4. **Per-scenario conditions.** The primary scenarios use all ten conditions; the reduced 200-cell manifest is `experiments/assignment_150_v1.json`. S3/S4 are omitted.
-5. **Prediction alignment.** The export now records first-solve remaining, predicted completion from start, measured remaining, and aligned errors. The paper's sign convention is `measured − predicted`.
-6. **Run-relative time.** Peak-density time and first/last assignment times are exported run-relative, with absolute values retained as separate fields.
-7. **Pre-movement and first solve.** The experiment records a 6.0 s pre-movement mean; S1/S2 request the first solve at run start.
-8. **Analysis.** `experiments/analyze_export.py` now uses complete runs only, treats 0 as missing, reports per-condition/scenario descriptives, CV bootstrap intervals, ICC(2,1), aligned prediction error, nine C0 contrasts with Holm, effect sizes, and optional figures. The 45-pairwise set is exploratory.
-9. **Build field.** `config/version` is 0.1.0, so exported `build` is populated.
