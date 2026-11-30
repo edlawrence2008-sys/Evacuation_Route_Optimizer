@@ -86,5 +86,5 @@ On a folder/machine without the editor:
   and the 250 ms sensitivity check are omitted. State this in the release notes.
 - Hazard-aware routing, route-level optimisation, empirical calibration and
   multi-objective terms are future work.
-- Sound-effect provenance is still being finalised; do not claim the current
-  SFX set is cleared for redistribution.
+- Sound effects are original work by the project author; no third-party audio
+  is bundled, and music is not bundled.

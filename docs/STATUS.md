@@ -107,5 +107,4 @@ the build as apparatus, but they must not appear in the paper's claims.
 - The local `.godot_broken2/` directory is corrupt at the filesystem level. It
   is git-ignored, untracked and not in the build; delete it with a filesystem
   repair/cleanup tool when possible.
-- Sound-effect provenance is still being finalised; do not treat the current
-  SFX set as cleared for redistribution.
+- Sound effects are original work by the project author; no third-party audio is bundled. Music is not bundled.

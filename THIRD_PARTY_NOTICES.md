@@ -37,13 +37,8 @@ model, UI/Consul art, environment art and level design are original work by
 
 ## Audio
 
-- **Music:** none is bundled at present. The three 1930s menu themes and the
-  unused 1990s track were removed. Add replacement tracks to the `music` array
-  in [`resources/credits/credits.json`](resources/credits/credits.json) and give
-  each entry a real licence/source field.
-- **Sound effects:** per-file source and licence records still need to be
-  completed before a public release. Do not assume the current SFX set is
-  cleared for redistribution.
+- **Sound effects:** original work by **Ed Lawrence Zenarosa**. No third-party audio is bundled.
+- **Music:** none is bundled at present. Add replacement tracks to the `music` array in [`resources/credits/credits.json`](resources/credits/credits.json) and give each entry a real licence/source field.
 
 ## Research references
 

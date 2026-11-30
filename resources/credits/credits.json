@@ -28,6 +28,18 @@
 			]
 		},
 		{
+			"title": "ORIGINAL SOUND",
+			"entries": [
+				{
+					"name": "Ed Lawrence Zenarosa",
+					"roles": [
+						"Sound effects",
+						"UI, terminal, player and Consul audio"
+					]
+				}
+			]
+		},
+		{
 			"title": "CODE, TOOLS & ENGINE",
 			"entries": [
 				{
