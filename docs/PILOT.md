@@ -1,10 +1,10 @@
 # 300-agent pilot
 
 > **Outcome (2026-11-30).** The 300-agent design was rejected and the reported
-> study uses 150 agents. The 200-cell S1/S2 batch is running from
-> `experiments/assignment_150_v1.json`; S1 is complete at 100/100. The sections
-> below are the chronological pilot record, so early checklists still describe
-> the 300-agent gate. See "200-cell batch (started)" for the decision.
+> study uses 150 agents. The 200-cell S1/S2 batch is complete (200/200, 0
+> failures); the cross-scenario summary and Chapter 4/5 are written. The
+> sections below are the chronological pilot record, so early checklists still
+> describe the 300-agent gate. See "200-cell batch (started)" for the decision.
 
 > Week 1 gate. Run on the frozen `experiment-v1` build (commit `990103b`) plus
 > the pilot harness in `tests/pilot_runner.*`. Do not change game code during
@@ -164,6 +164,11 @@ Chapter 4/5 and the remaining figures wait for this batch.
 S1 is complete at 100/100 cells. The S1 analysis gives Friedman
 chi2=29.280, p=0.000581, Kendall W=0.325; all nine C0 contrasts survive Holm
 correction. Mean total time falls from 64.05 s (C0) to 38.77-45.44 s for the
-nine optimized conditions. The S1 tables and eight figures are archived under
-`docs/analysis/S1_prelim/` and written into Chapter 4.0.
+nine optimized conditions. S2 is complete at 100/100 cells: Friedman
+chi2=58.233, p=2.933e-09, Kendall W=0.647; eight of nine contrasts survive
+Holm. Capacity-aware conditions remain 26.9-32.0% faster than the baseline,
+but nearest (+22.2%) and equal split (+43.2%) are slower under the asymmetric
+rates. The S1 and S2 tables and figures are archived under
+`docs/analysis/S1_prelim/` and `docs/analysis/S2_prelim/` and written into
+Chapter 4.
 

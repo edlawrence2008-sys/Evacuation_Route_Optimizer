@@ -2,7 +2,7 @@
 
 Complete S1 block of `experiments/assignment_150_v1.json`: 150 agents, 30 x 20 m,
 four exits at 1.2 persons/s, ten seeds per condition, 100/100 cells complete.
-S2 was still running when this folder was generated.
+The S2 block is archived separately under `docs/analysis/S2_prelim/`.
 
 ## Result
 

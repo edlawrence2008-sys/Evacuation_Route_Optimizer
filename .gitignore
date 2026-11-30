@@ -4,3 +4,6 @@
 .godot_broken2/
 *.tmp
 build/
+dist/
+__pycache__/
+*.pyc
