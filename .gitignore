@@ -4,3 +4,4 @@
 .godot_broken2/
 *.tmp
 build/
+dist/
