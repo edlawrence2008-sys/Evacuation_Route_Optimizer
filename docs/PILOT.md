@@ -1,5 +1,11 @@
 # 300-agent pilot
 
+> **Outcome (2026-11-30).** The 300-agent design was rejected and the reported
+> study uses 150 agents. The 200-cell S1/S2 batch is running from
+> `experiments/assignment_150_v1.json`; S1 is complete at 100/100. The sections
+> below are the chronological pilot record, so early checklists still describe
+> the 300-agent gate. See "200-cell batch (started)" for the decision.
+
 > Week 1 gate. Run on the frozen `experiment-v1` build (commit `990103b`) plus
 > the pilot harness in `tests/pilot_runner.*`. Do not change game code during
 > the pilot.
