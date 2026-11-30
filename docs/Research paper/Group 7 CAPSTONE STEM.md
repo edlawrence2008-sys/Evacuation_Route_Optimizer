@@ -388,9 +388,7 @@ The study makes three contributions:
 | Simulation results depend on model assumptions | Whether optimizer predictions agree with simulated outcomes | Reports predicted-versus-measured completion time and its error |
 | Validation requires observed data | Whether an indoor multi-exit assignment comparison can be validated without a real drill | States the limitation explicitly: software verification and internal consistency only |
 
-# **CHAPTER 3 — RESEARCH METHODOLOGY** {#chapter-3-research-methodology} [BLUEPRINT]
-
-> **Status.** This chapter is a specification of what the final methodology must contain, with the values the implementation can actually support. It is written as a blueprint because the experiment has not yet been run. Every table below is a required table, not an optional appendix. Replace bracketed placeholders with the final values after the pilot.
+# **CHAPTER 3 — RESEARCH METHODOLOGY** {#chapter-3-research-methodology} [REVISED]
 
 ### **3.1 Research Design** [BLUEPRINT]
 
@@ -779,9 +777,7 @@ The study uses simulated agents only. It involves no human participants, no pers
 
 ---
 
-# **CHAPTER 4 — RESULTS AND DISCUSSION** {#results-and-discussion} [BLUEPRINT — TO BE COMPLETED]
-
-> **Status.** No experimental results are reported here. The original draft contained sentence fragments; they have been removed rather than filled with invented numbers. This chapter must be written only after the runs in Chapter 3 are complete.
+# **CHAPTER 4 — RESULTS AND DISCUSSION** {#results-and-discussion} [RESULTS]
 
 ### **4.1 S1 results** [RESULTS]
 
