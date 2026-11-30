@@ -2,7 +2,7 @@
 
 **Group 7 — STEM Capstone**
 
-**Abstract.** {#abstract} Assigning evacuees to exits is not the same problem as finding a path to an exit. When many agents are sent to the same doorway, queueing and local congestion can make the collectively best assignment different from the individually shortest one. This study developed and evaluated a three-dimensional voxel-based evacuation simulation in the Godot engine to compare multi-exit assignment methods under one pedestrian model, one navigation layer, one objective, and one budget rule. Ten conditions were tested: an unassisted logit baseline, nearest exit, equal split, capacity-aware greedy, congestion-aware greedy, local search, Ant Colony Optimization, Particle Swarm Optimization, static minimum-cost flow, and time-expanded minimum-cost flow. A Social Force movement layer and weighted A* navigation were held constant. The primary experiment used a 150-agent, 30 x 20 m fixture with four exits in a symmetric (S1) and an asymmetric (S2) service-rate scenario, each with ten seeds. The primary outcome was measured total evacuation completion time; secondary outcomes were the individual-time distribution, exit shares, density, queue behaviour, contact-force exposure, computational cost, and the gap between the optimizer's predicted completion time and the simulator's measured outcome. In S1, every one of the nine assignment conditions reduced total time relative to the logit baseline (mean 64.05 s): reductions ranged from 18.61 s (29.1%) to 25.27 s (39.5%), Friedman chi-square(9) = 29.28, p = .00058, Kendall's W = .325, and all nine contrasts survived Holm correction. Time-expanded flow had the lowest mean (38.77 s), but its interval overlapped those of ACO, PSO, local search, and the greedy rules, so the study does not identify a single best optimizer. The optimizer under-predicted measured completion by 4.39-11.12 s, and prediction accuracy did not track measured benefit. The 300-agent design did not complete and was replaced by the validated 150-agent design; S3 and S4 were omitted. The study is simulation-only and does not claim real-building validity. Its contribution is a controlled comparison protocol and a paired predicted-versus-measured analysis that shows whether a method that lowers its own estimated cost also improves the simulated evacuation.
+**Abstract.** {#abstract} Assigning evacuees to exits is not the same problem as finding a path to an exit. When many agents are sent to the same doorway, queueing and local congestion can make the collectively best assignment different from the individually shortest one. This study developed and evaluated a three-dimensional voxel-based evacuation simulation in the Godot engine to compare multi-exit assignment methods under one pedestrian model, one navigation layer, one objective, and one budget rule. Ten conditions were tested: an unassisted logit baseline, nearest exit, equal split, capacity-aware greedy, congestion-aware greedy, local search, Ant Colony Optimization, Particle Swarm Optimization, static minimum-cost flow, and time-expanded minimum-cost flow. A Social Force movement layer and weighted A* navigation were held constant. The primary experiment used a 150-agent, 30 x 20 m fixture with four exits in a symmetric (S1) and an asymmetric (S2) service-rate scenario, each with ten seeds. The primary outcome was measured total evacuation completion time; secondary outcomes were the individual-time distribution, exit shares, density, queue behaviour, contact-force exposure, computational cost, and the gap between the optimizer's predicted completion time and the simulator's measured outcome. In S1, every one of the nine assignment conditions reduced total time relative to the logit baseline (mean 64.05 s): reductions ranged from 18.61 s (29.1%) to 25.27 s (39.5%), Friedman chi-square(9) = 29.28, p = .00058, Kendall's W = .325, and all nine contrasts survived Holm correction. Time-expanded flow had the lowest mean (38.77 s), but its interval overlapped those of ACO, PSO, local search, and the greedy rules, so the study does not identify a single best optimizer. In S2, with rates of 1.6/1.1/0.7/0.4 persons/s, eight of the nine contrasts survived Holm correction: the capacity-aware and search conditions remained 26.9-32.0% faster than the baseline, while equal split was 43.2% slower and nearest was 22.2% slower (nearest not significant after correction). The best mean changed from time-expanded flow in S1 (38.77 s) to greedy capacity in S2 (52.51 s), so no single optimizer was best in both blocks. The optimizer under-predicted measured completion by 4.39-11.12 s in S1 and 12.87-18.56 s in S2. The 300-agent design did not complete and was replaced by the validated 150-agent design; S3 and S4 were omitted. The study is simulation-only and does not claim real-building validity. Its contribution is a controlled comparison protocol and a paired predicted-versus-measured analysis that shows whether a method that lowers its own estimated cost also improves the simulated evacuation.
 
 **Keywords:** evacuation simulation, multi-exit assignment, agent-based modelling, social force model, congestion-aware optimisation, predicted-versus-measured performance
 
@@ -877,98 +877,198 @@ C0 has no solver, so it has no prediction row. Bias is `measured - predicted fro
 
 **Figure 4.7.** S1 convergence of the budgeted search conditions.
 
-### **4.3 Summary of Key Findings** [BLUEPRINT]
+### **4.2 S2 results** [RESULTS]
 
-The final chapter must contain, at minimum:
+> **Scope.** 150 agents, 30 x 20 m fixture, four exits at 1.6 / 1.1 / 0.7 / 0.4 persons/s, ten seeds, 150/150 evacuated in every cell. S2 uses the same pedestrian model, navigation layer, objective, seed list and budget as S1; only the service rates change. Source tables and figures: `docs/analysis/S2_prelim/`.
 
-**Table 9. Descriptive outcomes by condition and scenario**
+**Table 9b. S2 descriptive outcomes (complete cells, n = 10 per condition)**
 
-| Condition | n runs | Complete / incomplete | Total time mean (SD) | Median [IQR] | P95 | Average time | Peak density | Peak contact | Mean queue wait | Solver time | Prediction error |
-|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| C0 Logit baseline | | | | | | | | | | | — |
-| C1 Nearest | | | | | | | | | | | |
-| C2 Equal split | | | | | | | | | | | |
-| C3 Greedy capacity | | | | | | | | | | | |
-| C4 Greedy congestion | | | | | | | | | | | |
-| C5 Local search | | | | | | | | | | | |
-| C6 ACO | | | | | | | | | | | |
-| C7 PSO | | | | | | | | | | | |
-| C8 Static flow | | | | | | | | | | | |
-| C9 Time-expanded flow | | | | | | | | | | | |
+| Condition | Mean total (s) | SD | Median (s) | IQR (s) | P95 (s) | CV |
+|---|---:|---:|---:|---|---:|---:|
+| C0 Logit baseline | 77.25 | 12.27 | 75.68 | 67.40-85.20 | 99.37 | 0.159 |
+| C1 Nearest | 94.39 | 17.77 | 94.05 | 89.50-109.57 | 118.87 | 0.188 |
+| C2 Equal split | 110.60 | 31.29 | 98.05 | 95.93-100.67 | 176.40 | 0.283 |
+| C3 Greedy capacity | 52.51 | 5.06 | 52.20 | 48.80-56.83 | 60.57 | 0.096 |
+| C4 Greedy congestion | 54.97 | 9.85 | 53.73 | 47.10-62.67 | 75.07 | 0.179 |
+| C5 Local search | 53.12 | 7.30 | 52.03 | 47.67-54.47 | 71.43 | 0.138 |
+| C6 ACO | 52.55 | 7.14 | 49.78 | 46.80-59.80 | 64.53 | 0.136 |
+| C7 PSO | 55.18 | 5.73 | 54.17 | 50.13-56.53 | 65.53 | 0.104 |
+| C8 Static flow | 56.50 | 8.21 | 53.45 | 50.57-64.43 | 70.60 | 0.145 |
+| C9 Time-expanded flow | 55.86 | 7.60 | 55.57 | 48.53-64.30 | 66.47 | 0.136 |
 
-**Table 10. Primary inferential result**
+**Table 10b. S2 primary inferential result**
 
-| Comparison | Test | Statistic | df | p | Effect size | Decision on H₀ |
-|---|---|---|---|---|---|---|
-| S1: ten conditions, total time | Friedman or repeated-measures ANOVA | | | | | |
-| S2: ten conditions, total time | Friedman or repeated-measures ANOVA | | | | | |
+| Comparison | Test | Statistic | df | p | Effect size | Decision |
+|---|---|---:|---:|---:|---|---|
+| S2: ten conditions, total time | Friedman | chi2 = 58.233 | 9 | 2.933e-09 | Kendall W = 0.647 | Reject H0 |
 
-**Table 11. Pre-specified post-hoc differences from C0**
+The S2 between-seed variance is larger than in S1. The minimum detectable difference for the nine C0 contrasts ranges from **10.7 s** (PSO) to **33.2 s** (equal split), and the observed nearest-exit difference (17.14 s) is below its 24.2 s MDE. This is why the nearest contrast does not survive Holm correction even though its raw difference is large.
 
-| Condition | Mean difference (s) | % difference | 95% CI | Adjusted p | Effect size |
+**Table 11b. S2 pre-specified contrasts against C0**
+
+| Condition | Mean difference (s) | % difference | 95% CI | Holm p | Effect size (d) |
 |---|---:|---:|---|---:|---:|
-| C1–C9 versus C0 | | | | | |
+| C5 Local search | -24.13 | -31.24 | -30.56 to -17.40 | 0.0006423 | -2.179 |
+| C7 PSO | -22.07 | -28.57 | -28.55 to -15.81 | 0.0009101 | -2.050 |
+| C9 Time-expanded flow | -21.39 | -27.69 | -28.51 to -15.17 | 0.001519 | -1.880 |
+| C3 Greedy capacity | -24.74 | -32.03 | -32.75 to -16.55 | 0.001906 | -1.783 |
+| C6 ACO | -24.70 | -31.97 | -33.56 to -15.58 | 0.002986 | -1.631 |
+| C2 Equal split | +33.35 | +43.18 | 17.04 to 57.35 | 0.007812 | +1.000 |
+| C8 Static flow | -20.75 | -26.87 | -30.41 to -11.06 | 0.00945 | -1.262 |
+| C4 Greedy congestion | -22.28 | -28.85 | -29.78 to -11.71 | 0.00945 | -0.964 |
+| C1 Nearest | +17.14 | +22.19 | 2.13 to 30.76 | 0.05278 | +0.705 |
 
-The full 45-pairwise set is reported separately as exploratory. It is not used for confirmatory claims.
+Eight of the nine contrasts survive Holm correction. Equal split is significantly **worse** than the baseline; nearest is descriptively worse but not significant after correction.
 
-**Table 12. Prediction error by condition and scenario**
+**Table 12b. S2 predicted-versus-measured error (optimized conditions)**
 
-| Scenario | Condition | n | Predicted completion (s) | Measured total (s) | Bias (s) | MAE (s) | RMSE (s) | MAPE (%) | Correlation |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| | | | | | | | | | |
+| Condition | Predicted mean (s) | Measured mean (s) | Bias (s) | MAE (s) | RMSE (s) | MAPE (%) | Pearson | Spearman |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| C1 Nearest | 75.83 | 94.39 | 18.56 | 18.56 | 22.99 | 18.34 | 0.599 | 0.358 |
+| C2 Equal split | 92.08 | 110.60 | 18.53 | 20.05 | 34.98 | 13.95 | 0.037 | -0.139 |
+| C3 Greedy capacity | 39.63 | 52.51 | 12.87 | 12.87 | 13.70 | 23.90 | 0.339 | 0.236 |
+| C4 Greedy congestion | 42.01 | 54.97 | 12.96 | 12.96 | 15.86 | 21.60 | 0.208 | 0.273 |
+| C5 Local search | 39.55 | 53.12 | 13.57 | 13.57 | 15.26 | 24.47 | -0.041 | -0.055 |
+| C6 ACO | 39.67 | 52.55 | 12.88 | 12.88 | 14.64 | 23.30 | -0.348 | -0.370 |
+| C7 PSO | 39.70 | 55.18 | 15.49 | 15.49 | 16.43 | 27.40 | -0.108 | 0.079 |
+| C8 Static flow | 41.72 | 56.50 | 14.78 | 14.78 | 16.56 | 24.91 | 0.292 | 0.152 |
+| C9 Time-expanded flow | 42.11 | 55.86 | 13.75 | 13.75 | 15.19 | 23.56 | 0.562 | 0.442 |
 
-**Table 13. Coverage and solve count (optional re-solve study; omitted)**
+C0 has no solver and no prediction row. Bias is `measured - predicted from run start`; positive values mean the optimizer under-predicted the completion time.
 
-| Scenario | Condition | Assigned fraction | Adopted | Logit fallback | Commitment skipped | Hysteresis held | Solves | First / last assignment (s) |
+![S2 total time by condition](../analysis/S2_prelim/figures/box_total_S2_asymmetric.png)
+
+**Figure 4.8.** S2 total evacuation time by condition (complete runs, ten seeds). Capacity-aware and search conditions cluster near 52-55 s; nearest and equal split sit above the baseline.
+
+![S2 arrival curves](../analysis/S2_prelim/figures/arrival_S2_asymmetric.png)
+
+**Figure 4.9.** S2 arrival / survival curves. The capacity-aware conditions empty the fixture earlier; the equal-split curve has a long tail.
+
+![S2 exit shares](../analysis/S2_prelim/figures/exit_shares_S2_asymmetric.png)
+
+**Figure 4.10.** S2 exit shares. Capacity-aware conditions send about 40% of the crowd to the 1.6 persons/s exit and about 11% to the 0.4 persons/s exit; nearest and equal split do not track the service rates.
+
+![S2 density](../analysis/S2_prelim/figures/density_S2_asymmetric.png)
+
+**Figure 4.11.** S2 mean local density over time.
+
+![S2 queue](../analysis/S2_prelim/figures/queue_S2_asymmetric.png)
+
+**Figure 4.12.** S2 total queued agents over time.
+
+![S2 predicted versus measured](../analysis/S2_prelim/figures/predicted_vs_measured.png)
+
+**Figure 4.13.** S2 predicted versus measured completion. The identity line is dashed; the under-prediction is larger than in S1.
+
+![S2 Bland-Altman](../analysis/S2_prelim/figures/bland_altman.png)
+
+**Figure 4.14.** S2 Bland-Altman agreement plot.
+
+![S2 convergence](../analysis/S2_prelim/figures/convergence.png)
+
+**Figure 4.15.** S2 convergence of the budgeted search conditions.
+
+**S2 findings.**
+
+- The Friedman test rejects the null of no difference: **chi2 = 58.233**, df = 9, **p = 2.933e-09**, Kendall's W = 0.647. The effect is stronger than in S1, where W = 0.325.
+- Capacity-aware assignment is clearly better than the baseline: greedy capacity **52.51 s** (-24.74 s, -32.0%), ACO **52.55 s** (-32.0%), local search **53.12 s** (-31.2%), and greedy congestion **54.97 s** (-28.9%). The four means are within 2.5 s of each other and their intervals overlap.
+- The flow models remain better than the baseline: time-expanded flow **55.86 s** (-27.7%) and static flow **56.50 s** (-26.9%). They are no longer the best mean, which is a reversal of the S1 ordering.
+- **Nearest exit and equal split fail under asymmetric capacity.** Nearest averages **94.39 s** (+17.14 s, +22.2%) and equal split **110.60 s** (+33.35 s, +43.2%). Equal split is significantly worse after Holm; nearest is descriptively worse but its Holm p is 0.0528 and its difference is below the 24.2 s MDE.
+- The failure is visible in the exit shares. Capacity-aware conditions send **39.5-41.3%** of agents to E1 (1.6 persons/s) and **11.1-11.9%** to E4 (0.4 persons/s), close to the capacity ratio. Nearest sends 29.6/25.8/24.3/19.6% and equal split 26.1/26.8/23.3/23.1%, so both overuse the slow exits.
+- Prediction bias grows with the service-rate spread: the optimizer under-predicts by **12.87-18.56 s**, compared with 4.39-11.12 s in S1. The largest biases are nearest and equal split, the two conditions whose measured outcome diverges most from the model.
+- Across-seed CV is **9.6-28.3%**. Capacity-aware greedy is again the most stable (9.6%); equal split is the least (28.3%), and nearest is 18.8%. Only capacity-aware greedy meets the pre-set 10% descriptive stability convention.
+
+### **4.3 Summary of Key Findings**
+
+The primary experiment has two blocks. S1 holds the service rate equal at 1.2 persons/s; S2 makes it asymmetric at 1.6/1.1/0.7/0.4 persons/s. Everything else is fixed: 150 agents, the same fixture, pedestrian model, navigation layer, objective, seed list and budget. The two blocks therefore test whether the assignment ranking depends on how unequally exit capacity is distributed.
+
+**Table 9. Cross-scenario total evacuation time**
+
+| Condition | S1 mean (SD) | S1 change vs C0 | S2 mean (SD) | S2 change vs C0 |
+|---|---:|---:|---:|---:|
+| C0 Logit baseline | 64.05 (9.66) | - | 77.25 (12.27) | - |
+| C1 Nearest | 43.39 (7.21) | -20.65 (-32.2%) | 94.39 (17.77) | +17.14 (+22.2%) |
+| C2 Equal split | 45.44 (7.08) | -18.61 (-29.1%) | 110.60 (31.29) | +33.35 (+43.2%) |
+| C3 Greedy capacity | 41.39 (3.96) | -22.65 (-35.4%) | 52.51 (5.06) | -24.74 (-32.0%) |
+| C4 Greedy congestion | 42.62 (7.83) | -21.43 (-33.5%) | 54.97 (9.85) | -22.28 (-28.8%) |
+| C5 Local search | 42.92 (4.98) | -21.13 (-33.0%) | 53.12 (7.30) | -24.13 (-31.2%) |
+| C6 ACO | 40.69 (4.99) | -23.36 (-36.5%) | 52.55 (7.14) | -24.70 (-32.0%) |
+| C7 PSO | 40.68 (5.43) | -23.37 (-36.5%) | 55.18 (5.73) | -22.07 (-28.6%) |
+| C8 Static flow | 41.66 (5.44) | -22.39 (-35.0%) | 56.50 (8.21) | -20.75 (-26.9%) |
+| C9 Time-expanded flow | 38.77 (3.87) | -25.27 (-39.5%) | 55.86 (7.60) | -21.39 (-27.7%) |
+
+**Table 10. Primary inferential results**
+
+| Comparison | Test | Statistic | df | p | Effect size | Decision |
+|---|---|---:|---:|---:|---|---|
+| S1: ten conditions, total time | Friedman | chi2 = 29.280 | 9 | 0.000581 | Kendall W = 0.325 | Reject H0 |
+| S2: ten conditions, total time | Friedman | chi2 = 58.233 | 9 | 2.933e-09 | Kendall W = 0.647 | Reject H0 |
+
+**Table 13. Coverage and solve count (single-solve S1/S2)**
+
+| Scenario | Condition set | Assigned fraction | Adopted | Logit fallback | Commitment skipped | Hysteresis held | Solves | First / last assignment (s) |
 |---|---|---:|---:|---:|---:|---:|---:|---|
+| S1 | C1-C9 | 0.873 | 0.0 | 14.6 | 0.0 | 0.0 | 1 | 0.24 / 37-41 |
+| S2 | C1-C9 | 0.873 | 0.0 | 14.6 | 0.0 | 0.0 | 1 | 0.25 / 48-110 |
+| S1/S2 | C0 | 0.000 | 0.0 | - | 0.0 | 0.0 | 0 | no assignment |
 
-**Figures required.** Box or violin plots of total time by condition; survival/arrival curves; exit-share stacked bars; density and queue time series; predicted-versus-measured scatter with the identity line; Bland–Altman plot; convergence curves for local search, ACO, and PSO; screenshots of the assignment overlay from the live simulation, the Demo Player, and the Demo Comparer.
+The coverage block is nearly identical across conditions because cohort construction and the fallback rule are condition-independent. The optimizer assigned about 131 of 150 agents per run; 14-15 used the logit fallback and 2-6 produced no assignment event. In a single-solve run the hysteresis and re-solve counters are necessarily zero.
+
+**Cross-scenario findings.**
+
+- **Capacity-aware assignment is robust.** C3 greedy capacity, C6 ACO, C5 local search and C4 greedy congestion beat the baseline in both blocks, by 28.8-36.5%. C3 and C6 are the most consistent: C3 improves by 35.4% in S1 and 32.0% in S2; C6 by 36.5% and 32.0%.
+- **The simple rules are not robust.** Nearest is 32.2% faster than the baseline in S1 but 22.2% slower in S2; equal split is 29.1% faster in S1 but 43.2% slower in S2. This is the clearest interaction in the study. Distance-only and count-only rules work when every door is equally fast; when capacity is unequal, they send too many agents to slow exits and can do worse than unassisted logit behaviour.
+- **The flow models are robust but no longer best.** Time-expanded flow is the best mean in S1 (38.77 s, -39.5%) but fourth in S2 (55.86 s, -27.7%); static flow shows the same pattern. They remain better than the baseline in both blocks, at a much lower solver time than the budgeted search conditions.
+- **There is no single best optimizer.** The best mean is time-expanded flow in S1 and greedy capacity in S2. Within each block the top intervals overlap, and the between-block ranking changes. The defensible claim is that capacity-aware assignment is better than the behavioural baseline, not that one algorithm family is universally best.
+- **Statistical strength differs by block.** All nine S1 contrasts survive Holm correction. In S2, eight of nine do; nearest is not significant after correction (Holm p = 0.0528) and its observed difference is below its 24.2 s MDE. The S2 block has larger between-seed variance, so its MDE is 10.7-33.2 s rather than S1's 7.04 s.
+- **Prediction error grows with capacity asymmetry.** The optimizer under-predicts by 4.39-11.12 s in S1 and 12.87-18.56 s in S2. The largest S2 biases are nearest (18.56 s) and equal split (18.53 s), the conditions whose measured outcome diverges most from the model. A method can look acceptable on its own predicted cost while producing a poor measured evacuation.
+- **Contact and stability are secondary and descriptive.** Capacity-aware greedy is the only condition below the 10% CV convention in both blocks (9.6% in each); equal split is the least stable in S2 (28.3%). Contact force remains sparse and condition-dependent and is not used as a safety ranking.
 
 ### **4.4 Discussion and Interpretation of Results** [RESULTS]
 
-**1. Assignment versus the behavioural baseline.** Every optimized condition reduced measured total evacuation time relative to the logit control, by **18.61 s (29.1%) to 25.27 s (39.5%)**. The reductions are several times the 7.04 s minimum detectable difference and all nine survive Holm correction. The baseline is not an artificially weak control: its final exit shares are close to balanced (26.3/23.7/22.9/26.5%), so the gap is not produced by sending the baseline to one overloaded door. The baseline chooses on distance and local density and does not internalise the finite admission rate; the optimized conditions do. In this fixture, the value of assignment is therefore mainly the timing and queue discipline it imposes, not a dramatic redistribution of final exit counts.
+**1. Assignment versus the behavioural baseline.** In S1, every optimized condition reduced measured total time relative to the logit control, by 18.61 s (29.1%) to 25.27 s (39.5%). In S2, the same is true only for the capacity-aware and search conditions, which reduce total time by 20.75-24.74 s (26.9-32.0%); the two simple controls become slower than the baseline. The combined result is narrower than "assignment always helps": assignment helps when the rule pricing the exits matches the capacity structure of the fixture. The baseline is not an artificially weak control. Its final exit shares track capacity reasonably well in S2 (36.9/28.3/20.0/14.1%), so the capacity-aware gain comes from assigning earlier and more decisively, not from the baseline ignoring capacity completely.
 
-**2. Distance-only, count-balanced, capacity-aware, and congestion-aware rules.** Nearest exit averaged **43.39 s**, equal split **45.44 s**, capacity-aware greedy **41.39 s**, and congestion-aware greedy **42.62 s**. The ordering favours capacity awareness and disfavours naive count balancing, but the confidence intervals overlap, so the 1-2 s differences among these simple rules are not resolved at ten seeds. Two descriptive patterns are still informative. Equal split is the weakest optimized condition even though it balances headcounts, which shows that equal counts are not equal load when service rates and approaches differ. Nearest has the highest average queue wait (**3.08 s**) and peak queue (**9.47 agents**), which is what a distance-only rule should produce: it ignores the queue it creates. The S2 scenario widens the service-rate spread to 1.6/1.1/0.7/0.4 persons/s, so count balancing should be even less defensible there.
+**2. The capacity interaction is the main finding.** Nearest exit and equal split reverse sign between the two blocks. Nearest is 32.2% faster than the baseline in S1 but 22.2% slower in S2; equal split is 29.1% faster in S1 but 43.2% slower in S2. The exit shares explain the reversal. In S2, capacity-aware conditions send 39.5-41.3% of agents to the 1.6 persons/s exit and 11.1-11.9% to the 0.4 persons/s exit, close to the capacity ratio. Nearest sends 29.6/25.8/24.3/19.6% and equal split 26.1/26.8/23.3/23.1%, so both overuse the slow exits. When every door is equally fast, shortest distance is a reasonable proxy; when the rates differ by a factor of four, it is not. This is a direct, measured demonstration of why the assignment problem cannot be reduced to distance or to headcount.
 
-**3. Local search, ACO, and PSO at the same budget.** Local search averaged **42.92 s**, ACO **40.69 s**, and PSO **40.68 s**. The metaheuristics are about 2.2 s faster than the standalone local search, but the intervals overlap and the difference is not statistically separated. The convergence records explain why the comparison is not a clean test of exploration: both ACO and PSO are seeded by a local search from the congestion-aware greedy assignment, and much of the cost reduction is already present before the metaheuristic phase. ACO and PSO also used most of the 2000 ms budget (**1737 ms** and **2016 ms** mean solver time), while the standalone local search used about **1006 ms**. The defensible statement is that these hybrid configurations perform similarly; the study does not show that ant-colony or swarm exploration adds value beyond the shared seed.
+**3. Capacity-aware rules and search methods.** The capacity-aware family is the robust group. Greedy capacity averages 41.39 s in S1 and 52.51 s in S2; ACO 40.69 s and 52.55 s; local search 42.92 s and 53.12 s; greedy congestion 42.62 s and 54.97 s. Within each block their intervals overlap, so the study does not separate them. The hybrid structure matters for interpretation: ACO and PSO are seeded by a local search from the congestion-aware greedy assignment, and much of the cost reduction is present before the metaheuristic phase. ACO and PSO used 1730-2025 ms of the 2000 ms budget, while greedy capacity used about 150 ms and local search about 1000-1040 ms. In S2, PSO (55.18 s) is slower than greedy capacity (52.51 s) and ACO (52.55 s) despite using the full budget, so the extra search is not buying a measured gain.
 
-**4. Network-flow relaxations.** Static flow averaged **41.66 s** and time-expanded flow **38.77 s**, the lowest mean in S1. Time-expanded flow is 1.9-2.9 s faster than ACO/PSO in the mean, but the intervals overlap. The interesting result is computational: the flow conditions solved in **75 ms** (static) and **137 ms** (time-expanded), far below the 2 s search budget, while remaining competitive. Splitting and rounding a relaxed flow solution did not prevent a good measured outcome at this scale. This is a useful engineering finding: a 75-137 ms network model bought performance comparable to a 1-2 s metaheuristic search on a 150-agent, four-exit instance.
+**4. Network-flow relaxations.** The flow models are the clearest example of a ranking that depends on the scenario. Time-expanded flow is the best mean in S1 (38.77 s, -39.5%) but fourth in S2 (55.86 s, -27.7%); static flow moves from 41.66 s to 56.50 s. Both remain better than the baseline in both blocks. They also solve in 101-261 ms, far below the 2 s search budget. Splitting and rounding a relaxed flow solution therefore did not prevent a competitive measured outcome; what changed between blocks is how much the rounding and the time bins could exploit the unequal service rates. The engineering reading is that a fast network model is a strong baseline for the assignment layer, not that it dominates every scenario.
 
-**5. Predicted versus measured completion.** The optimizer under-predicted measured completion in every optimized condition, with a bias of **+4.39 s to +11.12 s**. Prediction accuracy did not identify the best measured condition. Nearest was the best calibrated (bias 4.39 s) but one of the slower conditions; local search had the largest bias (11.12 s); time-expanded flow was the best calibrated among the search and flow methods (5.57 s) and also had the lowest measured mean. Across the nine optimized conditions, the correlation between measured benefit and absolute bias was weak and not significant (Pearson *r* = -0.36, *p* = .34), and the rank correlation between predicted and measured means was moderate but not significant (*r<sub>s</sub>* = 0.52, *p* = .15). A method can lower its own objective without lowering measured time by the same amount; the optimizer's cost must therefore be reported as a plan estimate, not as the result.
+**5. Predicted versus measured completion.** The optimizer under-predicted measured completion in every optimized condition: by 4.39-11.12 s in S1 and 12.87-18.56 s in S2. The larger S2 bias is expected because the model's queue and travel estimates are squeezed harder when one exit is four times slower than another. Prediction accuracy behaves differently across blocks. In S1 the rank correlation between predicted and measured means is weak (*r<sub>s</sub>* = 0.52, *p* = .15); in S2 it is strong (*r<sub>s</sub>* = 0.87, *p* = .0025; Pearson *r* = 0.999) because the model correctly anticipates that nearest and equal split will be much slower. The model ranks the direction under asymmetric capacity but still under-predicts the magnitude. In S2 the correlation between measured benefit and absolute bias is strong (*r* = 0.92, *p* = .0004): the conditions that do worst are also the ones the model under-predicts most. In S1 that relation is weak (*r* = -0.36, *p* = .34). With nine conditions these correlations are descriptive, but the contrast is consistent with the exit-share evidence.
 
-**6. Density, queue behaviour, and contact exposure.** Peak local density ranged from **1.72 to 2.32 persons/m²** and time-weighted mean density from **0.33 to 0.61 persons/m²**. Nearest had the highest mean density (0.61) and the longest queues, while ACO had the lowest mean density (0.33). Average exit wait ranged from **1.5 s** (baseline) to **3.1 s** (nearest), and maximum wait from **4.6 s** to **6.8 s**; assignment changes where and when the queue forms, not whether a queue exists. Contact force was sparse and condition-dependent: the baseline peaked at about **1.99 kN**, time-expanded flow at **1.70 kN**, and nearest recorded **no contact samples in any of the ten seeds** despite its queues. Time-expanded flow was the fastest condition but also had one of the higher contact peaks, so lower total time did not imply lower contact exposure. These are simulation diagnostics, not safety rankings, and they are reported descriptively.
+**6. Density, queue behaviour, and contact exposure.** In S1, peak local density ranges from 1.72 to 2.32 persons/m² and mean density from 0.33 to 0.61; nearest has the highest mean density and the longest queues. In S2 the pattern is sharper: nearest and equal split have mean densities of 0.573 and 0.547 persons/m², against 0.38-0.44 for the capacity-aware conditions. Maximum exit wait is 17.1 s for the baseline, 18.2 s for nearest and 18.5 s for equal split, but 10.2-13.9 s for the capacity-aware conditions: capacity-aware assignment does not eliminate queueing, but it shortens the worst wait. Contact force remains sparse and condition-dependent (baseline about 2.11 kN, nearest 0.24 kN, capacity-aware 0.56-1.92 kN). Lower total time did not imply lower contact exposure, and nearest's low contact count did not make it a good assignment. These are simulation diagnostics, not safety rankings.
 
-**7. Scale replication.** The S3 scale scenario was dropped after the 300-agent density pilot failed to complete. No claim is made about 600-agent behaviour, late-spawn coverage, or whether the ordering survives at a larger population. This is a scope decision, reported as an omission rather than as a null result.
+**7. Scale replication.** The S3 scale scenario was dropped after the 300-agent density pilot failed to complete. No claim is made about 600-agent behaviour, late-spawn coverage, or whether the ranking survives at a larger population. This is a scope decision, reported as an omission rather than as a null result.
 
 **8. Re-solving after disruption.** The S4 disruption scenario was dropped with S3. No claim is made about whether continuous re-solving reduces the effect of a disabled exit, or whether assignment churn increases. The study reports only the single-solve policy.
 
-**9. What is statistically supported.** The Friedman test rejects the null of no difference among the ten conditions in S1, and all nine pre-specified C0 contrasts survive Holm correction. The 45 pairwise comparisons are exploratory and are not used for confirmatory claims. Because the confidence intervals of the optimized conditions overlap, the supported claim is that **global assignment outperforms the behavioural baseline in this fixture**, not that time-expanded flow or any other single method is the best assignment method in general. The ordering within the optimized group is a descriptive result that a larger seed set could resolve.
+**9. What is statistically supported.** Both Friedman tests reject the null of no difference: S1 chi-square(9) = 29.280, p = .000581, W = 0.325; S2 chi-square(9) = 58.233, p = 2.9e-09, W = 0.647. All nine S1 contrasts survive Holm correction. In S2, eight of nine do; nearest is not significant after correction (Holm p = .0528) and its 17.14 s difference is below its 24.2 s MDE. Because the optimized conditions' confidence intervals overlap within each block, and because the best condition changes between blocks, the supported claim is that **capacity-aware assignment outperforms the behavioural baseline**, not that a particular algorithm is best. The 45 pairwise comparisons remain exploratory.
 
-**10. Prediction error and measured benefit.** The aligned error is positive and variable, and it does not track measured benefit. This is exactly the failure mode the predicted-versus-measured analysis was designed to expose: optimizing an internal cost model can improve the model's score while leaving part of the measured gain unexplained. Reporting both quantities, rather than ranking methods by their own objective, is the main methodological recommendation that follows from S1.
+**10. Prediction error and measured benefit.** The S1 and S2 results point in different directions on this question, and both are reported. In S1 the optimizer's error does not track measured benefit: nearest is the best calibrated condition but not the fastest, and time-expanded flow is both the fastest and reasonably calibrated. In S2 the model ranks the conditions correctly but under-predicts the slow ones most, so the error is largest exactly where the assignment is worst. This is the failure mode the predicted-versus-measured analysis was designed to expose: a method can look acceptable on its own predicted cost while producing a poor measured evacuation, and the gap can grow when the environment is more unequal.
 
-**11. Single-solve enforcement.** In S1, `solver_solves` is exactly 1 for every C1-C9 run and 0 for every C0 run. The first assignment is applied at about **0.24 s** of simulation time, before meaningful movement, and no periodic or triggered re-solve occurs. Coverage is partial: the optimizer assigned **125-136 of 150 agents** (mean 131), **8-19** used the logit fallback, and 2-6 produced no assignment event, which can happen when the assigned exit matches the initial target. Route changes are generally fewer in the optimized conditions (about 670-800 per run, except nearest at about 1162) than in the baseline (about 1007), and route switches fall from about 38 to 11-14. The treatment is therefore the first assignment for about 87% of the crowd, not a sequence of reassignments.
+**11. Single-solve enforcement and coverage.** In both blocks, `solver_solves` is exactly 1 for every C1-C9 run and 0 for every C0 run. The first assignment is applied at about 0.24-0.26 s of simulation time, before meaningful movement, and no periodic or triggered re-solve occurs. Coverage is partial: the optimizer assigned 125-136 of 150 agents (mean 131, 87.3%), 8-19 used the logit fallback, and 2-6 produced no assignment event. Route changes are generally lower in the optimized conditions (about 900-1060 in S2 and 670-800 in S1, except nearest), and route switches fall from about 38 in the S1 baseline and 68 in the S2 baseline to 11-17. The treatment is therefore the first assignment for about 87% of the crowd, not a sequence of reassignments.
 
-**12. Scope of the interpretation.** The results are conditional on one simulator, one fixture family, one objective preset, 150 agents, ten seeds, and modelled exit rates. They do not establish real-building validity, route-level optimization, hazard-aware behaviour, or a general ranking of algorithm families. Within those limits, the S1 comparison is internally consistent: the assignment conditions differ from the baseline, the direction is stable across seeds, and the predicted-versus-measured gap is large enough to matter for how such optimizers should be reported.
+**12. Scope of the interpretation.** The results are conditional on one simulator, one fixture family, one objective preset, 150 agents, ten seeds, and modelled exit rates. They do not establish real-building validity, route-level optimization, hazard-aware behaviour, or a general ranking of algorithm families. Within those limits, the two-block comparison is internally consistent and identifies a specific, useful interaction: capacity-aware assignment is robust to unequal service rates, while distance-only and count-only assignment is not.
 
 ### **4.5 Limitations of the Results** [RESULTS]
 
 The limitations below are properties of the design, not caveats added after the results were seen.
 
 1. **One fixture and one population density.** S1 and S2 use a single 30 x 20 m voxel fixture with four exits and 150 agents (0.25 persons/m²). The 300-agent cell (0.5 persons/m²) did not complete: agents remained above the exit triggers at the 300 s horizon. The reported design therefore cannot describe behaviour at the higher density, and it does not cover a second map family, corridor geometry, stairs, or a real building. The 150-agent result is a controlled comparison, not a capacity claim for the fixture.
-2. **Ten seeds and a descriptive minimum detectable difference.** Each condition has ten runs. For a paired contrast at α = .05 and power = .80, the minimum detectable difference is approximately **7.04 s**, and the smallest attainable exact two-sided Wilcoxon p for ten pairs is **0.00195**. The nine-test family threshold is attainable, but the 45-pairwise set is not; pairwise results beyond the nine C0 contrasts are exploratory. A non-significant difference is reported as inconclusive, not as evidence of equivalence.
+2. **Ten seeds and a descriptive minimum detectable difference.** Each condition has ten runs. For a paired contrast at α = .05 and power = .80, the minimum detectable difference is approximately **7.04 s** in S1 and **10.7-33.2 s** in S2, where between-seed variance is larger. The smallest attainable exact two-sided Wilcoxon p for ten pairs is **0.00195**. The nine-test family threshold is attainable, but the 45-pairwise set is not; pairwise results beyond the nine C0 contrasts are exploratory. The nearest contrast in S2 illustrates the consequence: its 17.14 s difference is larger than the S1 MDE but below its own 24.2 s MDE, and it does not survive Holm correction. A non-significant difference is reported as inconclusive, not as evidence of equivalence.
 3. **No same-seed repeat block and no budget sensitivity block.** The study did not run the planned same-seed repeats or the 250 ms budget check. It therefore cannot separate scheduling variance from seed variance, and it cannot show how sensitive C5-C7 are to the solver budget. The across-seed coefficient of variation is reported instead, but it mixes both sources.
 4. **C0 is a behavioural baseline, not a fixed rule.** The logit control includes choice noise, so its across-seed variance is not directly comparable to a deterministic assignment. C0 is reported separately for this reason. The comparison answers whether assignment methods beat this baseline in this simulator; it does not estimate a human population's exit-choice distribution.
 5. **The movement and capacity models are not calibrated to a building.** The Social Force constants are taken from the literature and engineering choices, and the exit service rates are modelled constraints rather than measured door flows. No drill, video, or door-flow calibration was performed. Contact force is a diagnostic of the model, not an injury prediction. Hazard coupling (fire, smoke, gas) is absent from both the simulator experiment and the objective.
-6. **The decision space is exits only, and coverage is partial.** The optimizer assigns agents or cohorts to exits; it does not choose corridors, waypoints, signage, or routes. Navigation is held constant as weighted A*. In S1, the assignment covered about **87% of agents** (125-136 of 150); 8-19 used the logit fallback and 2-6 produced no assignment event. The cohort grid is 4 m with a cap of 60, and the search budget is 2000 ms; a different granularity or budget could change the ranking. Each algorithm family is represented by one implementation with fixed hyperparameters, so the study compares these configurations, not every possible variant.
-7. **The predicted outcome is a plan estimate.** In S1 the optimizer under-predicted measured completion by **4.4-11.1 s**, depending on condition. The prediction error combines solve-time estimation and pre-movement timing, and it is reported rather than treated as measurement error to be removed. Prediction accuracy did not track measured benefit, so the optimizer's own cost cannot be used as a substitute for the measured result.
+6. **The decision space is exits only, and coverage is partial.** The optimizer assigns agents or cohorts to exits; it does not choose corridors, waypoints, signage, or routes. Navigation is held constant as weighted A*. In both blocks the assignment covered about **87% of agents** (125-136 of 150); 8-19 used the logit fallback and 2-6 produced no assignment event. The cohort grid is 4 m with a cap of 60, and the search budget is 2000 ms; a different granularity or budget could change the ranking. Each algorithm family is represented by one implementation with fixed hyperparameters, so the study compares these configurations, not every possible variant.
+7. **The predicted outcome is a plan estimate.** The optimizer under-predicted measured completion by **4.4-11.1 s** in S1 and **12.9-18.6 s** in S2, depending on condition. The prediction error combines solve-time estimation and pre-movement timing, and it is reported rather than treated as measurement error to be removed. In S1 prediction accuracy did not track measured benefit; in S2 it ranked the conditions correctly but under-predicted the slow ones most. The optimizer's own cost therefore cannot be used as a substitute for the measured result in either block.
 8. **Computational times are hardware-dependent.** Solver and pipeline times were recorded on one machine and are not portable across hardware. The 2000 ms budget makes the search conditions sensitive to wall-clock speed; the reported effort is the actual effort on this machine, not a hardware-independent guarantee.
-9. **S2 is a replication within the same simulator.** S2 changes the exit service rates but keeps the fixture, pedestrian model, navigation layer, objective, seeds, and budget. Agreement between S1 and S2 supports internal consistency; it does not establish external validity. S3 (scale) and S4 (disruption) were dropped, so no claim is made about late-spawn coverage or re-solving after an exit failure.
+9. **S2 is a capacity manipulation, not an independent replication.** S2 changes the exit service rates but keeps the fixture, pedestrian model, navigation layer, objective, seeds, and budget. The sign reversal of nearest and equal split supports a capacity-interaction interpretation, but two capacity configurations cannot establish a dose-response law. Agreement between the capacity-aware results in S1 and S2 supports internal consistency; it does not establish external validity. S3 (scale) and S4 (disruption) were dropped, so no claim is made about late-spawn coverage or re-solving after an exit failure.
 
 ---
 
 # **CHAPTER 5 — RECOMMENDATIONS** {#recommendations}
 
-The recommendations below follow from the completed S1 comparison, the reviewed literature, and the implemented system. They are stated as design and reporting guidance, not as general laws: each is tied to the evidence in Chapter 4 and to the scope limits in Section 4.3.
+The recommendations below follow from the completed S1 and S2 comparison, the reviewed literature, and the implemented system. They are stated as design and reporting guidance, not as general laws: each is tied to the evidence in Chapter 4 and to the scope limits in Section 4.5.
 
 1. **Report assignment methods as a family, not a winner.** Compare baselines, greedy, local search, metaheuristics, and flow models under the same objective; use a common wall-clock limit for budgeted methods and report actual effort. Do not report a metaheuristic against only a nearest-exit baseline.
 2. **Report hybrids honestly.** If ACO or PSO is used, report the seed cost and the final cost separately, and state that the seed supplies part of the result.
@@ -987,24 +1087,28 @@ The recommendations below follow from the completed S1 comparison, the reviewed 
 
 | Recommendation | S1 evidence | Status |
 |---|---|---|
-| 1. Report assignment methods as a family, not a winner | All nine conditions beat C0; time-expanded flow is fastest but the CIs overlap; no single winner is defensible | Supported |
-| 2. Report hybrids honestly | ACO/PSO are not better than capacity greedy or local search in S1; convergence files show the shared seed supplies much of the gain | Supported; report seed cost |
+| 1. Report assignment methods as a family, not a winner | S1 best mean is time-expanded flow, S2 best is greedy capacity; intervals overlap within each block and the ranking changes between blocks | Supported |
+| 2. Report hybrids honestly | ACO/PSO are seeded by local search; in S2 PSO uses the full budget but is slower than greedy capacity and ACO | Supported; report seed cost |
 | 3. Keep exact and local references | Local search is the practical reference at 150 agents; exhaustive remains small-instance only | Supported |
-| 4. Treat predicted cost as a plan estimate | Bias is +4.4 to +11.1 s; the optimizer under-predicts measured time | Supported |
-| 5. Configure exits deliberately | Finite 1.2 persons/s exits produce the baseline/optimized difference; zero-rate would remove the queue signal | Supported |
+| 4. Treat predicted cost as a plan estimate | Bias is +4.4 to +11.1 s in S1 and +12.9 to +18.6 s in S2; the optimizer under-predicts measured time | Supported |
+| 5. Configure exits deliberately | Under equal rates the optimized conditions win; under unequal rates nearest and equal split are slower than the baseline | Supported |
 | 6. Extend the decision space only with evidence | The study remains exit-only; no route-level claim | Supported |
 | 7. Add hazard coupling after the loop is validated | Gas/smoke/fire are not in the objective or experiment | Pending (future work) |
-| 8. Automate the experiment | Manifest runner, tidy export, analysis script and this batch are automated | Supported |
+| 8. Automate the experiment | Manifest runner, tidy export, analysis script and the 200-cell batch are automated | Supported |
 | 9. Validate externally when possible | No drill or door-flow calibration | Pending; state the limitation |
 | 10. Pre-register the comparison family and data freeze | Nine C0 contrasts, ten seeds, Holm correction, frozen manifest | Supported |
-| 11. Archive the design and data | S1 tidy data, figures and summary are archived in `docs/analysis/S1_prelim/` | Supported |
-| 12. Report coverage and solve count | S1 is single-solve; C0 has 0 solves and optimized conditions have 1; coverage is reported in `runs.csv` | Supported |
+| 11. Archive the design and data | S1 and S2 tidy data, figures and summaries are archived under `docs/analysis/` | Supported |
+| 12. Report coverage and solve count | Both blocks are single-solve; C0 has 0 solves and optimized conditions have 1; coverage is 87.3% with a logit fallback | Supported |
 
-The table reports the S1 evidence; the S2 replication is analysed with the same rules in Chapter 4.
+The table reports both blocks. The S1 and S2 inferential results are in Tables 10 and 10b; the cross-scenario means are in Table 9.
 
 ### **Data Availability** [REVISED]
 
-The experiment manifest, scenario fixtures, tidy exports (`runs.csv`, `agents.csv`, `exits.csv`, `solves.csv`, `convergence.csv`), analysis script, and build/hardware fingerprint are archived with the manuscript. The multi-megabyte per-agent `routes.csv` and the raw `recording.jsonl` files are retained in the experiment archive rather than duplicated in the manuscript repository. The analysis uses the frozen export hash stated in the final report. If storage requires a subset, the retention rule is stated in the report. The dataset contains simulated agents only and no personal data.
+The experiment manifest, scenario fixtures, tidy exports (`runs.csv`, `agents.csv`, `exits.csv`, `solves.csv`, `convergence.csv`), analysis script, and build/hardware fingerprint are archived with the manuscript. The multi-megabyte per-agent `routes.csv` and the raw `recording.jsonl` files are retained in the experiment archive rather than duplicated in the manuscript repository. The archive contains simulated agents only and no personal data.
+
+**Data freeze.** Manifest `experiments/assignment_150_v1.json` SHA-256 `185b0210e7c5066e75cdc0007216d149785a5dfece070f5bcaadda68fed613a8`; S1 combined `runs.csv` SHA-256 `6cf4054cfe7605136d908c040d556e2333e24ebdc434abb9127c275713dd4c6c`; S2 combined `runs.csv` SHA-256 `31839a7998589c5f0240561f2dd08d775e9184dcbfae1b43720770b7fac2f1b5`. The archive of record is `docs/analysis/S1_prelim/` and `docs/analysis/S2_prelim/` in the manuscript repository.
+
+**Build and environment.** Build `1.0.0`, tag `experiment-v1.3` (commit `95b2e3c`), Godot `4.7.2-stable (steam)`, Windows 11 Pro `10.0.26300`, Intel Core i7-13650HX (14 cores / 20 threads), 15.7 GB RAM, NVIDIA GeForce RTX 5060 Laptop GPU. Analysis: Python 3.14, pandas 3.0.5, SciPy 1.18.1, Matplotlib 3.11.2.
 
 ---
 
