@@ -228,7 +228,7 @@ var _fit_signature: Vector4 = Vector4(-1.0, -1.0, -1.0, -1.0)
 var _body_scale_y: float = 1.0
 var _arrow_x: float = 187.0
 var _arrow_y: float = 205.0
-var _arrow_angle: float = 0.0
+var _arrow_angle: float = -PI * 0.5
 var _arrow_tween: Tween
 var _gaze_set_for_line: bool = false
 var _exit_tween: Tween
@@ -362,7 +362,7 @@ func _update_arrow(delta: float) -> void:
 	var direction := target_global - arrow_global
 
 	if direction.length_squared() > 1.0:
-		var target_angle := atan2(direction.y, direction.x) - PI * 0.5
+		var target_angle := atan2(direction.y, direction.x) - PI * 0.5 + deg_to_rad(-90.0)
 		_arrow_angle = lerp_angle(_arrow_angle, target_angle, weight)
 		_box_arrow.rotation = _arrow_angle
 
@@ -521,6 +521,8 @@ func _build_textbox_ui() -> void:
 	_box_left = textbox.get_node_or_null("textbox_leftside") as Sprite2D
 	_box_right = textbox.get_node_or_null("textbox_rightside") as Sprite2D
 	_box_arrow = textbox.get_node_or_null("textbox_arrow") as Sprite2D
+	if _box_arrow != null:
+		_box_arrow.rotation = _arrow_angle
 	_textbox_base_x = textbox.position.x
 	_textbox_base_y = textbox.position.y
 	_arrow_x = 187.0
