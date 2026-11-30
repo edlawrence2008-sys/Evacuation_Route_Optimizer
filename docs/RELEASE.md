@@ -42,6 +42,7 @@ includes:
 - `LICENSE`
 - `font/LICENSES.md`
 - `font/OFL.txt`
+- `README-RELEASE.md`
 
 Verify those files are next to the executable after the build. If the build
 uses an embedded PCK, the notices are still in the package; keep a copy beside
