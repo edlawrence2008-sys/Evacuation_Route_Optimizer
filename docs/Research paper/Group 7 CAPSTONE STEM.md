@@ -783,7 +783,7 @@ The study uses simulated agents only. It involves no human participants, no pers
 
 > **Status.** No experimental results are reported here. The original draft contained sentence fragments; they have been removed rather than filled with invented numbers. This chapter must be written only after the runs in Chapter 3 are complete.
 
-### **4.0 S1 results (complete, 2026-11-30)** [RESULTS]
+### **4.1 S1 results** [RESULTS]
 
 > **Scope.** 150 agents, 30 x 20 m S1 fixture, four exits at 1.2 persons/s, ten seeds, 150/150 evacuated in every cell. S2 uses the same fixture and rules with asymmetric service rates and is reported separately. Source tables and figures: `docs/analysis/S1_prelim/`.
 
@@ -881,7 +881,7 @@ C0 has no solver, so it has no prediction row. Bias is `measured - predicted fro
 
 **Figure 4.7.** S1 convergence of the budgeted search conditions.
 
-### **4.1 Summary of Key Findings** [BLUEPRINT]
+### **4.3 Summary of Key Findings** [BLUEPRINT]
 
 The final chapter must contain, at minimum:
 
@@ -928,7 +928,7 @@ The full 45-pairwise set is reported separately as exploratory. It is not used f
 
 **Figures required.** Box or violin plots of total time by condition; survival/arrival curves; exit-share stacked bars; density and queue time series; predicted-versus-measured scatter with the identity line; Bland–Altman plot; convergence curves for local search, ACO, and PSO; screenshots of the assignment overlay from the live simulation, the Demo Player, and the Demo Comparer.
 
-### **4.2 Discussion and Interpretation of Results** [RESULTS]
+### **4.4 Discussion and Interpretation of Results** [RESULTS]
 
 **1. Assignment versus the behavioural baseline.** Every optimized condition reduced measured total evacuation time relative to the logit control, by **18.61 s (29.1%) to 25.27 s (39.5%)**. The reductions are several times the 7.04 s minimum detectable difference and all nine survive Holm correction. The baseline is not an artificially weak control: its final exit shares are close to balanced (26.3/23.7/22.9/26.5%), so the gap is not produced by sending the baseline to one overloaded door. The baseline chooses on distance and local density and does not internalise the finite admission rate; the optimized conditions do. In this fixture, the value of assignment is therefore mainly the timing and queue discipline it imposes, not a dramatic redistribution of final exit counts.
 
@@ -954,7 +954,7 @@ The full 45-pairwise set is reported separately as exploratory. It is not used f
 
 **12. Scope of the interpretation.** The results are conditional on one simulator, one fixture family, one objective preset, 150 agents, ten seeds, and modelled exit rates. They do not establish real-building validity, route-level optimization, hazard-aware behaviour, or a general ranking of algorithm families. Within those limits, the S1 comparison is internally consistent: the assignment conditions differ from the baseline, the direction is stable across seeds, and the predicted-versus-measured gap is large enough to matter for how such optimizers should be reported.
 
-### **4.3 Limitations of the Results** [RESULTS]
+### **4.5 Limitations of the Results** [RESULTS]
 
 The limitations below are properties of the design, not caveats added after the results were seen.
 
