@@ -80,6 +80,14 @@ def label(condition: str) -> str:
     return CONDITION_LABELS.get(condition, condition or "unknown")
 
 
+def condition_key(condition: str) -> int:
+    order = [
+        "baseline", "nearest", "equal_split", "greedy", "greedy_congestion",
+        "local_search", "aco", "pso", "network_flow", "time_expanded",
+    ]
+    return order.index(condition) if condition in order else len(order)
+
+
 def percentile(values: list[float], fraction: float) -> float:
     if not values:
         return float("nan")
@@ -634,7 +642,9 @@ def _arrival_figures(export_dir: Path, runs: list[dict[str, str]], figures_dir: 
     for scenario in sorted({key[0] for key in grouped}):
         figure, axis = plt.subplots(figsize=(9, 5))
         drew = False
-        for (row_scenario, condition), data in sorted(grouped.items()):
+        for (row_scenario, condition), data in sorted(
+            grouped.items(), key=lambda item: (item[0][0], condition_key(item[0][1]))
+        ):
             if row_scenario != scenario:
                 continue
             times = sorted(float(value) for value in data["times"])
@@ -676,7 +686,10 @@ def _exit_share_figures(export_dir: Path, runs: list[dict[str, str]], figures_di
 
     ids = sorted(exit_ids)
     for scenario in sorted({key[0] for key in grouped}):
-        conditions = [key for key in sorted(grouped) if key[0] == scenario]
+        conditions = sorted(
+            (key for key in grouped if key[0] == scenario),
+            key=lambda key: condition_key(key[1]),
+        )
         labels = [label(key[1]) for key in conditions]
         bottoms = [0] * len(conditions)
         figure, axis = plt.subplots(figsize=(9, 5))
@@ -710,7 +723,7 @@ def _convergence_figures(export_dir: Path, figures_dir: Path, plt) -> None:
     if not grouped:
         return
     figure, axis = plt.subplots(figsize=(9, 5))
-    for condition in sorted(grouped):
+    for condition in sorted(grouped, key=condition_key):
         iterations = sorted(grouped[condition])
         values = [statistics.fmean(grouped[condition][iteration]) for iteration in iterations]
         axis.plot(iterations, values, label=label(condition))
@@ -765,7 +778,9 @@ def _density_queue_figures(export_dir: Path, runs: list[dict[str, str]], figures
         density_figure, density_axis = plt.subplots(figsize=(9, 5))
         queue_figure, queue_axis = plt.subplots(figsize=(9, 5))
         drew = False
-        for (row_scenario, condition), data in sorted(grouped.items()):
+        for (row_scenario, condition), data in sorted(
+            grouped.items(), key=lambda item: (item[0][0], condition_key(item[0][1]))
+        ):
             if row_scenario != scenario:
                 continue
             for axis, field in ((density_axis, "density"), (queue_axis, "queue")):
@@ -810,7 +825,9 @@ def make_figures(rows: list[dict[str, str]], output_dir: Path) -> str:
         groups = group_rows(scenario_rows, ("scenario", "condition"))
         labels = []
         data = []
-        for (_scenario, condition), group in sorted(groups.items()):
+        for (_scenario, condition), group in sorted(
+            groups.items(), key=lambda item: condition_key(item[0][1])
+        ):
             values = [valid_total(row) for row in group]
             values = [value for value in values if value is not None]
             if values:
