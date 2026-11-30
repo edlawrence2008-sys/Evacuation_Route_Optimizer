@@ -1096,7 +1096,7 @@ The recommendations below follow from the completed S1 and S2 comparison, the re
 | 11. Archive the design and data | S1 and S2 tidy data, figures and summaries are archived under `docs/analysis/` | Supported |
 | 12. Report coverage and solve count | Both blocks are single-solve; C0 has 0 solves and optimized conditions have 1; coverage is 87.3% with a logit fallback | Supported |
 
-The table reports both blocks. The S1 and S2 inferential results are in Tables 10 and 10b; the cross-scenario means are in Table 9.
+The table reports both blocks. The S1 and S2 inferential results are in Tables 10a and 10b; the cross-scenario means are in Table 9.
 
 ### **Data Availability**
 
