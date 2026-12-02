@@ -136,6 +136,8 @@ var _search_query: String = ""
 var _block_group_display: Dictionary = {}
 ## Selected palette color per colorbase group.
 var _block_color_choice: Dictionary = {}
+## Palette color index of the most recently clicked inventory/variant tile.
+var _last_selected_color: int = -1
 var _variants_panel: Control = null
 var _variants_content: MarginContainer = null
 var _variants_grid: GridContainer = null
@@ -421,6 +423,14 @@ func get_hotbar_item(index: int) -> int:
 	return hotbar.get_slot_item(index) if hotbar else -1
 
 
+func get_hotbar_color(index: int) -> int:
+	return hotbar.get_slot_color(index) if hotbar else -1
+
+
+func get_last_selected_color() -> int:
+	return _last_selected_color
+
+
 func get_hotbar_placeable(index: int) -> PackedScene:
 	if hotbar == null:
 		return null
@@ -473,6 +483,37 @@ func get_palette_block_ids(palette_id: String) -> Array[int]:
 	return ids
 
 
+## Fast block+color view matching get_palette_entries() for BuildController.
+func get_palette_block_entries(palette_id: String) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if _palette_store == null:
+		return out
+	for slot_index in PaletteStoreScript.SLOT_COUNT:
+		var slot_data := _palette_store.get_slot(palette_id, slot_index)
+		if slot_data.is_empty() or String(slot_data.get("kind", "")) != "block":
+			continue
+		var item_id := int(slot_data.get("item_id", -1))
+		var item_name := String(slot_data.get("item_name", ""))
+		if _cached_mesh_library != null:
+			if (
+				not _cached_build_items.has(item_id)
+				or (
+					not item_name.is_empty()
+					and String(_cached_mesh_library.get_item_name(item_id)) != item_name
+				)
+			):
+				item_id = _mesh_id_for_name(item_name)
+			if not _cached_build_items.has(item_id):
+				continue
+		elif item_id < 0:
+			continue
+		out.append({
+			"item_id": item_id,
+			"color_index": int(slot_data.get("color_index", -1)),
+		})
+	return out
+
+
 ## Every filled palette slot as a placement candidate. Blocks carry a repaired
 ## MeshLibrary id; placeables carry their loaded scene. Duplicate slots are
 ## intentionally preserved so repeated entries are weighted more heavily.
@@ -501,7 +542,11 @@ func get_palette_entries(palette_id: String) -> Array[Dictionary]:
 					continue
 			elif item_id < 0:
 				continue
-			entries.append({"kind": "block", "item_id": item_id})
+			entries.append({
+				"kind": "block",
+				"item_id": item_id,
+				"color_index": int(slot_data.get("color_index", -1)),
+			})
 		elif kind == "placeable":
 			var scene_path := String(slot_data.get("scene_path", ""))
 			if scene_path.is_empty() or not ResourceLoader.exists(scene_path):
@@ -522,9 +567,13 @@ func open_hotbar_palette(index: int, palette_id: String) -> void:
 	_show_palette(palette_id, anchor)
 
 
-func assign_hotbar_item(index: int, item_id: int) -> void:
+func assign_hotbar_item(
+	index: int,
+	item_id: int,
+	color_index: int = -1
+) -> void:
 	if hotbar:
-		hotbar.set_slot_item(index, item_id)
+		hotbar.set_slot_item(index, item_id, color_index)
 
 
 func assign_hotbar_placeable(index: int, scene: PackedScene) -> void:
@@ -781,7 +830,8 @@ func _add_block_button(
 	item_name: String,
 	show_icon: bool = true,
 	variants: Array = [],
-	group_id: String = ""
+	group_id: String = "",
+	color_index: int = -1
 ) -> void:
 	var icon: Texture2D = (
 		_cached_mesh_library.get_item_preview(id)
@@ -791,9 +841,12 @@ func _add_block_button(
 
 	var btn = item_button_scene.instantiate()
 	parent.add_child(btn)
-	btn.setup(id, item_name, icon)
+	btn.setup(id, item_name, icon, true, null, color_index)
 	btn.tooltip_text = "Block: %s" % _format_item_title(item_name)
-	btn.item_selected.connect(_on_inventory_item_selected)
+	btn.item_selected.connect(
+		func(picked_id: int) -> void:
+			_on_inventory_item_selected(picked_id, color_index)
+	)
 	btn.item_hovered.connect(_on_block_hovered)
 	btn.item_unhovered.connect(_on_item_unhovered)
 	if btn.has_method("set_variants"):
@@ -855,18 +908,24 @@ func _add_block_groups() -> void:
 			if visible_variants.is_empty():
 				continue
 
-			# Color groups default to the first palette color instead of the
-			# uncolored source item, so the group cell matches the chooser.
+			# Color groups default to the first palette color so the group cell
+			# matches the chooser, while pointing at the base `_colorbase` item.
+			var color_indices := _group_color_indices(group_id)
+			var selected_color: int = -1
+			if not color_indices.is_empty():
+				if not _block_color_choice.has(group_id):
+					_block_color_choice[group_id] = int(color_indices[0])
+				selected_color = int(_block_color_choice[group_id])
+
 			if not _block_group_display.has(group_id):
-				var color_indices := _group_color_indices(group_id)
-				if not color_indices.is_empty():
-					var first_color := int(color_indices[0])
-					for entry: Dictionary in material_groups[group_id]:
-						var entry_name := String(entry["name"])
-						if ColorPaletteDBScript.color_index(entry_name) != first_color:
-							continue
-						if BlockMaterialsDB.variant_of(entry_name) != "block":
-							continue
+				for entry: Dictionary in visible_variants:
+					var entry_name := String(entry["name"])
+					if BlockMaterialsDB.variant_of(entry_name) != "block":
+						continue
+					if (
+						color_indices.is_empty()
+						or ColorPaletteDBScript.is_colorbase_name(entry_name)
+					):
 						_block_group_display[group_id] = int(entry["id"])
 						break
 
@@ -879,6 +938,11 @@ func _add_block_groups() -> void:
 				"name": String(display["name"]),
 				"group_id": group_id,
 				"variants": visible_variants,
+				"color_index": (
+					selected_color
+					if ColorPaletteDBScript.is_colorbase_name(String(display["name"]))
+					else -1
+				),
 			})
 
 		if entries.is_empty():
@@ -891,7 +955,8 @@ func _add_block_groups() -> void:
 				String(entry["name"]),
 				true,
 				entry["variants"],
-				String(entry["group_id"])
+				String(entry["group_id"]),
+				int(entry.get("color_index", -1))
 			)
 
 
@@ -966,12 +1031,18 @@ func _visible_variants_for_group(group_id: String) -> Array:
 			continue
 		if BlockMaterialsDB.block_group_id(item_name) != group_id:
 			continue
-		if not color_indices.is_empty():
-			if ColorPaletteDBScript.color_index(item_name) != selected_color:
-				continue
 		if not _passes_active_filters(_get_item_tags(item_name)):
 			continue
-		variants.append({"id": id, "name": item_name})
+		var entry_color: int = (
+			selected_color
+			if ColorPaletteDBScript.is_colorbase_name(item_name)
+			else -1
+		)
+		variants.append({
+			"id": id,
+			"name": item_name,
+			"color_index": entry_color,
+		})
 	variants.sort_custom(
 		func(a: Dictionary, b: Dictionary) -> bool:
 			return _variant_sort_index(String(a["name"])) < _variant_sort_index(String(b["name"]))
@@ -984,14 +1055,18 @@ func _group_color_indices(group_id: String) -> Array[int]:
 	var result: Array[int] = []
 	if not _cached_mesh_library:
 		return result
+	var has_colorbase := false
 	for id in _cached_build_items:
 		var item_name: String = String(_cached_mesh_library.get_item_name(id))
 		if BlockMaterialsDB.block_group_id(item_name) != group_id:
 			continue
-		var index := ColorPaletteDBScript.color_index(item_name)
-		if index >= 0 and not result.has(index):
-			result.append(index)
-	result.sort()
+		if ColorPaletteDBScript.is_colorbase_name(item_name):
+			has_colorbase = true
+			break
+	if not has_colorbase:
+		return result
+	for index in ColorPaletteDBScript.count():
+		result.append(index)
 	return result
 
 
@@ -1044,13 +1119,13 @@ func _rebuild_color_swatches(group_id: String) -> void:
 func _on_color_chosen(group_id: String, color_index: int) -> void:
 	_block_color_choice[group_id] = color_index
 
-	# Make the group cell show the full block of that color. The chooser is
-	# reopened below so the user can still pick slab/stairs.
+	# Make the group cell show the full block of that group. The chooser stays
+	# open below so the user can still pick slab/stairs.
 	for id in _cached_build_items:
 		var item_name: String = String(_cached_mesh_library.get_item_name(id))
 		if BlockMaterialsDB.block_group_id(item_name) != group_id:
 			continue
-		if ColorPaletteDBScript.color_index(item_name) != color_index:
+		if not ColorPaletteDBScript.is_colorbase_name(item_name):
 			continue
 		if BlockMaterialsDB.variant_of(item_name) != "block":
 			continue
@@ -1328,6 +1403,7 @@ func _add_variant_cell(
 
 	var item_id := int(entry["id"])
 	var item_name := String(entry["name"])
+	var color_index := int(entry.get("color_index", -1))
 	var button: Control = BlockVariantSlot.new()
 	cell.add_child(button)
 
@@ -1336,9 +1412,16 @@ func _add_variant_cell(
 		if _cached_mesh_library
 		else null
 	)
-	button.setup(item_id, _format_item_title(item_name), icon, selected)
+	button.setup(
+		item_id,
+		_format_item_title(item_name),
+		icon,
+		selected,
+		color_index
+	)
 	button.variant_selected.connect(
-		func(_id: int) -> void: _on_variant_chosen(group_id, item_id)
+		func(_id: int) -> void:
+			_on_variant_chosen(group_id, item_id, color_index)
 	)
 	button.variant_hovered.connect(_on_block_hovered)
 	button.variant_unhovered.connect(_on_item_unhovered)
@@ -1352,7 +1435,11 @@ func _add_variant_cell(
 	cell.add_child(caption)
 
 
-func _on_variant_chosen(group_id: String, item_id: int) -> void:
+func _on_variant_chosen(
+	group_id: String,
+	item_id: int,
+	color_index: int = -1
+) -> void:
 	_block_group_display[group_id] = item_id
 	_hide_variants_panel(false)
 	_refresh_inventory_display()
@@ -1361,7 +1448,7 @@ func _on_variant_chosen(group_id: String, item_id: int) -> void:
 	# cell itself, so the chosen block/slab/stairs lands in the active hotbar
 	# slot and the held item follows it. The color swatches keep their existing
 	# display-only behaviour.
-	_on_inventory_item_selected(item_id)
+	_on_inventory_item_selected(item_id, color_index)
 
 
 func _hide_variants_panel(refresh_property: bool = true) -> void:
@@ -1656,6 +1743,7 @@ func _normalize_palette_slot(slot_data: Dictionary) -> Dictionary:
 			"kind": "block",
 			"item_id": item_id,
 			"item_name": item_name,
+			"color_index": int(slot_data.get("color_index", -1)),
 			"display_name": _format_item_title(item_name),
 			"preview": slot_data.get("preview"),
 		}
@@ -1715,6 +1803,7 @@ func _resolve_palette_slot(slot_data: Dictionary) -> Dictionary:
 			"kind": "block",
 			"item_id": item_id,
 			"item_name": item_name,
+			"color_index": int(slot_data.get("color_index", -1)),
 			"display_name": _format_item_title(item_name),
 			"preview": preview,
 		}
@@ -2411,11 +2500,13 @@ func update_build_ui(build_mode_active: bool, inventory_open: bool, current_item
 			if player and player.has_method("set_movement_enabled"):
 				player.set_movement_enabled(true)
 
-func _on_inventory_item_selected(id: int) -> void:
+func _on_inventory_item_selected(id: int, color_index: int = -1) -> void:
 	if id < 0:
+		_last_selected_color = -1
 		_property_pinned_item.clear()
 		_refresh_property_tab()
 		return
+	_last_selected_color = color_index
 	_property_hover_item.clear()
 	_property_pinned_item = _block_item_data(id)
 	_selected_placeable_scene = null

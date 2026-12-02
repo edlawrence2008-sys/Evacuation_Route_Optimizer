@@ -78,6 +78,8 @@ func evaluate(assignments: Array) -> Dictionary:
 	var exit_counts: Dictionary = {}
 	var missing_agents: int = 0
 	var routes: Array = []
+	var has_hazard_map: bool = snapshot != null and not snapshot.hazard_map.is_empty()
+	var hazard_total: float = 0.0
 
 	for index: int in range(cohorts.size()):
 		var cohort: Dictionary = cohorts[index]
@@ -126,6 +128,12 @@ func evaluate(assignments: Array) -> Dictionary:
 		entry["reachable"] = true
 		entry["distance"] = float(route.get("distance", 0.0))
 		entry["time"] = float(route.get("time", 0.0))
+		if has_hazard_map:
+			var route_hazard: float = 0.0
+			for cell_value: Variant in route.get("cells", []):
+				if cell_value is Vector3i:
+					route_hazard += snapshot.get_hazard_at(cell_value as Vector3i)
+			hazard_total += route_hazard * float(cohort.get("count", 0))
 		exit_counts[exit_id] = int(exit_counts.get(exit_id, 0)) + int(
 			cohort.get("count", 0)
 		)
@@ -158,10 +166,12 @@ func evaluate(assignments: Array) -> Dictionary:
 	var agent_count: int = maxi(int(exit_stats.get("total_agents", 0)), 1)
 	var congestion_term: float = congestion_total
 	var queue_term: float = queue_total
+	var hazard_term: float = hazard_total
 
 	if use_normalised_terms:
 		congestion_term = congestion_total / float(agent_count)
 		queue_term = queue_total / float(agent_count)
+		hazard_term = hazard_total / float(agent_count)
 
 	var divisor: float = reference_time if reference_time > 0.0 else 1.0
 
@@ -169,6 +179,7 @@ func evaluate(assignments: Array) -> Dictionary:
 		float(weights.get("time", 1.0)) * time_term / divisor
 		+ float(weights.get("congestion", 0.0)) * congestion_term / divisor
 		+ float(weights.get("queue", 0.0)) * queue_term / divisor
+		+ float(weights.get("hazard", 0.0)) * hazard_term / divisor
 	)
 	cost += float(violations.size()) * violation_penalty
 	cost += float(missing_agents) * MISSING_AGENT_PENALTY
@@ -179,16 +190,19 @@ func evaluate(assignments: Array) -> Dictionary:
 			"time": time_term,
 			"congestion": congestion_total,
 			"queue": queue_total,
+			"hazard": hazard_total,
 		},
 		"normalised_terms": {
 			"time": time_term,
 			"congestion": congestion_term,
 			"queue": queue_term,
+			"hazard": hazard_term,
 		},
 		"units": {
 			"time": "s",
 			"congestion": "agent-seconds",
 			"queue": "agent-seconds",
+			"hazard": "agent-hazard",
 		},
 		"completion_time": time_term,
 		"average_time": float(exit_stats.get("average_time", 0.0)),
@@ -196,6 +210,8 @@ func evaluate(assignments: Array) -> Dictionary:
 		"congestion_total": congestion_total,
 		"congestion_average": congestion_total / float(agent_count),
 		"queue_average": queue_total / float(agent_count),
+		"hazard_total": hazard_total,
+		"hazard_average": hazard_total / float(agent_count),
 		"total_agents": int(exit_stats.get("total_agents", 0)),
 		"exit_counts": exit_counts,
 		"per_exit": exit_stats.get("per_exit", {}),

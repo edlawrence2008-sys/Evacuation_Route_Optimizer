@@ -14,6 +14,7 @@ signal useable_selected(scene: PackedScene)
 
 const GROUP_PLUS := preload("res://textures/inventory/group_plus.png")
 const GROUP_MINUS := preload("res://textures/inventory/group_minus.png")
+const COLOR_PALETTE := preload("res://scripts/color_palette_db.gd")
 
 @onready var texture_rect: TextureRect = $TextureRect
 @onready var label: Label = $Label
@@ -22,6 +23,7 @@ const GROUP_MINUS := preload("res://textures/inventory/group_minus.png")
 @onready var variants_button: TextureButton = get_node_or_null("VariantsButton")
 
 var item_id: int = -1
+var color_index: int = -1
 ## Placeables are also draggable: this points at the scene the cell represents.
 var placeable_scene: PackedScene = null
 ## Blocks opt in by default; placeables always pass their scene instead.
@@ -54,9 +56,11 @@ func setup(
 	item_name: String,
 	icon: Texture2D = null,
 	allow_hotbar_drag: bool = true,
-	placeable: PackedScene = null
+	placeable: PackedScene = null,
+	color_idx: int = -1
 ) -> void:
 	item_id = id
+	color_index = color_idx
 	hotbar_draggable = allow_hotbar_drag
 	placeable_scene = placeable
 	_resolve_variants_button()
@@ -136,6 +140,11 @@ func setup(
 			texture_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			texture_rect.texture = icon
 			texture_rect.visible = true
+			texture_rect.self_modulate = (
+				COLOR_PALETTE.color_at(color_index)
+				if color_index >= 0
+				else Color.WHITE
+			)
 			texture_rect.scale = Vector2.ONE
 			# Sets the pivot point to the center so it scales and stays centered
 			texture_rect.pivot_offset = texture_rect.size / 2
@@ -282,6 +291,11 @@ func _get_drag_data(_at_position: Vector2) -> Variant:
 		icon_rect.position = Vector2(-24.0, -24.0)
 		icon_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		icon_rect.modulate = Color(1.0, 1.0, 1.0, 0.85)
+		icon_rect.self_modulate = (
+			COLOR_PALETTE.color_at(color_index)
+			if color_index >= 0
+			else Color.WHITE
+		)
 		preview.add_child(icon_rect)
 	else:
 		var preview_label := Label.new()
@@ -317,6 +331,7 @@ func _get_drag_data(_at_position: Vector2) -> Variant:
 	return {
 		"type": "inventory_block",
 		"hotbar_item_id": item_id,
+		"color_index": color_index,
 		"item_name": display_name,
 		"preview": icon,
 	}

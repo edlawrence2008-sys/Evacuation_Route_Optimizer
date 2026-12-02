@@ -104,8 +104,10 @@ func _run() -> void:
 			break
 	_expect("restore makes cards visible again", visible_ok)
 
-	_world.queue_free()
-	_batcher.queue_free()
+	_plants.clear()
+	_batcher.free()
+	_world.free()
+	BATCHER.SWAY.clear_cache()
 	_finish()
 
 

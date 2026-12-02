@@ -177,10 +177,12 @@ func _process_command(cmd_line: String) -> void:
 					var enabled: bool = _resolve_toggle(args, mesher.is_lod_enabled())
 					var streamer = get_tree().get_first_node_in_group("chunk_streamer")
 
-					if streamer != null:
-						streamer.lod_override = 1 if enabled else 0
-
-					mesher.set_lod_enabled(enabled)
+					if PerformanceSettings != null:
+						PerformanceSettings.set_lod_enabled(enabled)
+					else:
+						if streamer != null:
+							streamer.lod_override = 1 if enabled else 0
+						mesher.set_lod_enabled(enabled)
 
 					if out:
 						out.print_to_console(

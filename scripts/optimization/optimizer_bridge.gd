@@ -124,12 +124,14 @@ var _connected_grid: NavGridMap
 var _next_resolve_at: float = 0.0
 var _last_solved_at: float = -INF
 var _last_solved_environment: int = -1
+var _last_solved_hazard_version: int = 0
 var _last_exit_signature: String = ""
 var _pending_spawns: int = 0
 var _spawn_solve_at: float = 0.0
 var _queue_baseline: int = 0
 var _queue_total_cached: int = 0
 var _exit_signature_cached: String = ""
+var _hazard_version_cached: int = 0
 var _poll_at: float = 0.0
 var _overlay: Node3D = null
 ## A structural collapse schedules a solve at the next allowed moment instead of
@@ -256,6 +258,17 @@ func _poll_live_state(now: float) -> void:
 	_poll_at = now + LIVE_POLL_INTERVAL
 	_exit_signature_cached = _exit_signature()
 	_queue_total_cached = _queue_total()
+	_hazard_version_cached = _current_hazard_version()
+
+
+func _current_hazard_version() -> int:
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return 0
+	var hazard_world: Node = tree.get_first_node_in_group("hazard_world")
+	if hazard_world != null and is_instance_valid(hazard_world) and hazard_world.has_method("get_hazard_version"):
+		return int(hazard_world.call("get_hazard_version"))
+	return 0
 
 
 ## True when a finite spawn quota has been reached. Unlimited runs never report
@@ -294,6 +307,9 @@ func _should_re_solve(now: float) -> bool:
 			return true
 
 		if GlobalData.environment_version != _last_solved_environment:
+			return true
+
+		if _hazard_version_cached != _last_solved_hazard_version:
 			return true
 
 		if _exit_signature_cached != _last_exit_signature:
@@ -889,10 +905,12 @@ func _on_run_started() -> void:
 	_next_resolve_at = 0.0
 	_last_solved_at = -INF
 	_last_solved_environment = GlobalData.environment_version
+	_last_solved_hazard_version = _current_hazard_version()
 	_last_exit_signature = ""
 	_queue_baseline = 0
 	_queue_total_cached = 0
 	_exit_signature_cached = ""
+	_hazard_version_cached = _last_solved_hazard_version
 	_pending_spawns = 0
 	_spawn_solve_at = 0.0
 	_poll_at = 0.0
@@ -931,12 +949,17 @@ func _on_run_reset() -> void:
 	_last_applied_environment = -1
 	_spawn_complete_solved = false
 	_last_solved_at = -INF
+	_last_solved_hazard_version = _current_hazard_version()
+	_hazard_version_cached = _last_solved_hazard_version
 	_next_resolve_at = 0.0
 	_last_exit_signature = ""
 	_queue_baseline = 0
 	_pending_spawns = 0
 	_spawn_solve_at = 0.0
 	_poll_at = 0.0
+
+	if _connected_grid != null and is_instance_valid(_connected_grid):
+		_connected_grid.clear_hazard_cells()
 
 	if _overlay != null and is_instance_valid(_overlay):
 		_overlay.call("set_result", null)
@@ -1249,8 +1272,10 @@ func _mark_solve_finished() -> void:
 	var now: float = GlobalData.sim_now()
 	_last_solved_at = now
 	_last_solved_environment = GlobalData.environment_version
+	_last_solved_hazard_version = _current_hazard_version()
 	_last_exit_signature = _exit_signature()
 	_exit_signature_cached = _last_exit_signature
+	_hazard_version_cached = _last_solved_hazard_version
 	_queue_baseline = _queue_total()
 	_queue_total_cached = _queue_baseline
 	_next_resolve_at = now + re_solve_interval
@@ -1365,6 +1390,28 @@ func _capture_snapshot() -> SimulationSnapshot:
 	if agents.is_empty():
 		return null
 
+	var hazard_map: Dictionary = {}
+	var hazard_entries: Array = []
+	var hazard_world: Node = tree.get_first_node_in_group("hazard_world")
+
+	if (
+		hazard_world != null
+		and is_instance_valid(hazard_world)
+		and hazard_world.has_method("get_nav_hazard_map")
+	):
+		var raw_map: Variant = hazard_world.call("get_nav_hazard_map", grid)
+		if raw_map is Dictionary:
+			hazard_map = raw_map
+		if not hazard_map.is_empty() and hazard_world.has_method("get_hazard_entries"):
+			var raw_entries: Variant = hazard_world.call("get_hazard_entries", grid)
+			if raw_entries is Array:
+				hazard_entries = raw_entries
+
+	if not hazard_map.is_empty():
+		grid.set_hazard_cells(hazard_map)
+	elif not grid.get_hazard_map().is_empty():
+		grid.clear_hazard_cells()
+
 	var cost_fields: Dictionary = {}
 
 	for exit_data: Dictionary in exits:
@@ -1383,6 +1430,8 @@ func _capture_snapshot() -> SimulationSnapshot:
 	snapshot.agents = agents
 	snapshot.exits = exits
 	snapshot.congestion_heat = grid.get_congestion_heat_map()
+	snapshot.hazards = hazard_entries
+	snapshot.hazard_map = hazard_map
 	snapshot.nav = {
 		"cell_size": grid.cell_size,
 		"cost_fields": cost_fields,

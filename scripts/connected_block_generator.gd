@@ -49,7 +49,6 @@ static func generate_runtime() -> Dictionary:
 
 	var added: Array[String] = []
 	var previews: Dictionary = {}
-	var colors := COLOR_PALETTE.colors()
 
 	for entry in _scan_textures():
 		var base_name: String = entry["base"]
@@ -60,9 +59,6 @@ static func generate_runtime() -> Dictionary:
 		var display := _make_display_texture(texture, 0)
 		var surface := _make_display_texture(texture, 255)
 
-		# Keep the uncolored set so existing saves keep resolving it, then add
-		# one tinted full/slab/stair set per palette color. The atlas material
-		# stays shared and is tinted per color at runtime.
 		_add_connected_set(
 			blocks_root,
 			base_name,
@@ -71,19 +67,6 @@ static func generate_runtime() -> Dictionary:
 			added,
 			previews
 		)
-
-		if base_name.ends_with("_colorbase"):
-			for index in colors.size():
-				var color: Color = colors[index]
-				var suffix := "_c%02d" % index
-				_add_connected_set(
-					blocks_root,
-					base_name + suffix,
-					_tint_texture(display, color),
-					_tint_texture(surface, color),
-					added,
-					previews
-				)
 
 	var scene := PackedScene.new()
 	if scene.pack(blocks_root) != OK:

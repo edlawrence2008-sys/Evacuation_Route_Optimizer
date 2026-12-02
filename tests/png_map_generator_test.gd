@@ -36,6 +36,7 @@ func _run() -> void:
 	_test_auto_palette()
 	_test_params_round_trip()
 	_test_determinism()
+	_test_world_depth_plane()
 
 	DirAccess.remove_absolute(IMAGE_PATH)
 	DirAccess.remove_absolute(COLOR_IMAGE_PATH)
@@ -88,6 +89,7 @@ func _make_generator() -> Gen:
 	# Most checks assert the exact fallback item; auto palette has its own test.
 	generator.auto_palette = false
 	generator.column_depth = 1
+	generator.world_depth_enabled = false
 	generator.bedrock_enabled = false
 	generator.center_on_origin = false
 	generator.rotation = 0
@@ -524,3 +526,38 @@ func _test_determinism() -> void:
 	var expected: Array = [0, 8, 8, 0]
 
 	_expect(heights == expected, "determinism: heights follow brightness", str(heights))
+
+
+func _test_world_depth_plane() -> void:
+	var fresh = Gen.new()
+	_expect(
+		fresh.world_depth_enabled and fresh.world_depth_y == -16,
+		"png world_depth: enabled by default at y=-16",
+		"%s / %s" % [fresh.world_depth_enabled, fresh.world_depth_y]
+	)
+
+	var ok := _make_image(2, 1, [Color(0, 0, 0, 1), Color(1, 1, 1, 1)])
+	_expect(ok, "png world_depth: image written")
+
+	var gen = _make_generator()
+	gen.mode = Gen.Mode.HEIGHT
+	gen.height_range = 4
+	gen.world_depth_enabled = true
+	gen.world_depth_y = -6
+	gen.bedrock_enabled = true
+	gen.bedrock_block = ""
+	gen.bedrock_item = 7
+	gen.invalidate()
+
+	var entries: Array = gen.generate_column(Vector2i.ZERO, {"chunk_size": 16, "min_y": -256, "max_y": 255})
+	var ys_col0: Dictionary = {}
+	var ys_col1: Dictionary = {}
+	for entry: Dictionary in entries:
+		var p: Vector3i = entry["position"]
+		if p.x == 0 and p.z == 0:
+			ys_col0[p.y] = int(entry["item"])
+		elif p.x == 1 and p.z == 0:
+			ys_col1[p.y] = int(entry["item"])
+
+	_expect(int(ys_col0.get(-6, -1)) == 7 and int(ys_col1.get(-6, -1)) == 7, "png world_depth: both columns bedrock at y=-6")
+	_expect(ys_col0.size() == 7 and ys_col1.size() == 11, "png world_depth: column depths 7 (y=0..-6) and 11 (y=4..-6)", "%s / %s" % [ys_col0.size(), ys_col1.size()])

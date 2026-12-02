@@ -1,6 +1,8 @@
 class_name BuildController
 extends Node
 
+const COLOR_PALETTE := preload("res://scripts/color_palette_db.gd")
+
 ## Owns all placement/removal behaviour: the drag-plane selection, ghost
 ## preview, block edits and placeables. Player keeps movement and input.
 
@@ -208,6 +210,7 @@ var _area_target_item: int = -1
 ## variant and orientation, so a slab/stair cannot rotate or flip while the
 ## selection grows.
 var _area_source_item: int = -1
+var _area_source_color: int = -1
 var _area_resolved_item: int = -1
 var _area_resolved_orientation: int = 0
 ## Placeable area drag: one scene is stored for the whole stroke, along with
@@ -220,6 +223,7 @@ var _area_palette_id: String = ""
 var _area_anchor_hit: Dictionary = {}
 ## Random block currently shown/used for a palette hotbar slot.
 var _palette_preview_item: int = -1
+var _palette_preview_color: int = -1
 ## Item name -> MeshLibrary id, rebuilt when the grid/library is resolved.
 var _library_name_to_id: Dictionary = {}
 
@@ -1339,6 +1343,7 @@ func _begin_area(destroying: bool) -> void:
 			return
 
 	_area_source_item = -1
+	_area_source_color = -1
 	_area_resolved_item = -1
 	_area_resolved_orientation = 0
 	_area_placeable_scene = null
@@ -1432,10 +1437,12 @@ func _begin_area(destroying: bool) -> void:
 	# drag. Moving the cursor across faces or enlarging the area must not
 	# rotate stairs/slabs or swap their downside.
 	_area_source_item = -1
+	_area_source_color = -1
 	_area_resolved_item = -1
 	_area_resolved_orientation = 0
 	if not destroying and _area_placeable_scene == null and _area_palette_id.is_empty():
 		_area_source_item = _current_build_item()
+		_area_source_color = _current_build_color()
 		if _area_source_item != -1:
 			var locked := _resolve_placement(
 				_area_source_item,
@@ -1653,6 +1660,7 @@ func _finish_area() -> void:
 	_hide_ghost_block()
 
 	var source_item := _area_source_item
+	var source_color := _area_source_color
 	var resolved_item := _area_resolved_item
 	var resolved_orientation := _area_resolved_orientation
 	var area_placeable_scene := _area_placeable_scene
@@ -1660,6 +1668,7 @@ func _finish_area() -> void:
 	var area_palette_id := _area_palette_id
 	var area_anchor_hit := _area_anchor_hit
 	_area_source_item = -1
+	_area_source_color = -1
 	_area_resolved_item = -1
 	_area_resolved_orientation = 0
 	_area_placeable_scene = null
@@ -1717,7 +1726,9 @@ func _finish_area() -> void:
 			_area_face,
 			_area_target_item,
 			resolved_item,
-			resolved_orientation
+			resolved_orientation,
+			-1,
+			source_color
 		)
 
 	if _hand != null:
@@ -1740,6 +1751,7 @@ func _cancel_build_drag() -> void:
 	_area_cells.clear()
 	_area_face_info.clear()
 	_area_source_item = -1
+	_area_source_color = -1
 	_area_resolved_item = -1
 	_area_resolved_orientation = 0
 	_area_placeable_scene = null
@@ -2275,6 +2287,7 @@ func _apply_brush_at(
 		return
 
 	var selected := _current_build_item()
+	var selected_color := _current_build_color()
 	var needs_item := (
 		tool != BuildTool.CLEAR
 		and tool != BuildTool.FLATTEN
@@ -2285,6 +2298,7 @@ func _apply_brush_at(
 	var item := selected if selected != -1 else target_item
 	if item == -1:
 		return
+	var place_color: int = selected_color if selected != -1 else -1
 
 	var anchor_cells: Array[Vector3i] = [target_cell]
 	var resolved := _resolve_placement(item, anchor_cells)
@@ -2299,15 +2313,15 @@ func _apply_brush_at(
 		# Cluster only replaces or clears the matching material.
 		grid_map.remove_blocks(affected)
 		if tool != BuildTool.CLEAR:
-			grid_map.place_blocks(affected, place_item, orientation)
+			grid_map.place_blocks(affected, place_item, orientation, place_color)
 	elif tool == BuildTool.FLATTEN:
-		_flatten_apply(volume, target_cell, place_item, orientation)
+		_flatten_apply(volume, target_cell, place_item, orientation, place_color)
 	elif tool == BuildTool.CLEAR:
 		grid_map.remove_blocks(affected)
 	else:
 		if tool == BuildTool.PLACE or tool == BuildTool.REPLACE:
 			grid_map.remove_blocks(affected)
-		grid_map.place_blocks(affected, place_item, orientation)
+		grid_map.place_blocks(affected, place_item, orientation, place_color)
 
 	_play_sfx(_sfx_land, 1.1, 1.3)
 	if _hand != null:
@@ -2459,7 +2473,8 @@ func _place_palette_cells(
 			grid_map.place_blocks(
 				one,
 				int(resolved["item"]),
-				int(resolved["orientation"])
+				int(resolved["orientation"]),
+				int(entry.get("color_index", -1))
 			)
 			placed = true
 		elif String(entry.get("kind", "")) == "placeable":
@@ -2494,7 +2509,8 @@ func _apply_tool_to_cells(
 	target_item: int,
 	forced_item: int = -1,
 	forced_orientation: int = -1,
-	tool_override: int = -1
+	tool_override: int = -1,
+	forced_color: int = -2
 ) -> bool:
 	var tool := build_tool if tool_override == -1 else tool_override
 
@@ -2512,6 +2528,7 @@ func _apply_tool_to_cells(
 		return true
 
 	var selected := _current_build_item()
+	var selected_color := _current_build_color()
 	var needs_item := tool != BuildTool.FLATTEN
 	if needs_item and selected == -1 and forced_item == -1:
 		return false
@@ -2522,6 +2539,11 @@ func _apply_tool_to_cells(
 	if item == -1:
 		return false
 
+	var place_color: int = (
+		forced_color
+		if forced_color != -2
+		else (selected_color if selected != -1 else -1)
+	)
 	var place_item := forced_item
 	var orientation := forced_orientation
 	if place_item == -1:
@@ -2539,12 +2561,12 @@ func _apply_tool_to_cells(
 		BuildTool.CLEAR:
 			grid_map.remove_blocks(affected)
 		BuildTool.FLATTEN:
-			_flatten_apply(cells, target_cell, place_item, orientation)
+			_flatten_apply(cells, target_cell, place_item, orientation, place_color)
 		BuildTool.PLACE, BuildTool.REPLACE:
 			grid_map.remove_blocks(affected)
-			grid_map.place_blocks(affected, place_item, orientation)
+			grid_map.place_blocks(affected, place_item, orientation, place_color)
 		_:
-			grid_map.place_blocks(affected, place_item, orientation)
+			grid_map.place_blocks(affected, place_item, orientation, place_color)
 
 	_play_sfx(_sfx_land, 1.1, 1.3)
 	if _hand != null:
@@ -2596,7 +2618,8 @@ func _flatten_apply(
 	volume: Array[Vector3i],
 	target_cell: Vector3i,
 	item: int,
-	orientation: int
+	orientation: int,
+	color_index: int = -1
 ) -> void:
 	var target_y := target_cell.y
 	var remove: Array[Vector3i] = []
@@ -2619,7 +2642,7 @@ func _flatten_apply(
 	if not remove.is_empty():
 		grid_map.remove_blocks(remove)
 	if not place.is_empty():
-		grid_map.place_blocks(place, item, orientation)
+		grid_map.place_blocks(place, item, orientation, color_index)
 
 
 func _pattern_cells(cells: Array[Vector3i]) -> Array[Vector3i]:
@@ -2674,7 +2697,13 @@ func _area_size_volume(size: Vector3i) -> int:
 func _preview_color(destroying: bool, no_op: bool) -> Color:
 	if no_op:
 		return NOOP_PREVIEW_COLOR
-	return DESTROY_PREVIEW_COLOR if destroying else PLACE_PREVIEW_COLOR
+	if destroying:
+		return DESTROY_PREVIEW_COLOR
+	var cidx := _area_source_color if _area_source_item != -1 else _current_build_color()
+	if cidx >= 0:
+		var c: Color = COLOR_PALETTE.color_at(cidx)
+		return Color(c.r, c.g, c.b, PLACE_PREVIEW_COLOR.a)
+	return PLACE_PREVIEW_COLOR
 
 
 func _show_area_preview(
@@ -3809,6 +3838,7 @@ func _begin_sublevel_area(
 	_area_target_cell = hit_cell
 	_area_target_item = target_item
 	_area_source_item = -1
+	_area_source_color = -1
 	_area_resolved_item = -1
 	_area_resolved_orientation = 0
 	_area_placeable_scene = null
@@ -3818,6 +3848,7 @@ func _begin_sublevel_area(
 
 	if placing and _area_palette_id.is_empty():
 		_area_source_item = _current_build_item()
+		_area_source_color = _current_build_color()
 		if _area_source_item != -1:
 			var resolved := _resolve_placement(_area_source_item, [anchor])
 			_area_resolved_item = int(resolved["item"])
@@ -3946,6 +3977,7 @@ func _finish_sublevel_area() -> void:
 	_area_cells.clear()
 	_area_face_info.clear()
 	_area_source_item = -1
+	_area_source_color = -1
 	_area_resolved_item = -1
 	_area_resolved_orientation = 0
 	_area_placeable_scene = null
@@ -4114,10 +4146,10 @@ func _mutate_sublevel(
 
 	var data: Dictionary = sublevel.cells.duplicate(true)
 	var changed := 0
-	var palette_ids: Array[int] = []
+	var palette_entries: Array[Dictionary] = []
 	var palette_id := _active_palette_id()
-	if not palette_id.is_empty():
-		palette_ids = _palette_block_ids(palette_id)
+	if not palette_id.is_empty() and hud_manager != null:
+		palette_entries = hud_manager.get_palette_block_entries(palette_id)
 
 	match tool:
 		BuildTool.CLEAR:
@@ -4130,7 +4162,7 @@ func _mutate_sublevel(
 			for cell: Vector3i in cells:
 				if not data.has(cell):
 					continue
-				var placement := _sublevel_placement(cell, palette_ids)
+				var placement := _sublevel_placement(cell, palette_entries)
 				if placement.is_empty():
 					continue
 				data[cell] = placement
@@ -4143,7 +4175,7 @@ func _mutate_sublevel(
 				var above := cell + direction
 				if data.has(above):
 					continue
-				var placement := _sublevel_placement(cell, palette_ids)
+				var placement := _sublevel_placement(cell, palette_entries)
 				if placement.is_empty():
 					continue
 				data[above] = placement
@@ -4156,7 +4188,7 @@ func _mutate_sublevel(
 					continue
 				if data.has(cell):
 					continue
-				var placement := _sublevel_placement(cell, palette_ids)
+				var placement := _sublevel_placement(cell, palette_entries)
 				if placement.is_empty():
 					continue
 				data[cell] = placement
@@ -4176,16 +4208,22 @@ func _mutate_sublevel(
 
 func _sublevel_placement(
 	cell: Vector3i,
-	palette_ids: Array[int]
+	palette_entries: Array[Dictionary]
 ) -> Dictionary:
 	var item := -1
-	if not palette_ids.is_empty():
-		item = int(palette_ids[randi() % palette_ids.size()])
+	var color_index := -1
+	if not palette_entries.is_empty():
+		var chosen: Dictionary = palette_entries[randi() % palette_entries.size()]
+		item = int(chosen.get("item_id", -1))
+		color_index = int(chosen.get("color_index", -1))
 	else:
 		item = _current_build_item()
+		color_index = _current_build_color()
 	if item < 0:
 		return {}
-	return _resolve_placement(item, [cell])
+	var resolved := _resolve_placement(item, [cell])
+	resolved["color"] = color_index
+	return resolved
 
 
 func _sublevel_cell_overlaps_player(
@@ -4554,7 +4592,8 @@ func _update_hand() -> void:
 				_hand.call(
 					"show_block",
 					grid_map.mesh_library,
-					item_id
+					item_id,
+					_current_build_color()
 				)
 				return
 
@@ -4567,13 +4606,26 @@ func _current_build_item() -> int:
 	if hud_manager:
 		var palette_id := _active_palette_id()
 		if not palette_id.is_empty():
-			var palette_ids := _palette_block_ids(palette_id)
-			if palette_ids.is_empty():
+			var entries: Array[Dictionary] = hud_manager.get_palette_block_entries(palette_id)
+			if entries.is_empty():
 				_palette_preview_item = -1
-			elif not palette_ids.has(_palette_preview_item):
-				_palette_preview_item = palette_ids[randi() % palette_ids.size()]
+				_palette_preview_color = -1
+			else:
+				var found := false
+				for e: Dictionary in entries:
+					if (
+						int(e.get("item_id", -1)) == _palette_preview_item
+						and int(e.get("color_index", -1)) == _palette_preview_color
+					):
+						found = true
+						break
+				if not found:
+					var pick: Dictionary = entries[randi() % entries.size()]
+					_palette_preview_item = int(pick.get("item_id", -1))
+					_palette_preview_color = int(pick.get("color_index", -1))
 			return _palette_preview_item
 		_palette_preview_item = -1
+		_palette_preview_color = -1
 		return hud_manager.get_hotbar_item(
 			hud_manager.get_hotbar_selected_slot()
 		)
@@ -4582,6 +4634,16 @@ func _current_build_item() -> int:
 		return -1
 
 	return build_items[0]
+
+
+func _current_build_color() -> int:
+	if hud_manager == null:
+		return -1
+	if not _active_palette_id().is_empty():
+		return _palette_preview_color
+	return hud_manager.get_hotbar_color(
+		hud_manager.get_hotbar_selected_slot()
+	)
 
 
 func _active_palette_id() -> String:
@@ -4596,11 +4658,15 @@ func _reroll_palette_preview() -> void:
 	var palette_id := _active_palette_id()
 	if palette_id.is_empty() or hud_manager == null:
 		_palette_preview_item = -1
+		_palette_preview_color = -1
 		return
-	var ids := _palette_block_ids(palette_id)
+	var entries := hud_manager.get_palette_block_entries(palette_id)
 	_palette_preview_item = -1
-	if not ids.is_empty():
-		_palette_preview_item = ids[randi() % ids.size()]
+	_palette_preview_color = -1
+	if not entries.is_empty():
+		var pick: Dictionary = entries[randi() % entries.size()]
+		_palette_preview_item = int(pick.get("item_id", -1))
+		_palette_preview_color = int(pick.get("color_index", -1))
 
 
 func _palette_block_ids(palette_id: String) -> Array[int]:
@@ -4643,9 +4709,15 @@ func _on_inventory_item_selected(id: int) -> void:
 	_selected_placeable_scene = null # picking a block exits placeable mode
 
 	if hud_manager:
+		var color_index: int = (
+			hud_manager.get_last_selected_color()
+			if hud_manager.has_method("get_last_selected_color")
+			else -1
+		)
 		hud_manager.assign_hotbar_item(
 			hud_manager.get_hotbar_selected_slot(),
-			id
+			id,
+			color_index
 		)
 
 	_preview_item = -1
@@ -4710,17 +4782,19 @@ func _pick_aimed() -> void:
 	var water := _get_water_system()
 	var water_item: int = water.get_pick_item(cell) if water != null else -1
 	var picked := -1
+	var picked_color := -1
 
 	if water_item != -1:
 		picked = water_item
 	elif item != -1:
 		picked = _canonical_pick_item(item)
+		picked_color = grid_map.get_block_color(cell)
 
 	if picked == -1 or hud_manager == null:
 		return
 
 	var slot := hud_manager.get_hotbar_selected_slot()
-	hud_manager.assign_hotbar_item(slot, picked)
+	hud_manager.assign_hotbar_item(slot, picked, picked_color)
 	_selected_placeable_scene = null
 	_preview_item = -1
 	_manual_rotation = 0

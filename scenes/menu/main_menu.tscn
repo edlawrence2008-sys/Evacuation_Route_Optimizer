@@ -11,6 +11,7 @@
 [ext_resource type="Script" uid="uid://renbv5dbvfff" path="res://scenes/menu/menu_backdrop.gd" id="9_backdrop"]
 [ext_resource type="PackedScene" uid="uid://crksyxvtcbhx6" path="res://scenes/menu/pause_menu.tscn" id="10_pause"]
 [ext_resource type="PackedScene" path="res://scenes/menu/settings/sky_clouds_menu.tscn" id="11_sky_clouds"]
+[ext_resource type="PackedScene" path="res://scenes/menu/settings/lod_menu.tscn" id="12_lod"]
 
 [sub_resource type="Environment" id="Env_menu"]
 background_mode = 1
@@ -241,6 +242,8 @@ dim_unselected = true
 visible = false
 
 [node name="SkyCloudsPanel" parent="Panel" instance=ExtResource("11_sky_clouds")]
+
+[node name="LodPanel" parent="Panel" instance=ExtResource("12_lod")]
 
 [node name="GameplayPanel" parent="Panel" unique_id=1665189672 instance=ExtResource("4_gameplay")]
 

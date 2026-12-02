@@ -168,12 +168,8 @@ static func generate_all() -> Dictionary:
 				Vector3(panel_y_offset, 0.0, 0.0)
 			)
 
-		if base_name.ends_with("_colorbase"):
-			variant_count += _generate_color_variants(
-				blocks_root,
-				base_name,
-				texture
-			)
+		# Remove any legacy `_colorbase_cNN` nodes; colors now live per-cell.
+	variant_count += _prune_color_variants(blocks_root)
 
 	if texture_count == 0 and variant_count == 0:
 		var synced_items: int = _sync_mesh_library(blocks_root)
@@ -413,69 +409,16 @@ static func _generate_or_update_stairs(
 	return 1
 
 
-## Generates a full block plus slab/stair variants for every palette color when
-## the texture name ends in `_colorbase`. Names carry `_cNN`, which
-## BlockMaterials strips from the group id so all colors stay in one group.
-static func _generate_color_variants(
-	blocks_root: Node3D,
-	base_name: String,
-	texture: Texture2D
-) -> int:
-	var count := 0
-	var colors := COLOR_PALETTE.colors()
-	for index in colors.size():
-		var tint := colors[index]
-		var suffix := "_c%02d" % index
-
-		# The base texture stays shared; albedo_color tints it on the material.
-		# This avoids baking and storing 32 copies of every block texture.
-		count += _generate_or_update_block(
-			blocks_root,
-			GENERATED_PREFIX + base_name + suffix,
-			texture,
-			BLOCK_SIZE,
-			Vector3.ZERO,
-			tint
-		)
-		count += _generate_or_update_block(
-			blocks_root,
-			GENERATED_PREFIX + "Slab_Top_" + base_name + suffix,
-			texture,
-			Vector3(BLOCK_SIZE.x, SLAB_HEIGHT, BLOCK_SIZE.z),
-			Vector3(0.0, SLAB_HEIGHT * 0.5, 0.0),
-			tint
-		)
-		count += _generate_or_update_block(
-			blocks_root,
-			GENERATED_PREFIX + "Slab_Bottom_" + base_name + suffix,
-			texture,
-			Vector3(BLOCK_SIZE.x, SLAB_HEIGHT, BLOCK_SIZE.z),
-			Vector3(0.0, -SLAB_HEIGHT * 0.5, 0.0),
-			tint
-		)
-		count += _generate_or_update_block(
-			blocks_root,
-			GENERATED_PREFIX + "Slab_Side_" + base_name + suffix,
-			texture,
-			Vector3(BLOCK_SIZE.x * 0.5, BLOCK_SIZE.y, BLOCK_SIZE.z),
-			Vector3(BLOCK_SIZE.x * 0.25, 0.0, 0.0),
-			tint
-		)
-		count += _generate_or_update_stairs(
-			blocks_root,
-			GENERATED_PREFIX + "Stairs_" + base_name + suffix,
-			texture,
-			false,
-			tint
-		)
-		count += _generate_or_update_stairs(
-			blocks_root,
-			GENERATED_PREFIX + "Stairs_UpsideDown_" + base_name + suffix,
-			texture,
-			true,
-			tint
-		)
-	return count
+## Removes legacy `Auto_*_colorbase_cNN` nodes; per-cell tinting replaces them.
+static func _prune_color_variants(blocks_root: Node3D) -> int:
+	var removed := 0
+	for child: Node in blocks_root.get_children():
+		var item_name := String(child.name)
+		if COLOR_PALETTE.color_index(item_name) >= 0:
+			blocks_root.remove_child(child)
+			child.free()
+			removed += 1
+	return removed
 
 
 # ============================================================

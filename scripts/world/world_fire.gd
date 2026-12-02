@@ -136,6 +136,19 @@ func is_burning() -> bool:
 	return not burning_cells.is_empty()
 
 
+func get_damage_radius() -> float:
+	return DAMAGE_RADIUS
+
+
+func get_burning_world_positions() -> Array[Vector3]:
+	var positions: Array[Vector3] = []
+	if grid == null or not is_instance_valid(grid) or burning_cells.is_empty():
+		return positions
+	for cell_value: Variant in burning_cells.keys():
+		positions.append(_cell_world(cell_value as Vector3i))
+	return positions
+
+
 ## Frame count follows the actual strip height, so replacing fire.png with a
 ## different-length animation needs no code change (one column of 16 px frames).
 static func fire_frame_count() -> int:

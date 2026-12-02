@@ -1,27 +1,18 @@
 class_name HeightmapTerrainGenerator
 extends "res://scripts/world/WorldGenerator.gd"
 
-## Deterministic heightmap terrain with a hard one-block-per-cell slope limit.
-##
-## The footprint is bounded (default 256 x 256 blocks). Coarse heights are
-## generated on a lattice, projected to a Lipschitz surface with slope 1 block
-## per cell, then bilinearly interpolated and floored. Because adjacent lattice
-## nodes differ by at most `coarse_spacing` blocks, adjacent columns differ by at
-## most one block after interpolation, which is exactly what the existing A*
-## one-block stair steps and the walkability rule need.
-##
-## Every column emits `column_depth` blocks (surface + subsurface) so collision
-## and the downward ground probe have real geometry. This is not implicit solid:
-## no cells are stored below the emitted depth.
-##
-## Purity: output is a function of (seed, params, x, z). The coarse lattice is a
-## deterministic cache rebuilt after `invalidate()`.
+## Deterministic terrain generator supporting both bounded slope-limited worlds
+## and huge/unbounded continuous terrain with domain warping, mountain ranges,
+## terracing, elevation/slope block stratification, and direct LOD1 sampling.
 
 const SIZE_CHUNK: int = 16
 
 @export_group("Footprint")
 @export var footprint_origin: Vector2i = Vector2i(-128, -128)
 @export var footprint_size: Vector2i = Vector2i(256, 256)
+## When true (or when footprint_size <= 0 on either axis), generates endlessly
+## in all directions without allocating a global heightfield lattice.
+@export var unbounded: bool = false
 
 @export_group("Terrain")
 @export var base_height: int = 0
@@ -32,9 +23,16 @@ const SIZE_CHUNK: int = 16
 @export var lacunarity: float = 2.0
 ## 0 = rolling FBM, 1 = fully ridged. Blended into the height field.
 @export var ridge_amount: float = 0.35
-## Lattice spacing in blocks. The Lipschitz projection guarantees
-## |adjacent lattice heights| <= this, so the interpolated slope is <= 1 block
-## per cell regardless of amplitude.
+## 0..1 domain warping strength for winding ridges, basins, and organic shapes.
+@export var warp_strength: float = 0.0
+## 0..1 broad continental contrast separating low plains from high mountain ranges.
+@export var mountain_boost: float = 0.0
+## Number of terrace bands across full height (0 = smooth, 2..12 = mesa/canyon steps).
+@export var terrace_steps: int = 0
+## Keeps adjacent columns within <= 1 block delta so everything stays walkable.
+## Disable for dramatic cliffs and tall peaks.
+@export var enforce_walkable_slope: bool = true
+## Lattice spacing in blocks (used for legacy bounded small/medium worlds).
 @export var coarse_spacing: int = 8
 
 @export_group("Blocks")
@@ -44,14 +42,22 @@ const SIZE_CHUNK: int = 16
 @export var surface_block: String = ""
 @export var subsurface_item: int = 44
 @export var subsurface_block: String = ""
+## Stratified surface blocks by elevation and steepness (rocky cliffs, dirt basins).
+@export var elevation_materials: bool = false
+@export var low_block: String = "dirt_flat"
+@export var mid_block: String = "grass_rocky"
+@export var rock_block: String = "dirt_rough_rock"
+@export var peak_block: String = "grass_rockier"
+## When true (new default), fills subsurface blocks down to a standardized
+## flat bedrock plane at `world_depth_y` instead of a thin floating shell.
+@export var world_depth_enabled: bool = true
+@export var world_depth_y: int = -16
 @export var column_depth: int = 3
-## Bottom slab placed on the low side of every one-block terrain step. It splits
-## the riser into two half-block steps and softens the dark terrace contour.
-## Set to -1 (or disable `step_slabs_enabled`) to emit plain full-block columns.
+## Bottom slab placed on the low side of a one-block terrain step.
 @export var step_slab_item: int = 46
 @export var step_slabs_enabled: bool = true
 
-# Coarse lattice cache, rebuilt lazily.
+# Coarse lattice cache (only used for small bounded walkable-slope worlds).
 var _coarse: PackedFloat32Array = PackedFloat32Array()
 var _coarse_nx: int = 0
 var _coarse_nz: int = 0
@@ -63,7 +69,7 @@ func get_id() -> String:
 
 
 func get_version() -> int:
-	return 2
+	return 3
 
 
 func get_params() -> Dictionary:
@@ -71,6 +77,7 @@ func get_params() -> Dictionary:
 		"noise_seed": noise_seed,
 		"footprint_origin": [footprint_origin.x, footprint_origin.y],
 		"footprint_size": [footprint_size.x, footprint_size.y],
+		"unbounded": unbounded,
 		"base_height": base_height,
 		"amplitude": amplitude,
 		"scale": scale,
@@ -78,11 +85,22 @@ func get_params() -> Dictionary:
 		"persistence": persistence,
 		"lacunarity": lacunarity,
 		"ridge_amount": ridge_amount,
+		"warp_strength": warp_strength,
+		"mountain_boost": mountain_boost,
+		"terrace_steps": terrace_steps,
+		"enforce_walkable_slope": enforce_walkable_slope,
 		"coarse_spacing": coarse_spacing,
 		"surface_item": surface_item,
 		"surface_block": surface_block,
 		"subsurface_item": subsurface_item,
 		"subsurface_block": subsurface_block,
+		"elevation_materials": elevation_materials,
+		"low_block": low_block,
+		"mid_block": mid_block,
+		"rock_block": rock_block,
+		"peak_block": peak_block,
+		"world_depth_enabled": world_depth_enabled,
+		"world_depth_y": world_depth_y,
 		"column_depth": column_depth,
 		"step_slab_item": step_slab_item,
 		"step_slabs_enabled": step_slabs_enabled,
@@ -103,6 +121,7 @@ func apply_params(params: Dictionary) -> void:
 	if size is Array and (size as Array).size() >= 2:
 		footprint_size = Vector2i(int(size[0]), int(size[1]))
 
+	unbounded = bool(params.get("unbounded", unbounded))
 	base_height = int(params.get("base_height", base_height))
 	amplitude = float(params.get("amplitude", amplitude))
 	scale = maxf(1.0, float(params.get("scale", scale)))
@@ -110,11 +129,24 @@ func apply_params(params: Dictionary) -> void:
 	persistence = clampf(float(params.get("persistence", persistence)), 0.0, 1.0)
 	lacunarity = maxf(1.0, float(params.get("lacunarity", lacunarity)))
 	ridge_amount = clampf(float(params.get("ridge_amount", ridge_amount)), 0.0, 1.0)
+	warp_strength = clampf(float(params.get("warp_strength", warp_strength)), 0.0, 1.0)
+	mountain_boost = clampf(float(params.get("mountain_boost", mountain_boost)), 0.0, 1.0)
+	terrace_steps = clampi(int(params.get("terrace_steps", terrace_steps)), 0, 32)
+	enforce_walkable_slope = bool(
+		params.get("enforce_walkable_slope", enforce_walkable_slope)
+	)
 	coarse_spacing = maxi(1, int(params.get("coarse_spacing", coarse_spacing)))
 	surface_item = int(params.get("surface_item", surface_item))
 	surface_block = String(params.get("surface_block", surface_block))
 	subsurface_item = int(params.get("subsurface_item", subsurface_item))
 	subsurface_block = String(params.get("subsurface_block", subsurface_block))
+	elevation_materials = bool(params.get("elevation_materials", elevation_materials))
+	low_block = String(params.get("low_block", low_block))
+	mid_block = String(params.get("mid_block", mid_block))
+	rock_block = String(params.get("rock_block", rock_block))
+	peak_block = String(params.get("peak_block", peak_block))
+	world_depth_enabled = bool(params.get("world_depth_enabled", world_depth_enabled))
+	world_depth_y = int(params.get("world_depth_y", world_depth_y))
 	column_depth = maxi(1, int(params.get("column_depth", column_depth)))
 	step_slab_item = int(params.get("step_slab_item", step_slab_item))
 	step_slabs_enabled = bool(
@@ -123,28 +155,59 @@ func apply_params(params: Dictionary) -> void:
 	invalidate()
 
 
+func _is_unbounded() -> bool:
+	return unbounded or footprint_size.x <= 0 or footprint_size.y <= 0
+
+
+func _use_continuous_sampling() -> bool:
+	return (
+		_is_unbounded()
+		or footprint_size.x > 512
+		or footprint_size.y > 512
+		or not enforce_walkable_slope
+		or warp_strength > 0.0
+		or mountain_boost > 0.0
+		or terrace_steps > 0
+	)
+
+
 ## `surface_block` wins when set; otherwise the explicit item id is used.
 func _surface_item_id() -> int:
 	if not surface_block.strip_edges().is_empty():
-		return BLOCK_IDS.id_for_name(surface_block)
+		var resolved: int = BLOCK_IDS.id_for_name(surface_block)
+		if resolved >= 0:
+			return resolved
 	return surface_item
 
 
 func _subsurface_item_id() -> int:
 	if not subsurface_block.strip_edges().is_empty():
-		return BLOCK_IDS.id_for_name(subsurface_block)
+		var resolved: int = BLOCK_IDS.id_for_name(subsurface_block)
+		if resolved >= 0:
+			return resolved
 	if subsurface_item >= 0:
 		return subsurface_item
 	return _surface_item_id()
+
+
+func _resolve_block_or(block_name: String, fallback: int) -> int:
+	var clean := block_name.strip_edges()
+	if clean.is_empty():
+		return fallback
+	var resolved: int = BLOCK_IDS.id_for_name(clean)
+	return resolved if resolved >= 0 else fallback
 
 
 ## Call after changing exported fields directly (the inspector does not know
 ## when the cache is stale).
 func invalidate() -> void:
 	_coarse_ready = false
+	_coarse = PackedFloat32Array()
 
 
 func covers(x: int, z: int) -> bool:
+	if _is_unbounded():
+		return true
 	return (
 		x >= footprint_origin.x
 		and x < footprint_origin.x + footprint_size.x
@@ -154,6 +217,8 @@ func covers(x: int, z: int) -> bool:
 
 
 func covers_chunk(chunk: Vector2i) -> bool:
+	if _is_unbounded():
+		return true
 	var origin := chunk * SIZE_CHUNK
 	return (
 		origin.x < footprint_origin.x + footprint_size.x
@@ -164,13 +229,15 @@ func covers_chunk(chunk: Vector2i) -> bool:
 
 
 func get_footprint_chunk_count() -> int:
+	if _is_unbounded():
+		return 0
 	var chunks_x: int = int(ceil(float(footprint_size.x) / float(SIZE_CHUNK)))
 	var chunks_z: int = int(ceil(float(footprint_size.y) / float(SIZE_CHUNK)))
 	return chunks_x * chunks_z
 
 
 func get_footprint_chunk_rect() -> Rect2i:
-	if footprint_size.x <= 0 or footprint_size.y <= 0:
+	if _is_unbounded():
 		return Rect2i()
 
 	var min_chunk := Vector2i(
@@ -203,6 +270,9 @@ func generate_column(
 	context: Dictionary = {}
 ) -> Array:
 	var result: Array = []
+	if not covers_chunk(chunk):
+		return result
+
 	var chunk_size: int = int(context.get("chunk_size", 16))
 	var min_y: int = int(context.get("min_y", -256))
 	var max_y: int = int(context.get("max_y", 255))
@@ -210,11 +280,16 @@ func generate_column(
 	var depth: int = maxi(1, column_depth)
 	var surface: int = _surface_item_id()
 	var subsurface: int = _subsurface_item_id()
+	var low_id: int = _resolve_block_or(low_block, surface) if elevation_materials else surface
+	var mid_id: int = _resolve_block_or(mid_block, surface) if elevation_materials else surface
+	var rock_id: int = _resolve_block_or(rock_block, surface) if elevation_materials else surface
+	var peak_id: int = _resolve_block_or(peak_block, rock_id) if elevation_materials else surface
 
-	_ensure_coarse()
+	if not _use_continuous_sampling():
+		_ensure_coarse()
 
-	# Sample the chunk plus a one-cell border once, so step detection does not
-	# re-interpolate the height field four extra times per column.
+	# Sample the chunk plus a one-cell border once, so step detection and slope
+	# classification do not re-evaluate the height field per neighbor.
 	var span: int = chunk_size + 2
 	var heights := PackedInt32Array()
 	heights.resize(span * span)
@@ -240,15 +315,46 @@ func generate_column(
 			var grid_z: int = local_z + 1
 			var top: int = heights[grid_x + grid_z * span]
 
-			for step in depth:
-				var y: int = top - step
+			var h_e: int = heights[grid_x + 1 + grid_z * span]
+			var h_w: int = heights[grid_x - 1 + grid_z * span]
+			var h_s: int = heights[grid_x + (grid_z + 1) * span]
+			var h_n: int = heights[grid_x + (grid_z - 1) * span]
 
+			var max_neighbor_delta: int = maxi(
+				maxi(absi(h_e - top) if h_e > -999999 else 0, absi(h_w - top) if h_w > -999999 else 0),
+				maxi(absi(h_s - top) if h_s > -999999 else 0, absi(h_n - top) if h_n > -999999 else 0)
+			)
+
+			var col_surface: int = surface
+			var col_sub: int = subsurface
+			if elevation_materials:
+				col_surface = _pick_stratified_surface(
+					top, max_neighbor_delta, surface, low_id, mid_id, rock_id, peak_id
+				)
+				if max_neighbor_delta >= 2:
+					col_sub = rock_id
+
+			# Fill cliff risers down to the lowest neighbor so steep cliffs have
+			# no exposed gaps instead of stopping at `column_depth`.
+			var min_neighbor: int = top
+			for nh: int in [h_e, h_w, h_s, h_n]:
+				if nh > -999999:
+					min_neighbor = mini(min_neighbor, nh)
+			var col_depth: int = maxi(depth, top - min_neighbor + 1)
+			var bottom_y: int = top - col_depth + 1
+			var bedrock_y: int = top - col_depth
+			if world_depth_enabled:
+				var bedrock_plane_y: int = clampi(world_depth_y, min_y, max_y)
+				bedrock_y = mini(bedrock_plane_y, top - 1)
+				bottom_y = bedrock_y + 1
+
+			for y: int in range(top, bottom_y - 1, -1):
 				if y < min_y or y > max_y:
 					continue
 
 				result.append({
 					"position": Vector3i(world_x, y, world_z),
-					"item": surface if step == 0 else subsurface,
+					"item": col_surface if y == top else col_sub,
 					"orientation": 0,
 				})
 
@@ -256,7 +362,7 @@ func generate_column(
 				result,
 				world_x,
 				world_z,
-				top - depth,
+				bedrock_y,
 				min_y,
 				max_y
 			)
@@ -264,14 +370,14 @@ func generate_column(
 			if not step_slabs_enabled or step_slab_item < 0:
 				continue
 
-			var has_higher_neighbour: bool = (
-				heights[grid_x + 1 + grid_z * span] > top
-				or heights[grid_x - 1 + grid_z * span] > top
-				or heights[grid_x + (grid_z + 1) * span] > top
-				or heights[grid_x + (grid_z - 1) * span] > top
+			var has_step_up: bool = (
+				h_e == top + 1
+				or h_w == top + 1
+				or h_s == top + 1
+				or h_n == top + 1
 			)
 
-			if not has_higher_neighbour:
+			if not has_step_up:
 				continue
 
 			var slab_y: int = top + 1
@@ -288,12 +394,116 @@ func generate_column(
 	return result
 
 
+## Direct LOD1 (2x2x2 coarse voxel) mip sampler for fast far-horizon rendering
+## without generating all 256 full-resolution columns per chunk.
+func sample_lod1_mip(chunk: Vector2i, _context: Dictionary = {}) -> Dictionary:
+	var out: Dictionary = {}
+	if not covers_chunk(chunk):
+		return out
+
+	if not _use_continuous_sampling():
+		_ensure_coarse()
+
+	var surface: int = _surface_item_id()
+	var subsurface: int = _subsurface_item_id()
+	var low_id: int = _resolve_block_or(low_block, surface) if elevation_materials else surface
+	var mid_id: int = _resolve_block_or(mid_block, surface) if elevation_materials else surface
+	var rock_id: int = _resolve_block_or(rock_block, surface) if elevation_materials else surface
+	var peak_id: int = _resolve_block_or(peak_block, rock_id) if elevation_materials else surface
+
+	var origin: Vector2i = chunk * SIZE_CHUNK
+	var coarse_depths := PackedInt32Array()
+	coarse_depths.resize(100) # 10 x 10 grid (8x8 interior + 1-coarse border)
+	coarse_depths.fill(-1000000)
+
+	for gx: int in 10:
+		for gz: int in 10:
+			var wx: int = origin.x + (gx - 1) * 2 + 1
+			var wz: int = origin.y + (gz - 1) * 2 + 1
+			if covers(wx, wz):
+				coarse_depths[gx + gz * 10] = _height_at(wx, wz)
+
+	var min_layers: int = maxi(1, ceili(float(maxi(1, column_depth)) * 0.5))
+	var cx_base: int = chunk.x * 8
+	var cz_base: int = chunk.y * 8
+
+	for lx: int in 8:
+		for lz: int in 8:
+			var gx: int = lx + 1
+			var gz: int = lz + 1
+			var h: int = coarse_depths[gx + gz * 10]
+			if h <= -999999:
+				continue
+
+			var h_e: int = coarse_depths[gx + 1 + gz * 10]
+			var h_w: int = coarse_depths[gx - 1 + gz * 10]
+			var h_s: int = coarse_depths[gx + (gz + 1) * 10]
+			var h_n: int = coarse_depths[gx + (gz - 1) * 10]
+
+			var slope_estimate: int = 0
+			var min_nb_h: int = h
+			for nh: int in [h_e, h_w, h_s, h_n]:
+				if nh > -999999:
+					slope_estimate = maxi(slope_estimate, int(ceil(float(absi(nh - h)) * 0.5)))
+					min_nb_h = mini(min_nb_h, nh)
+
+			var col_surface: int = surface
+			var col_sub: int = subsurface
+			if elevation_materials:
+				col_surface = _pick_stratified_surface(
+					h, slope_estimate, surface, low_id, mid_id, rock_id, peak_id
+				)
+				if slope_estimate >= 2:
+					col_sub = rock_id
+
+			var top_cy: int = floori(float(h) * 0.5)
+			var min_nb_cy: int = floori(float(min_nb_h) * 0.5)
+			var bottom_cy: int = mini(top_cy - min_layers + 1, min_nb_cy)
+			if world_depth_enabled:
+				var plane_cy: int = floori(float(world_depth_y) * 0.5)
+				bottom_cy = mini(bottom_cy, plane_cy)
+
+			for cy: int in range(bottom_cy, top_cy + 1):
+				out[Vector3i(cx_base + lx, cy, cz_base + lz)] = (
+					col_surface if cy == top_cy else col_sub
+				)
+
+	return out
+
+
+func _pick_stratified_surface(
+	height: int,
+	slope: int,
+	surface_id: int,
+	low_id: int,
+	mid_id: int,
+	rock_id: int,
+	peak_id: int
+) -> int:
+	var amp_ref: float = maxf(amplitude, 1.0)
+	var rel: float = float(height - base_height) / amp_ref
+	if slope >= 2:
+		return rock_id
+	if rel >= 0.72:
+		return peak_id
+	if rel >= 0.45:
+		return rock_id
+	if rel >= 0.18:
+		return mid_id
+	if rel <= -0.45:
+		return low_id
+	return surface_id
+
+
 # ---------------------------------------------------------------------------
 # Height field
 # ---------------------------------------------------------------------------
 
 func _ensure_coarse() -> void:
 	if _coarse_ready:
+		return
+	if _is_unbounded():
+		_coarse_ready = true
 		return
 
 	var spacing: int = maxi(1, coarse_spacing)
@@ -360,6 +570,9 @@ func _lipschitz_project(step: float) -> void:
 
 
 func _height_at(x: int, z: int) -> int:
+	if _use_continuous_sampling():
+		return floori(_continuous_height_float(x, z))
+
 	_ensure_coarse()
 
 	var spacing: float = float(maxi(1, coarse_spacing))
@@ -387,9 +600,71 @@ func _height_at(x: int, z: int) -> int:
 	return floori(top)
 
 
+func _continuous_height_float(x: int, z: int) -> float:
+	var inv_scale: float = 1.0 / maxf(1.0, scale)
+	var sx: float = float(x)
+	var sz: float = float(z)
+	var warp_gain: float = 1.0
+
+	if warp_strength > 0.0:
+		var warp_scale: float = scale * 1.4
+		var warp_inv: float = 1.0 / maxf(1.0, warp_scale)
+		var warp_amp: float = scale * 0.55 * warp_strength
+		var wx_n: float = _value_noise(sx * warp_inv, sz * warp_inv, 31) - 0.5
+		var wz_n: float = _value_noise(sx * warp_inv + 37.0, sz * warp_inv - 19.0, 47) - 0.5
+		sx += wx_n * warp_amp * 2.0
+		sz += wz_n * warp_amp * 2.0
+		warp_gain += warp_amp * 3.0 * warp_inv
+
+	var n: float = _fbm_float(sx, sz)
+	n = lerpf(n, 1.0 - absf(2.0 * n - 1.0), ridge_amount)
+
+	var mask: float = 1.0
+	var boost_slope_add: float = 0.0
+	if mountain_boost > 0.0:
+		var cont_inv: float = 1.0 / maxf(1.0, scale * 2.5)
+		var c_noise: float = _value_noise(float(x) * cont_inv + 11.0, float(z) * cont_inv - 23.0, 97)
+		var shaped: float = lerpf(0.20, 1.0, pow(clampf(c_noise, 0.0, 1.0), 1.6))
+		mask = lerpf(1.0, shaped, mountain_boost)
+		boost_slope_add = mountain_boost * 1.5 * cont_inv
+
+	if terrace_steps >= 2:
+		var steps_f: float = float(terrace_steps)
+		var scaled: float = n * steps_f
+		var base_step: float = floor(scaled)
+		var frac: float = scaled - base_step
+		var smooth_frac: float = frac * frac * (3.0 - 2.0 * frac)
+		n = (base_step + lerpf(frac, smooth_frac, 0.7)) / steps_f
+
+	var eff_amp: float = amplitude
+	if enforce_walkable_slope and eff_amp > 0.0:
+		# Smoothstep max single-axis derivative is 1.5 per lattice unit.
+		var freq: float = 1.0
+		var oct_amp: float = 1.0
+		var amp_norm: float = 0.0
+		var deriv_sum: float = 0.0
+		for _o in maxi(1, octaves):
+			deriv_sum += oct_amp * freq * inv_scale * 1.5
+			amp_norm += oct_amp
+			oct_amp *= clampf(persistence, 0.0, 1.0)
+			freq *= maxf(1.0, lacunarity)
+		var fbm_deriv: float = (deriv_sum / maxf(amp_norm, 0.0001)) * (1.0 + ridge_amount) * warp_gain
+		if terrace_steps >= 2:
+			fbm_deriv *= 1.5
+		var max_dh_per_block: float = 2.0 * eff_amp * (fbm_deriv * mask + boost_slope_add)
+		if max_dh_per_block > 0.88:
+			eff_amp *= 0.88 / max_dh_per_block
+
+	return float(base_height) + (n - 0.5) * 2.0 * eff_amp * mask
+
+
+func _fbm(x: int, z: int) -> float:
+	return _fbm_float(float(x), float(z))
+
+
 ## Value-noise FBM in [0, 1]. No shared RNG; every lattice value comes from the
 ## coordinate hash, so the result is stable across processes and call orders.
-func _fbm(x: int, z: int) -> float:
+func _fbm_float(x: float, z: float) -> float:
 	var frequency: float = 1.0
 	var octave_amplitude: float = 1.0
 	var total: float = 0.0
@@ -398,8 +673,8 @@ func _fbm(x: int, z: int) -> float:
 
 	for octave in maxi(1, octaves):
 		total += octave_amplitude * _value_noise(
-			float(x) * frequency * scale_inv,
-			float(z) * frequency * scale_inv,
+			x * frequency * scale_inv,
+			z * frequency * scale_inv,
 			octave
 		)
 		normaliser += octave_amplitude

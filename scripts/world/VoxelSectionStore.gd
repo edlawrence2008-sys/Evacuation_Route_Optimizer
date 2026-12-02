@@ -30,6 +30,38 @@ const FORMAT_VERSION: int = 1
 const INVALID: int = -1
 const NO_HEIGHT: int = 2147483647
 
+const ORIENT_MASK: int = 0xFF
+const ITEM_SHIFT: int = 8
+const ITEM_MASK: int = 0xFFFF
+const COLOR_SHIFT: int = 24
+const COLOR_MASK: int = 0x7F  # 0 = uncolored, 1..127 = palette index + 1
+
+
+static func pack_cell(item: int, orientation: int = 0, color_index: int = -1) -> int:
+	var color_code: int = 0 if color_index < 0 else clampi(color_index + 1, 1, COLOR_MASK)
+	return (
+		(color_code << COLOR_SHIFT)
+		| ((item & ITEM_MASK) << ITEM_SHIFT)
+		| (orientation & ORIENT_MASK)
+	)
+
+
+static func unpack_item(value: int) -> int:
+	return INVALID if value < 0 else ((value >> ITEM_SHIFT) & ITEM_MASK)
+
+
+static func unpack_orientation(value: int) -> int:
+	return 0 if value < 0 else (value & ORIENT_MASK)
+
+
+static func unpack_color_code(value: int) -> int:
+	return 0 if value < 0 else ((value >> COLOR_SHIFT) & COLOR_MASK)
+
+
+static func unpack_color_index(value: int) -> int:
+	var code: int = unpack_color_code(value)
+	return -1 if code <= 0 else (code - 1)
+
 
 ## One 16x16x16 cuboid. Modes are private to the store; use the store API.
 class Section:
@@ -140,8 +172,9 @@ class Section:
 						base_y + (local >> 8),
 						base_z + ((local >> 4) & 15)
 					),
-					"item": value >> 8,
-					"orientation": value & 0xFF,
+					"item": (value >> ITEM_SHIFT) & ITEM_MASK,
+					"orientation": value & ORIENT_MASK,
+					"color": ((value >> COLOR_SHIFT) & COLOR_MASK) - 1,
 				})
 		elif mode == MODE_DENSE:
 			for local in VOLUME:
@@ -155,8 +188,9 @@ class Section:
 						base_y + (local >> 8),
 						base_z + ((local >> 4) & 15)
 					),
-					"item": value >> 8,
-					"orientation": value & 0xFF,
+					"item": (value >> ITEM_SHIFT) & ITEM_MASK,
+					"orientation": value & ORIENT_MASK,
+					"color": ((value >> COLOR_SHIFT) & COLOR_MASK) - 1,
 				})
 
 	## Appends cells and their item ids in one pass, avoiding a second
@@ -176,7 +210,7 @@ class Section:
 					base_y + (local >> 8),
 					base_z + ((local >> 4) & 15)
 				))
-				out_items.append(sparse_values[i] >> 8)
+				out_items.append((sparse_values[i] >> ITEM_SHIFT) & ITEM_MASK)
 		elif mode == MODE_DENSE:
 			for local in VOLUME:
 				var palette_index: int = _read_index(local)
@@ -187,7 +221,7 @@ class Section:
 					base_y + (local >> 8),
 					base_z + ((local >> 4) & 15)
 				))
-				out_items.append(palette[palette_index] >> 8)
+				out_items.append((palette[palette_index] >> ITEM_SHIFT) & ITEM_MASK)
 
 	func get_min_local_y() -> int:
 		var lowest: int = 16
@@ -478,7 +512,12 @@ func clear() -> void:
 	_cached_section = null
 
 
-func set_cell(cell: Vector3i, item: int, orientation: int = 0) -> void:
+func set_cell(
+	cell: Vector3i,
+	item: int,
+	orientation: int = 0,
+	color_index: int = -1
+) -> void:
 	if item < 0:
 		remove_cell(cell)
 		return
@@ -505,7 +544,7 @@ func set_cell(cell: Vector3i, item: int, orientation: int = 0) -> void:
 
 	_cached_section.set_value(
 		local_index(cell, column, sy),
-		(item << 8) | (orientation & 0xFF)
+		pack_cell(item, orientation, color_index)
 	)
 
 
@@ -540,13 +579,19 @@ func get_value(cell: Vector3i) -> int:
 
 
 func get_cell_item(cell: Vector3i) -> int:
-	var value: int = get_value(cell)
-	return INVALID if value < 0 else (value >> 8)
+	return unpack_item(get_value(cell))
 
 
 func get_cell_orientation(cell: Vector3i) -> int:
-	var value: int = get_value(cell)
-	return 0 if value < 0 else (value & 0xFF)
+	return unpack_orientation(get_value(cell))
+
+
+func get_cell_color_code(cell: Vector3i) -> int:
+	return unpack_color_code(get_value(cell))
+
+
+func get_cell_color(cell: Vector3i) -> int:
+	return unpack_color_index(get_value(cell))
 
 
 func has_cell(cell: Vector3i) -> bool:
@@ -882,7 +927,7 @@ func import_column(
 				continue
 
 			palette[i] = raw
-			var item: int = raw >> 8
+			var item: int = unpack_item(raw)
 
 			if not valid_items.has(item):
 				return false
@@ -930,7 +975,7 @@ func import_column(
 			for i in sparse_count:
 				values[i] = cursor.u32()
 
-				if not valid_items.has(values[i] >> 8):
+				if not valid_items.has(unpack_item(values[i])):
 					return false
 
 			section.mode = Section.MODE_SPARSE
@@ -1026,8 +1071,9 @@ static func decode_column(
 						base_y + (local >> 8),
 						base_z + ((local >> 4) & 15)
 					),
-					"item": value >> 8,
-					"orientation": value & 0xFF,
+					"item": unpack_item(value),
+					"orientation": unpack_orientation(value),
+					"color": unpack_color_index(value),
 				})
 		elif mode == Section.MODE_SPARSE:
 			if cursor.remaining() < 4:
@@ -1056,8 +1102,9 @@ static func decode_column(
 						base_y + (local >> 8),
 						base_z + ((local >> 4) & 15)
 					),
-					"item": value >> 8,
-					"orientation": value & 0xFF,
+					"item": unpack_item(value),
+					"orientation": unpack_orientation(value),
+					"color": unpack_color_index(value),
 				})
 
 	return result

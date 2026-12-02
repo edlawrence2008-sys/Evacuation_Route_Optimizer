@@ -38,7 +38,8 @@ func setup(grid_ref: NavGridMap, host_node: Node3D) -> void:
 func spawn(
 	world_cells: Array,
 	items: Dictionary,
-	orientations: Dictionary
+	orientations: Dictionary,
+	colors: Dictionary = {}
 ) -> SubLevel:
 	if grid == null or host == null or world_cells.is_empty():
 		return null
@@ -63,6 +64,7 @@ func spawn(
 		local_cells[cell - origin] = {
 			"item": item,
 			"orientation": int(orientations.get(cell, 0)),
+			"color": int(colors.get(cell, -1)),
 		}
 
 	if local_cells.is_empty():
@@ -365,11 +367,13 @@ func dock_now(node: SubLevel) -> bool:
 		var entry: Dictionary = placement[target]
 		var item: int = int(entry.get("item", -1))
 		var orientation: int = int(entry.get("orientation", 0))
-		var key := "%d:%d" % [item, orientation]
+		var color_index: int = int(entry.get("color", -1))
+		var key := "%d:%d:%d" % [item, orientation, color_index]
 		if not groups.has(key):
 			groups[key] = {
 				"item": item,
 				"orientation": orientation,
+				"color": color_index,
 				"cells": [],
 			}
 		groups[key]["cells"].append(target)
@@ -378,7 +382,12 @@ func dock_now(node: SubLevel) -> bool:
 		var entry: Dictionary = groups[key]
 		var cells: Array[Vector3i] = []
 		cells.assign(entry["cells"])
-		grid.place_blocks(cells, int(entry["item"]), int(entry["orientation"]))
+		grid.place_blocks(
+			cells,
+			int(entry["item"]),
+			int(entry["orientation"]),
+			int(entry.get("color", -1))
+		)
 
 	# Docking turns the body into world cells; furniture stays where it was
 	# instead of being freed with the body.
@@ -414,11 +423,13 @@ func staticify(node: SubLevel) -> int:
 		if item < 0:
 			continue
 		var orientation: int = int(entry.get("orientation", 0))
-		var key := "%d:%d" % [item, orientation]
+		var color_index: int = int(entry.get("color", -1))
+		var key := "%d:%d:%d" % [item, orientation, color_index]
 		if not groups.has(key):
 			groups[key] = {
 				"item": item,
 				"orientation": orientation,
+				"color": color_index,
 				"cells": [],
 			}
 		groups[key]["cells"].append(target)
@@ -431,7 +442,8 @@ func staticify(node: SubLevel) -> int:
 		placed += grid.place_blocks(
 			cells,
 			int(group["item"]),
-			int(group["orientation"])
+			int(group["orientation"]),
+			int(group.get("color", -1))
 		)
 
 	if placed == 0:

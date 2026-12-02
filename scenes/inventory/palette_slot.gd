@@ -10,6 +10,7 @@ extends Control
 signal slot_changed(index: int, data: Dictionary)
 
 const SLOT_TEXTURE := preload("res://textures/inventory/hotbar.png")
+const COLOR_PALETTE := preload("res://scripts/color_palette_db.gd")
 const SLOT_SIZE := 56.0
 
 var index: int = 0
@@ -98,9 +99,15 @@ func refresh_icon() -> void:
 
 func _refresh() -> void:
 	var icon := _resolved_icon()
+	var color_index := int(data.get("color_index", -1))
 	if _icon != null:
 		_icon.texture = icon
 		_icon.visible = icon != null
+		_icon.self_modulate = (
+			COLOR_PALETTE.color_at(color_index)
+			if color_index >= 0 and String(data.get("kind", "block")) == "block"
+			else Color.WHITE
+		)
 
 	var display := _display_name()
 	if _label != null:
@@ -246,6 +253,7 @@ func _normalize_drop(payload: Dictionary) -> Dictionary:
 			"kind": "block",
 			"item_id": int(item.get("item_id", -1)),
 			"item_name": String(item.get("name", "")),
+			"color_index": int(item.get("color_index", -1)),
 			"preview": item.get("preview"),
 		}
 
@@ -262,6 +270,7 @@ func _normalize_drop(payload: Dictionary) -> Dictionary:
 			"kind": "block",
 			"item_id": int(payload.get("hotbar_item_id", -1)),
 			"item_name": String(payload.get("item_name", "")),
+			"color_index": int(payload.get("color_index", -1)),
 			"preview": payload.get("preview"),
 		}
 
@@ -288,6 +297,7 @@ func _to_container_item(item: Dictionary) -> Dictionary:
 	return {
 		"kind": "block",
 		"item_id": int(item.get("item_id", -1)),
+		"color_index": int(item.get("color_index", -1)),
 		"preview": icon,
 		"name": String(item.get("display_name", item.get("item_name", ""))),
 	}
@@ -320,6 +330,12 @@ func _build_drag_preview() -> Control:
 		rect.position = Vector2(-22.0, -22.0)
 		rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		rect.modulate = Color(1.0, 1.0, 1.0, 0.9)
+		var color_index := int(data.get("color_index", -1))
+		rect.self_modulate = (
+			COLOR_PALETTE.color_at(color_index)
+			if color_index >= 0 and String(data.get("kind", "block")) == "block"
+			else Color.WHITE
+		)
 		root.add_child(rect)
 	else:
 		var label := Label.new()

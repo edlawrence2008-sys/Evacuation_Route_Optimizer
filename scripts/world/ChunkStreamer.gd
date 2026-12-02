@@ -4,6 +4,8 @@ extends Node
 
 const CHUNK_STORE = preload("res://scripts/world/ChunkFileStore.gd")
 const VoxelSectionStoreScript := preload("res://scripts/world/VoxelSectionStore.gd")
+const VOXEL_LOD_CACHE = preload("res://scripts/world/VoxelLodCache.gd")
+const VOXEL_LOD_BUILDER = preload("res://scripts/world/VoxelLodBuilder.gd")
 const BLOCK_IDS = preload("res://scripts/world/block_ids.gd")
 
 ## Budgeted chunk streaming around the player.
@@ -22,6 +24,12 @@ const BLOCK_IDS = preload("res://scripts/world/block_ids.gd")
 @export var unload_radius_chunks: int = 22
 ## Chunks farther than this are not meshed.
 @export var mesh_radius_chunks: int = 8
+## Additional chunks beyond full detail rendered at LOD1 (2x2x2 super-chunks)
+## when /lod on is active. Pinned as a future user setting.
+@export var lod1_extra_chunks: int = 6
+## Additional chunks beyond LOD1 rendered at LOD2 (4x4x4 super-chunks)
+## when /lod on is active. Pinned as a future user setting.
+@export var lod2_extra_chunks: int = 10
 ## Chunks farther than this are not added to the AStar graph.
 @export var nav_radius_chunks: int = 4
 ## Missing chunks inside this radius receive a generated flat floor.
@@ -81,6 +89,7 @@ var _player: Node3D = null
 var _grid: NavGridMap = null
 var _mesher: ChunkMesher = null
 var _store = null
+var _lod_cache = null
 var _floor_item: int = 44
 ## Bedrock sits directly under the generated flat floor so a fallback chunk is
 ## anchored even after the structural system lands.
@@ -103,6 +112,8 @@ var _nav_queue: Array[Vector2i] = []
 ## Chunks already waiting in `_nav_queue`, so a re-scan or a chunk load cannot
 ## queue the same build twice.
 var _nav_pending: Dictionary = {}
+var _lod_backfill_queue: Array[Vector2i] = []
+var _lod_backfill_pending: Dictionary = {}
 
 var _last_center: Vector2i = Vector2i.ZERO
 var _view_initialized: bool = false
@@ -127,8 +138,11 @@ func _ready() -> void:
 		return
 
 	_store = CHUNK_STORE.new(chunk_store_dir)
+	_lod_cache = VOXEL_LOD_CACHE.new(chunk_store_dir.rstrip("/") + "/lod")
 	_saved = _store.list_chunks()
 	_mesher = _grid.get_mesher()
+	if _mesher != null:
+		_mesher.set_lod_cache(_lod_cache)
 	_floor_item = _resolve_floor_item()
 	_bedrock_item = BLOCK_IDS.bedrock_id()
 
@@ -165,6 +179,7 @@ func _process(delta: float) -> void:
 	_pump_loads()
 	_pump_unloads()
 	_pump_nav()
+	_pump_lod_backfill()
 
 
 func _exit_tree() -> void:
@@ -496,12 +511,19 @@ func reset_streaming() -> void:
 	_unload_queue.clear()
 	_nav_queue.clear()
 	_nav_pending.clear()
+	_lod_backfill_queue.clear()
+	_lod_backfill_pending.clear()
 	_last_center = Vector2i.ZERO
 	_view_initialized = false
 	_scan_timer = 0.0
 
+	if _store == null:
+		_store = CHUNK_STORE.new(chunk_store_dir)
+	_lod_cache = VOXEL_LOD_CACHE.new(chunk_store_dir.rstrip("/") + "/lod")
+
 	if _mesher != null:
 		_mesher.clear_chunks()
+		_mesher.set_lod_cache(_lod_cache)
 
 	_update_view(true)
 
@@ -548,6 +570,8 @@ func save_dirty_loaded() -> int:
 		if _store.save_chunk(chunk, _grid.serialize_chunk(chunk)):
 			_grid.mark_chunk_clean(chunk)
 			_saved[chunk] = true
+			if _mesher != null:
+				_mesher.save_chunk_lod_to_cache(chunk)
 			saved += 1
 
 	return saved
@@ -569,23 +593,39 @@ func _update_view(force: bool) -> void:
 	_last_center = center
 	_view_initialized = true
 
+	var full_radius: int = mesh_radius_chunks
+	# Small bounded recipes mesh their loaded footprint when LOD is off so edge
+	# chunks don't appear missing; huge/unbounded worlds and active LOD rings
+	# keep the configured settings radius as full detail.
+	if world_recipe != null and lod_override != 1:
+		var footprint_chunks: int = (
+			int(world_recipe.get_footprint_chunk_count())
+			if world_recipe.has_method("get_footprint_chunk_count")
+			else 0
+		)
+		if footprint_chunks > 0 and footprint_chunks <= 576:
+			full_radius = maxi(full_radius, load_radius_chunks)
+
 	if _mesher != null:
-		# LOD is opt-in. `/lod on` enables it; ordinary and generated saves keep
-		# full detail by default so they look unchanged.
-		_mesher.set_lod_enabled(lod_override == 1)
-		# A generated world can have many chunks queued. Rebuild at most one per
-		# frame so a full-detail chunk cannot pair with another and spike the
-		# frame; the budget still stops early when a chunk is cheap.
 		_mesher.max_builds_per_frame = 1 if world_recipe != null else 0
-		var radius: int = mesh_radius_chunks
-
-		# A recipe owns a bounded footprint. Mesh the whole loaded area instead
-		# of clipping it to the preset mesh radius, which was leaving the outer
-		# ring of large generated worlds invisible.
-		if world_recipe != null:
-			radius = maxi(radius, load_radius_chunks)
-
-		_mesher.set_view_center(center, radius)
+		if lod_override == 1:
+			# Additive LOD rings: keep settings full-detail radius intact and
+			# extend LOD1 + LOD2 farther beyond it.
+			var lod1_r: int = full_radius + maxi(lod1_extra_chunks, 0)
+			var total_r: int = lod1_r + maxi(lod2_extra_chunks, 0)
+			_mesher.lod0_radius_chunks = full_radius
+			_mesher.lod1_radius_chunks = lod1_r
+			_mesher.set_lod_enabled(true)
+			_mesher.set_view_center(center, total_r)
+			_rebuild_lod_backfill_queue(center, full_radius, total_r)
+		else:
+			_mesher.set_lod_enabled(false)
+			_mesher.set_view_center(center, full_radius)
+			_lod_backfill_queue.clear()
+			_lod_backfill_pending.clear()
+	else:
+		_lod_backfill_queue.clear()
+		_lod_backfill_pending.clear()
 
 	_rebuild_desired(center)
 	_rebuild_load_queue(center)
@@ -609,6 +649,9 @@ func flush_world() -> int:
 	var saved: int = _grid.save_all_chunks(Callable(_store, "save_chunk"))
 	for chunk in _store.list_chunks():
 		_saved[chunk] = true
+	if _mesher != null and _lod_cache != null:
+		for chunk: Vector2i in _grid.get_populated_chunks():
+			_mesher.save_chunk_lod_to_cache(chunk)
 	return saved
 
 
@@ -813,10 +856,18 @@ func _pump_unloads() -> void:
 		):
 			continue
 
-		if _grid.is_chunk_dirty(chunk):
+		var was_dirty: bool = _grid.is_chunk_dirty(chunk)
+		if was_dirty:
 			if _store.save_chunk(chunk, _grid.serialize_chunk(chunk)):
 				_grid.mark_chunk_clean(chunk)
 				_saved[chunk] = true
+
+		if (
+			_mesher != null
+			and _lod_cache != null
+			and (was_dirty or not _lod_cache.has_chunk(chunk))
+		):
+			_mesher.save_chunk_lod_to_cache(chunk)
 
 		# Freeze any NPC standing in this chunk before its floor disappears.
 		# Without this the agent's next physics tick sees no ground and falls.
@@ -899,6 +950,164 @@ func _pump_nav() -> void:
 
 		if Time.get_ticks_usec() - start_usec >= load_budget_usec:
 			break
+
+
+func _rebuild_lod_backfill_queue(
+	center: Vector2i,
+	full_radius: int,
+	total_radius: int
+) -> void:
+	_lod_backfill_queue.clear()
+	_lod_backfill_pending.clear()
+	if _lod_cache == null:
+		return
+
+	var min_sq: int = full_radius * full_radius
+	var max_sq: int = total_radius * total_radius
+	for chunk: Vector2i in _saved:
+		if _loaded.has(chunk) or _lod_cache.has_chunk(chunk):
+			continue
+		var dist_sq: int = _chunk_distance_sq(chunk, center)
+		if dist_sq <= min_sq or dist_sq > max_sq:
+			continue
+		_lod_backfill_pending[chunk] = true
+		_lod_backfill_queue.append(chunk)
+
+	if world_recipe != null and generate_flat_floor:
+		var bounds := Rect2i()
+		if world_recipe.has_method("get_footprint_chunk_rect"):
+			bounds = world_recipe.get_footprint_chunk_rect()
+		var bounded: bool = bounds.size.x > 0 and bounds.size.y > 0
+
+		for dx in range(-total_radius, total_radius + 1):
+			for dz in range(-total_radius, total_radius + 1):
+				var dist_sq: int = dx * dx + dz * dz
+				if dist_sq <= min_sq or dist_sq > max_sq:
+					continue
+				var chunk := Vector2i(center.x + dx, center.y + dz)
+				if (
+					_loaded.has(chunk)
+					or _lod_cache.has_chunk(chunk)
+					or _lod_backfill_pending.has(chunk)
+				):
+					continue
+				if bounded and not bounds.has_point(chunk):
+					continue
+				if (
+					world_recipe.has_method("covers_chunk")
+					and not world_recipe.covers_chunk(chunk)
+				):
+					continue
+				_lod_backfill_pending[chunk] = true
+				_lod_backfill_queue.append(chunk)
+
+	_lod_backfill_queue.sort_custom(
+		func(a: Vector2i, b: Vector2i) -> bool:
+			return _chunk_distance_sq(a, center) < _chunk_distance_sq(b, center)
+	)
+
+
+func _pump_lod_backfill() -> void:
+	if (
+		lod_override != 1
+		or _mesher == null
+		or _lod_cache == null
+		or _lod_backfill_queue.is_empty()
+	):
+		return
+
+	var start_usec: int = Time.get_ticks_usec()
+	var processed: int = 0
+	var max_per_frame: int = 4 if world_recipe != null else 1
+	var item_opaque: Dictionary = _mesher.get_item_lod_opaque()
+
+	while not _lod_backfill_queue.is_empty() and processed < max_per_frame:
+		var chunk: Vector2i = _lod_backfill_queue.pop_front()
+		_lod_backfill_pending.erase(chunk)
+		if _loaded.has(chunk) or _lod_cache.has_chunk(chunk):
+			continue
+
+		var mip1: Dictionary = {}
+		var mip2: Dictionary = {}
+
+		if _saved.has(chunk) and _store != null:
+			var data: Dictionary = _store.load_chunk(chunk)
+			if data.is_empty():
+				continue
+			var cells: Array = []
+			var items: Array = []
+			_decode_chunk_cells_and_items(chunk, data, cells, items)
+			if cells.is_empty():
+				continue
+			mip1 = VOXEL_LOD_BUILDER.downsample_chunk_lod1(cells, items, item_opaque)
+			mip2 = VOXEL_LOD_BUILDER.downsample_lod1_to_lod2(mip1, item_opaque)
+		elif world_recipe != null and generate_flat_floor:
+			var gen: Variant = world_recipe.get("generator")
+			var no_overlays: bool = (
+				world_recipe.get("overlays") is Array
+				and (world_recipe.get("overlays") as Array).is_empty()
+			)
+			if (
+				gen != null
+				and no_overlays
+				and world_recipe.get("scenario") == null
+				and gen.has_method("sample_lod1_mip")
+			):
+				mip1 = gen.sample_lod1_mip(chunk)
+				mip2 = VOXEL_LOD_BUILDER.downsample_lod1_to_lod2(mip1, item_opaque)
+			elif world_recipe.has_method("generate_chunk_data"):
+				var data: Dictionary = world_recipe.generate_chunk_data(chunk)
+				if data.is_empty():
+					continue
+				var cells: Array = []
+				var items: Array = []
+				_decode_chunk_cells_and_items(chunk, data, cells, items)
+				if cells.is_empty():
+					continue
+				mip1 = VOXEL_LOD_BUILDER.downsample_chunk_lod1(cells, items, item_opaque)
+				mip2 = VOXEL_LOD_BUILDER.downsample_lod1_to_lod2(mip1, item_opaque)
+		else:
+			continue
+
+		if not mip1.is_empty() and _lod_cache.save_chunk_mips(chunk, mip1, mip2):
+			_mesher.notify_lod_cache_chunk(chunk, true)
+
+		processed += 1
+		if Time.get_ticks_usec() - start_usec >= 2500:
+			break
+
+
+static func _decode_chunk_cells_and_items(
+	chunk: Vector2i,
+	data: Dictionary,
+	out_cells: Array,
+	out_items: Array
+) -> void:
+	var version: int = int(data.get("version", 0))
+	if version == NavGridMap.CHUNK_DATA_VERSION:
+		var blob_value: Variant = data.get("sections", PackedByteArray())
+		if not (blob_value is PackedByteArray):
+			return
+		var entries: Array[Dictionary] = (
+			VoxelSectionStoreScript.decode_column_compressed(chunk, blob_value)
+		)
+		for entry: Dictionary in entries:
+			out_cells.append(entry.get("position", Vector3i.ZERO))
+			out_items.append(int(entry.get("item", -1)))
+	elif version == NavGridMap.LEGACY_CHUNK_DATA_VERSION:
+		var packed_value: Variant = data.get("cells", PackedInt32Array())
+		if not (packed_value is PackedInt32Array):
+			return
+		var packed: PackedInt32Array = packed_value
+		var origin: Vector2i = NavGridMap.chunk_origin(chunk)
+		var stride: int = NavGridMap.INTS_PER_BLOCK
+		for index in range(0, packed.size() - stride + 1, stride):
+			out_cells.append(Vector3i(
+				origin.x + packed[index],
+				packed[index + 1],
+				origin.y + packed[index + 2]
+			))
+			out_items.append(packed[index + 3])
 
 
 ## True when no chunk load or nav build is still queued. Setup steps that need a

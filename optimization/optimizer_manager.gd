@@ -219,6 +219,7 @@ static func solve(
 		"normalised_terms": evaluation.get("normalised_terms", {}),
 		"congestion_average": float(evaluation.get("congestion_average", 0.0)),
 		"queue_average": float(evaluation.get("queue_average", 0.0)),
+		"hazard_average": float(evaluation.get("hazard_average", 0.0)),
 		"total_agents": int(evaluation.get("total_agents", 0)),
 		"units": evaluation.get("units", {}),
 		"per_exit": evaluation.get("per_exit", {}),
