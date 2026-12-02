@@ -12,6 +12,8 @@ const FOLIAGE_SWAY_SCRIPT = preload("res://scripts/foliage_sway.gd")
 const QUALITY_NAMES: Array[String] = ["Low", "Medium", "High"]
 const RENDER_SCALES: Array[float] = [0.5, 0.65, 0.8, 1.0]
 const MESH_RADII: Array[int] = [4, 6, 8, 12, 16, 24, 32, 48, 64]
+const LOD1_EXTRA_RADII: Array[int] = [4, 6, 8, 12, 16, 24]
+const LOD2_EXTRA_RADII: Array[int] = [0, 6, 10, 16, 24, 32, 48]
 const AGENT_CAPS: Array[int] = [40, 80, 120, 200, 300, 500, 600, 700, 1000]
 const VOLUMES: Array[float] = [0.0, 0.25, 0.5, 0.75, 1.0]
 const MUSIC_VOLUMES: Array[float] = [0.0, 0.25, 0.5, 0.75, 1.0]
@@ -27,6 +29,7 @@ const STORM_STRENGTH_NAMES: Array[String] = ["Low", "Medium", "High", "Severe"]
 const SHADOW_DISTANCES: Array[float] = [20.0, 40.0, 60.0, 90.0, 120.0, 160.0]
 const FOLIAGE_SCALES: Array[float] = [0.5, 0.75, 1.0, 1.25]
 const FOG_OFFSETS: Array[float] = [0.0, 8.0, 16.0, 24.0, 32.0, 48.0, 64.0]
+const FOG_ANCHOR_NAMES: Array[String] = ["Farthest LOD", "LOD1", "Real Chunks"]
 
 ## Structural collapse styles, chosen independently of whether collapse is on.
 ## Remove: unsupported cells vanish. Fall: blocks drop down their column and
@@ -50,6 +53,11 @@ var ambient_occlusion: bool = false
 var mesh_radius: int = 8
 var load_radius: int = 20
 var nav_radius: int = 4
+var lod_enabled: bool = false
+var lod1_extra_chunks: int = 6
+var lod2_extra_chunks: int = 10
+var lod1_cast_shadows: bool = true
+var lod2_cast_shadows: bool = false
 var agent_cap: int = 120
 var clouds: bool = true
 var water_effects: bool = true
@@ -72,8 +80,11 @@ var fog_enabled: bool = false
 var cloud_speed_index: int = 2
 var cloud_coverage_index: int = 2
 var foliage_scale: float = 1.0
-## How far inside the rendered chunk ring the depth fog ends.
+## How far inside the target chunk ring the depth fog ends.
 var fog_distance_offset: float = 16.0
+## Which radius fog_distance_offset is measured from when LOD is enabled:
+## 0 = Farthest LOD, 1 = LOD1, 2 = Real Chunks.
+var fog_anchor_mode: int = 0
 
 # Water simulation tuning (also editable from the pause menu's Water tab).
 var water_flow_interval: float = 0.15
@@ -318,6 +329,9 @@ func apply_all() -> void:
 		streamer.unload_radius_chunks = effective_load + 2
 		streamer.mesh_radius_chunks = mesh_radius
 		streamer.nav_radius_chunks = nav_radius
+		streamer.lod1_extra_chunks = lod1_extra_chunks
+		streamer.lod2_extra_chunks = lod2_extra_chunks
+		streamer.lod_override = 1 if lod_enabled else 0
 		streamer.max_loaded_chunks = maxi(
 			1024 if quality == 0 else (2048 if quality == 1 else 4096),
 			effective_load * effective_load * 4
@@ -329,11 +343,18 @@ func apply_all() -> void:
 		if streamer.has_method("refresh_streaming"):
 			streamer.refresh_streaming()
 
+	var lod_grid := tree.get_first_node_in_group("grid_map")
+	if lod_grid != null and lod_grid.has_method("get_mesher"):
+		var lod_mesher = lod_grid.get_mesher()
+		if lod_mesher != null and lod_mesher.has_method("set_lod_shadow_casting"):
+			lod_mesher.set_lod_shadow_casting(lod1_cast_shadows, lod2_cast_shadows)
+
+	var view_chunks: int = effective_view_radius_chunks()
 	var player = tree.get_first_node_in_group("Player")
 	if player != null:
 		var camera = player.get_node_or_null("head/CameraSmooth/Camera3D") as Camera3D
 		if camera != null:
-			camera.far = maxf(1024.0, mesh_radius * 16.0 + 64.0)
+			camera.far = maxf(1024.0, float(view_chunks) * 16.0 + 128.0)
 		if "view_roll" in player:
 			player.view_roll = view_roll_degrees()
 
@@ -348,10 +369,7 @@ func apply_all() -> void:
 			clampi(storm_strength_index, 0, STORM_STRENGTHS.size() - 1)
 		],
 		"fog": fog_enabled,
-		"fog_distance": maxf(
-			32.0,
-			float(mesh_radius) * 16.0 - fog_distance_offset
-		),
+		"fog_distance": effective_fog_distance(),
 	}
 	for controller in tree.get_nodes_in_group("CycleControllers"):
 		if controller.has_method("apply_sky_settings"):
@@ -420,6 +438,72 @@ func cycle_mesh_radius() -> void:
 	_commit()
 
 
+func effective_view_radius_chunks() -> int:
+	if lod_enabled:
+		return mesh_radius + maxi(lod1_extra_chunks, 0) + maxi(lod2_extra_chunks, 0)
+	return mesh_radius
+
+
+func fog_view_radius_chunks() -> int:
+	if not lod_enabled:
+		return mesh_radius
+	match clampi(fog_anchor_mode, 0, FOG_ANCHOR_NAMES.size() - 1):
+		1:
+			return mesh_radius + maxi(lod1_extra_chunks, 0)
+		2:
+			return mesh_radius
+		_:
+			return effective_view_radius_chunks()
+
+
+func effective_fog_distance() -> float:
+	return maxf(
+		32.0,
+		float(fog_view_radius_chunks()) * 16.0 - fog_distance_offset
+	)
+
+
+func set_lod_enabled(enabled: bool) -> void:
+	if lod_enabled == enabled:
+		return
+	lod_enabled = enabled
+	_commit()
+
+
+func toggle_lod() -> void:
+	lod_enabled = not lod_enabled
+	_commit()
+
+
+func cycle_lod1_extra() -> void:
+	lod1_extra_chunks = _next_int(LOD1_EXTRA_RADII, lod1_extra_chunks)
+	_commit()
+
+
+func cycle_lod2_extra() -> void:
+	lod2_extra_chunks = _next_int(LOD2_EXTRA_RADII, lod2_extra_chunks)
+	_commit()
+
+
+func toggle_lod1_shadows() -> void:
+	lod1_cast_shadows = not lod1_cast_shadows
+	_commit()
+
+
+func toggle_lod2_shadows() -> void:
+	lod2_cast_shadows = not lod2_cast_shadows
+	_commit()
+
+
+func reset_lod_settings() -> void:
+	lod_enabled = false
+	lod1_extra_chunks = 6
+	lod2_extra_chunks = 10
+	lod1_cast_shadows = true
+	lod2_cast_shadows = false
+	_commit()
+
+
 func cycle_agent_cap() -> void:
 	agent_cap = _next_int(AGENT_CAPS, agent_cap)
 	_commit()
@@ -470,6 +554,11 @@ func cycle_foliage_scale() -> void:
 
 func cycle_fog_offset() -> void:
 	fog_distance_offset = _next_float(FOG_OFFSETS, fog_distance_offset)
+	_commit()
+
+
+func cycle_fog_anchor() -> void:
+	fog_anchor_mode = (fog_anchor_mode + 1) % FOG_ANCHOR_NAMES.size()
 	_commit()
 
 
@@ -543,6 +632,7 @@ func reset_sky_clouds() -> void:
 	storm_strength_index = 2
 	fog_enabled = false
 	fog_distance_offset = 16.0
+	fog_anchor_mode = 0
 	cloud_speed_index = 2
 	cloud_coverage_index = 2
 	clouds = true
@@ -739,6 +829,10 @@ func fog_offset_name() -> String:
 	return "%d m" % roundi(fog_distance_offset)
 
 
+func fog_anchor_name() -> String:
+	return FOG_ANCHOR_NAMES[clampi(fog_anchor_mode, 0, FOG_ANCHOR_NAMES.size() - 1)]
+
+
 func occlusion_name() -> String:
 	return "On" if ambient_occlusion else "Off"
 
@@ -841,6 +935,26 @@ func water_wake_name() -> String:
 	return "Vivid" if water_wake_style == 1 else "Soft"
 
 
+func lod_enabled_name() -> String:
+	return "On" if lod_enabled else "Off"
+
+
+func lod1_extra_name() -> String:
+	return "+%d chunks" % lod1_extra_chunks
+
+
+func lod2_extra_name() -> String:
+	return "Off" if lod2_extra_chunks <= 0 else "+%d chunks" % lod2_extra_chunks
+
+
+func lod1_shadows_name() -> String:
+	return "On" if lod1_cast_shadows else "Off"
+
+
+func lod2_shadows_name() -> String:
+	return "On" if lod2_cast_shadows else "Off"
+
+
 func save_settings() -> void:
 	var config := ConfigFile.new()
 	config.set_value("preset", "quality", quality)
@@ -854,6 +968,11 @@ func save_settings() -> void:
 	config.set_value("graphics", "nav_radius", nav_radius)
 	config.set_value("graphics", "clouds", clouds)
 	config.set_value("graphics", "water_effects", water_effects)
+	config.set_value("lod", "enabled", lod_enabled)
+	config.set_value("lod", "lod1_extra", lod1_extra_chunks)
+	config.set_value("lod", "lod2_extra", lod2_extra_chunks)
+	config.set_value("lod", "lod1_shadows", lod1_cast_shadows)
+	config.set_value("lod", "lod2_shadows", lod2_cast_shadows)
 	config.set_value("sky", "time_mode", sky_time_mode)
 	config.set_value("sky", "speed_index", sky_speed_index)
 	config.set_value("sky", "sun_visible", sun_visible)
@@ -863,6 +982,7 @@ func save_settings() -> void:
 	config.set_value("sky", "storm_strength_index", storm_strength_index)
 	config.set_value("sky", "fog", fog_enabled)
 	config.set_value("sky", "fog_offset", fog_distance_offset)
+	config.set_value("sky", "fog_anchor", fog_anchor_mode)
 	config.set_value("clouds", "speed_index", cloud_speed_index)
 	config.set_value("clouds", "coverage_index", cloud_coverage_index)
 	config.set_value("water", "flow_interval", water_flow_interval)
@@ -928,6 +1048,11 @@ func load_settings() -> void:
 	nav_radius = int(config.get_value("graphics", "nav_radius", 4))
 	clouds = bool(config.get_value("graphics", "clouds", true))
 	water_effects = bool(config.get_value("graphics", "water_effects", true))
+	lod_enabled = bool(config.get_value("lod", "enabled", false))
+	lod1_extra_chunks = maxi(0, int(config.get_value("lod", "lod1_extra", 6)))
+	lod2_extra_chunks = maxi(0, int(config.get_value("lod", "lod2_extra", 10)))
+	lod1_cast_shadows = bool(config.get_value("lod", "lod1_shadows", true))
+	lod2_cast_shadows = bool(config.get_value("lod", "lod2_shadows", false))
 	sky_time_mode = clampi(
 		int(config.get_value("sky", "time_mode", 0)),
 		0,
@@ -950,6 +1075,11 @@ func load_settings() -> void:
 	fog_enabled = bool(config.get_value("sky", "fog", false))
 	fog_distance_offset = float(
 		config.get_value("sky", "fog_offset", 16.0)
+	)
+	fog_anchor_mode = clampi(
+		int(config.get_value("sky", "fog_anchor", 0)),
+		0,
+		FOG_ANCHOR_NAMES.size() - 1
 	)
 	cloud_speed_index = clampi(
 		int(config.get_value("clouds", "speed_index", 2)),

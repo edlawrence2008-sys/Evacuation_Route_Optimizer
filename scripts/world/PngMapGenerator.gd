@@ -85,6 +85,10 @@ enum Mode {
 @export var base_height: int = 0
 ## Height added for a fully white pixel in HEIGHT mode.
 @export_range(0, 256, 1) var height_range: int = 24
+## When true (new default), fills subsurface blocks down to a standardized
+## flat bedrock plane at `world_depth_y` instead of a thin floating shell.
+@export var world_depth_enabled: bool = true
+@export var world_depth_y: int = -16
 ## Solid blocks emitted under each surface (surface + subsurface stack).
 @export_range(1, 64, 1) var column_depth: int = 3
 
@@ -162,6 +166,8 @@ func get_params() -> Dictionary:
 		"mode": int(mode),
 		"base_height": base_height,
 		"height_range": height_range,
+		"world_depth_enabled": world_depth_enabled,
+		"world_depth_y": world_depth_y,
 		"column_depth": column_depth,
 		"surface_item": surface_item,
 		"surface_block": surface_block,
@@ -201,6 +207,8 @@ func apply_params(params: Dictionary) -> void:
 	mode = int(params.get("mode", mode)) as Mode
 	base_height = int(params.get("base_height", base_height))
 	height_range = maxi(0, int(params.get("height_range", height_range)))
+	world_depth_enabled = bool(params.get("world_depth_enabled", world_depth_enabled))
+	world_depth_y = int(params.get("world_depth_y", world_depth_y))
 	column_depth = maxi(1, int(params.get("column_depth", column_depth)))
 	surface_item = int(params.get("surface_item", surface_item))
 	surface_block = String(params.get("surface_block", surface_block))
@@ -475,16 +483,20 @@ func generate_column(
 
 			var top: int = _pixel_height[index]
 			var surface: int = _pixel_item[index]
+			var bottom_y: int = top - depth + 1
+			var bedrock_y: int = top - depth
+			if world_depth_enabled:
+				var bedrock_plane_y: int = clampi(world_depth_y, min_y, max_y)
+				bedrock_y = mini(bedrock_plane_y, top - 1)
+				bottom_y = bedrock_y + 1
 
-			for step in depth:
-				var y: int = top - step
-
+			for y: int in range(top, bottom_y - 1, -1):
 				if y < min_y or y > max_y:
 					continue
 
 				result.append({
 					"position": Vector3i(world_x, y, world_z),
-					"item": surface if step == 0 else subsurface,
+					"item": surface if y == top else subsurface,
 					"orientation": 0,
 				})
 
@@ -492,7 +504,7 @@ func generate_column(
 				result,
 				world_x,
 				world_z,
-				top - depth,
+				bedrock_y,
 				min_y,
 				max_y
 			)

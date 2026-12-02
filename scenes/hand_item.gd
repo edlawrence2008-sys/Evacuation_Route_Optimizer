@@ -219,18 +219,29 @@ func set_shaking(active: bool, intensity: int = 1) -> void:
 		_shake_t = 0.0
 
 
+const COLOR_PALETTE := preload("res://scripts/color_palette_db.gd")
+
+
 ## Quick scale punch when blocks are actually placed or removed.
 func play_impact() -> void:
 	_impact_t = 0.0
 
 
 ## Shows a block from the MeshLibrary as its real 3D mesh.
-func show_block(mesh_library: MeshLibrary, item_id: int) -> void:
+func show_block(
+	mesh_library: MeshLibrary,
+	item_id: int,
+	color_index: int = -1
+) -> void:
 	if mesh_library == null:
 		clear_item()
 		return
 
-	var key := "b:%d:%d" % [mesh_library.get_instance_id(), item_id]
+	var key := "b:%d:%d:%d" % [
+		mesh_library.get_instance_id(),
+		item_id,
+		color_index,
+	]
 
 	if _holding and _model_key == key:
 		return
@@ -246,6 +257,14 @@ func show_block(mesh_library: MeshLibrary, item_id: int) -> void:
 	instance.mesh = mesh
 	instance.transform = mesh_library.get_item_mesh_transform(item_id)
 	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if color_index >= 0:
+		var tint: Color = COLOR_PALETTE.color_at(color_index)
+		for surface_index in mesh.get_surface_count():
+			var mat := mesh.surface_get_material(surface_index)
+			if mat is BaseMaterial3D:
+				var tinted := (mat as BaseMaterial3D).duplicate() as BaseMaterial3D
+				tinted.albedo_color = tint
+				instance.set_surface_override_material(surface_index, tinted)
 	holder.add_child(instance)
 
 	_finish_model(holder, BLOCK_SIZE, BLOCK_TILT, key)

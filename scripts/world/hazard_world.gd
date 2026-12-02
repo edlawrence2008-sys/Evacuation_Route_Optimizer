@@ -15,6 +15,8 @@ extends Node
 ## Water is only read through WaterWorld.sample_water() for the shared
 ## sample_hazard() contract.
 
+signal hazard_changed(version: int)
+
 const DEFAULT_CELL := 1.0
 const DEFAULT_STEP := 0.2
 const DEFAULT_MAX_CELLS := 4096
@@ -23,6 +25,12 @@ const DEFAULT_MAX_VISUAL := 2048
 const LPG_BUOYANCY := -0.55
 const METHANE_BUOYANCY := 0.45
 const HOT_SMOKE_BUOYANCY := 0.55
+const HAZARD_THRESHOLD := 0.02
+const NAV_WATER_MIN_DEPTH := 0.45
+const NAV_SMOKE_WEIGHT := 0.7
+const NAV_GAS_WEIGHT := 1.0
+const NAV_HEAT_WEIGHT := 1.0
+const NAV_WATER_WEIGHT := 0.85
 
 @export var gas_cell_size: float = DEFAULT_CELL
 @export var field_step_interval: float = DEFAULT_STEP
@@ -49,6 +57,8 @@ var _smoke_instance: MultiMeshInstance3D = null
 var _grid: NavGridMap = null
 ## gas-cell -> bool, rebuilt every field step so wall lookups stay cheap.
 var _air_cache: Dictionary = {}
+var _hazard_version: int = 0
+var _last_fire_signature: String = ""
 
 
 func _ready() -> void:
@@ -64,13 +74,28 @@ func _resolve_grid() -> void:
 	_grid = tree.get_first_node_in_group("grid_map") as NavGridMap
 
 
+func get_hazard_version() -> int:
+	return _hazard_version
+
+
+func _bump_hazard_version() -> void:
+	_hazard_version += 1
+	hazard_changed.emit(_hazard_version)
+
+
 func _process(delta: float) -> void:
 	_field_accum += delta
 	while _field_accum >= field_step_interval:
 		_field_accum -= field_step_interval
+		var had_fields := not _gas.is_empty() or not _smoke.is_empty()
 		_inject_fire_smoke()
 		_step_gas(field_step_interval)
 		_step_smoke(field_step_interval)
+		var has_fields := not _gas.is_empty() or not _smoke.is_empty()
+		var fire_sig := _fire_signature()
+		if had_fields or has_fields or fire_sig != _last_fire_signature:
+			_last_fire_signature = fire_sig
+			_bump_hazard_version()
 	_visual_accum += delta
 	if _visual_accum >= visual_interval:
 		_visual_accum = 0.0
@@ -80,14 +105,16 @@ func _process(delta: float) -> void:
 ## Adds gas around a world position. With the default LPG buoyancy it sinks and
 ## pools; switch to `METHANE_BUOYANCY` for a rising fuel gas.
 func add_gas(world_pos: Vector3, amount: float, radius: float = 2.0) -> void:
-	_add_field(_gas, world_pos, amount, radius)
-	_trim_cells(_gas)
+	if _add_field(_gas, world_pos, amount, radius):
+		_trim_cells(_gas)
+		_bump_hazard_version()
 
 
 ## Adds smoke around a world position. Hot smoke rises by default.
 func add_smoke(world_pos: Vector3, amount: float, radius: float = 2.0) -> void:
-	_add_field(_smoke, world_pos, amount, radius)
-	_trim_cells(_smoke)
+	if _add_field(_smoke, world_pos, amount, radius):
+		_trim_cells(_smoke)
+		_bump_hazard_version()
 
 
 ## Experiment-facing buoyancy controls. Negative sinks, positive rises, zero is
@@ -164,18 +191,10 @@ func sample_water(world_pos: Vector3) -> Dictionary:
 
 func sample_heat(world_pos: Vector3) -> float:
 	var heat := 0.0
-	for node in get_tree().get_nodes_in_group("fire"):
-		if not is_instance_valid(node):
-			continue
-		var burning_value: Variant = node.get("burning")
-		if burning_value == null or not bool(burning_value):
-			continue
-		var owner_node := node.get_parent()
-		if not (owner_node is Node3D):
-			continue
-		var radius_value: Variant = node.get("damage_radius")
-		var radius := maxf(float(radius_value) if radius_value != null else 2.5, 0.5)
-		var distance := (owner_node as Node3D).global_position.distance_to(world_pos)
+	for source: Dictionary in _collect_fire_sources():
+		var pos: Vector3 = source["position"]
+		var radius: float = float(source["radius"])
+		var distance := pos.distance_to(world_pos)
 		if distance > radius:
 			continue
 		heat = maxf(heat, clampf(1.0 - distance / radius, 0.0, 1.0))
@@ -202,20 +221,52 @@ func sample_hazard(world_pos: Vector3) -> Dictionary:
 	}
 
 
+## Sparse navigation-cell hazard severity in (0, 1] combining gas, smoke,
+## fire heat (`fire`, `world_fire`, `sublevels`), and deep water.
+## Returns {} immediately when no hazards are present.
+func get_nav_hazard_map(grid: NavGridMap) -> Dictionary:
+	var breakdown := _collect_hazard_breakdown(grid)
+	if breakdown.is_empty():
+		return {}
+	var result: Dictionary = {}
+	for cell: Vector3i in breakdown.keys():
+		var entry: Dictionary = breakdown[cell]
+		result[cell] = float(entry.get("level", 0.0))
+	return result
+
+
+## Detailed per-cell hazard entries for snapshot/recording inspection.
+func get_hazard_entries(grid: NavGridMap) -> Array[Dictionary]:
+	var breakdown := _collect_hazard_breakdown(grid)
+	var entries: Array[Dictionary] = []
+	for cell: Vector3i in breakdown.keys():
+		entries.append(breakdown[cell])
+	return entries
+
+
 func clear_gas() -> void:
+	var had := not _gas.is_empty()
 	_gas.clear()
 	_refresh_visuals()
+	if had:
+		_bump_hazard_version()
 
 
 func clear_smoke() -> void:
+	var had := not _smoke.is_empty()
 	_smoke.clear()
 	_refresh_visuals()
+	if had:
+		_bump_hazard_version()
 
 
 func clear_all() -> void:
+	var had := not _gas.is_empty() or not _smoke.is_empty()
 	_gas.clear()
 	_smoke.clear()
 	_refresh_visuals()
+	if had:
+		_bump_hazard_version()
 
 
 func get_stats() -> Dictionary:
@@ -226,9 +277,194 @@ func get_stats() -> Dictionary:
 # Fields
 # ---------------------------------------------------------------------------
 
-func _add_field(field: Dictionary, world_pos: Vector3, amount: float, radius: float) -> void:
+func _collect_fire_sources() -> Array[Dictionary]:
+	var sources: Array[Dictionary] = []
+	var tree := get_tree()
+	if tree == null:
+		return sources
+
+	for node in tree.get_nodes_in_group("fire"):
+		if not is_instance_valid(node):
+			continue
+		var burning_value: Variant = node.get("burning")
+		if burning_value == null or not bool(burning_value):
+			continue
+		var owner_node := node.get_parent()
+		if not (owner_node is Node3D):
+			continue
+		var radius_value: Variant = node.get("damage_radius")
+		var radius := maxf(float(radius_value) if radius_value != null else 2.5, 0.5)
+		sources.append({
+			"position": (owner_node as Node3D).global_position,
+			"radius": radius,
+		})
+
+	for node in tree.get_nodes_in_group("world_fire"):
+		if not is_instance_valid(node) or not node.has_method("get_burning_world_positions"):
+			continue
+		var radius := 2.0
+		if node.has_method("get_damage_radius"):
+			radius = maxf(float(node.call("get_damage_radius")), 0.5)
+		var positions: Variant = node.call("get_burning_world_positions")
+		if positions is Array:
+			for pos: Variant in positions:
+				if pos is Vector3:
+					sources.append({"position": pos, "radius": radius})
+
+	for node in tree.get_nodes_in_group("sublevels"):
+		if not is_instance_valid(node) or not node.has_method("get_burning_world_positions"):
+			continue
+		var radius := 2.0
+		if node.has_method("get_fire_damage_radius"):
+			radius = maxf(float(node.call("get_fire_damage_radius")), 0.5)
+		var positions: Variant = node.call("get_burning_world_positions")
+		if positions is Array:
+			for pos: Variant in positions:
+				if pos is Vector3:
+					sources.append({"position": pos, "radius": radius})
+
+	return sources
+
+
+func _fire_signature() -> String:
+	var sources := _collect_fire_sources()
+	if sources.is_empty():
+		return ""
+	var count := sources.size()
+	var first: Vector3 = sources[0]["position"]
+	var last: Vector3 = sources[count - 1]["position"]
+	return "%d|%d,%d,%d|%d,%d,%d" % [
+		count,
+		roundi(first.x), roundi(first.y), roundi(first.z),
+		roundi(last.x), roundi(last.y), roundi(last.z),
+	]
+
+
+func _collect_hazard_breakdown(grid: NavGridMap) -> Dictionary:
+	if grid == null or not is_instance_valid(grid):
+		return {}
+
+	var fire_sources := _collect_fire_sources()
+	var water_cells: Array[Dictionary] = []
+	var tree := get_tree()
+	if tree != null:
+		var water_world := tree.get_first_node_in_group("water_world")
+		if water_world != null and water_world.has_method("get_wet_hazard_cells"):
+			var wet: Variant = water_world.call("get_wet_hazard_cells", NAV_WATER_MIN_DEPTH)
+			if wet is Array:
+				for item: Variant in wet:
+					if item is Dictionary:
+						water_cells.append(item)
+
+	if _gas.is_empty() and _smoke.is_empty() and fire_sources.is_empty() and water_cells.is_empty():
+		return {}
+
+	var breakdown: Dictionary = {}
+	var cell_size := maxf(gas_cell_size, 0.01)
+
+	for cell_key: Variant in _gas.keys():
+		var amount := float(_gas[cell_key])
+		if amount <= HAZARD_THRESHOLD:
+			continue
+		var cell := cell_key as Vector3i
+		if not is_air_cell(cell):
+			continue
+		var world_pos := (Vector3(cell) + Vector3.ONE * 0.5) * cell_size
+		var nav_cell := grid.resolve_nav_cell(world_pos)
+		if nav_cell == grid.NO_CELL:
+			continue
+		_accumulate_nav_hazard(breakdown, nav_cell, "gas", clampf(amount, 0.0, 1.0))
+
+	for cell_key: Variant in _smoke.keys():
+		var amount := float(_smoke[cell_key])
+		if amount <= HAZARD_THRESHOLD:
+			continue
+		var cell := cell_key as Vector3i
+		if not is_air_cell(cell):
+			continue
+		var world_pos := (Vector3(cell) + Vector3.ONE * 0.5) * cell_size
+		var nav_cell := grid.resolve_nav_cell(world_pos)
+		if nav_cell == grid.NO_CELL:
+			continue
+		_accumulate_nav_hazard(breakdown, nav_cell, "smoke", clampf(amount, 0.0, 1.0))
+
+	var nav_step := maxf(grid.cell_size.x, 0.5)
+	var nav_y := maxf(grid.cell_size.y, 0.5)
+	for source: Dictionary in fire_sources:
+		var pos: Vector3 = source["position"]
+		var radius: float = float(source["radius"])
+		var r_cells := maxi(1, int(ceil(radius / nav_step)))
+		for dz in range(-r_cells, r_cells + 1):
+			for dx in range(-r_cells, r_cells + 1):
+				for dy in [-1, 0, 1]:
+					var probe := pos + Vector3(float(dx) * nav_step, float(dy) * nav_y, float(dz) * nav_step)
+					var nav_cell := grid.resolve_nav_cell(probe)
+					if nav_cell == grid.NO_CELL:
+						continue
+					var nav_world := grid.to_global(grid.map_to_local(nav_cell))
+					var dist := pos.distance_to(nav_world)
+					if dist > radius:
+						continue
+					var heat := clampf(1.0 - dist / radius, 0.0, 1.0)
+					if heat > HAZARD_THRESHOLD:
+						_accumulate_nav_hazard(breakdown, nav_cell, "heat", heat)
+
+	for wet: Dictionary in water_cells:
+		var pos: Vector3 = wet.get("position", Vector3.ZERO)
+		var depth := float(wet.get("depth", 0.0))
+		var w_size := maxf(float(wet.get("cell_size", nav_step)), nav_step)
+		var level := clampf(depth / 1.5, 0.0, 1.0)
+		if level <= HAZARD_THRESHOLD:
+			continue
+		var half := w_size * 0.5
+		var samples := maxi(1, int(ceil(w_size / nav_step)))
+		for sz in range(samples):
+			for sx in range(samples):
+				var ox := -half + (float(sx) + 0.5) * (w_size / float(samples))
+				var oz := -half + (float(sz) + 0.5) * (w_size / float(samples))
+				var nav_cell := grid.resolve_nav_cell(pos + Vector3(ox, 0.0, oz))
+				if nav_cell != grid.NO_CELL:
+					_accumulate_nav_hazard(breakdown, nav_cell, "water", level)
+
+	for cell: Vector3i in breakdown.keys():
+		var entry: Dictionary = breakdown[cell]
+		var combined := maxf(
+			maxf(float(entry["heat"]) * NAV_HEAT_WEIGHT, float(entry["gas"]) * NAV_GAS_WEIGHT),
+			maxf(float(entry["smoke"]) * NAV_SMOKE_WEIGHT, float(entry["water"]) * NAV_WATER_WEIGHT)
+		)
+		combined = clampf(combined, 0.0, 1.0)
+		if combined <= HAZARD_THRESHOLD:
+			breakdown.erase(cell)
+		else:
+			entry["level"] = combined
+
+	return breakdown
+
+
+func _accumulate_nav_hazard(
+	breakdown: Dictionary,
+	nav_cell: Vector3i,
+	kind: String,
+	value: float
+) -> void:
+	var entry: Dictionary = breakdown.get(nav_cell, {})
+	if entry.is_empty():
+		entry = {
+			"cell": nav_cell,
+			"level": 0.0,
+			"heat": 0.0,
+			"smoke": 0.0,
+			"gas": 0.0,
+			"water": 0.0,
+		}
+		breakdown[nav_cell] = entry
+	entry[kind] = maxf(float(entry.get(kind, 0.0)), value)
+
+
+func _add_field(field: Dictionary, world_pos: Vector3, amount: float, radius: float) -> bool:
 	if amount <= 0.0:
-		return
+		return false
+	var added := false
 	var cell := _cell_for(world_pos)
 	var range_cells := maxi(1, int(ceil(radius / maxf(gas_cell_size, 0.01))))
 	for dz in range(-range_cells, range_cells + 1):
@@ -242,7 +478,11 @@ func _add_field(field: Dictionary, world_pos: Vector3, amount: float, radius: fl
 				var key := cell + Vector3i(dx, dy, dz)
 				if not is_air_cell(key):
 					continue
-				field[key] = float(field.get(key, 0.0)) + amount * falloff
+				var inc := amount * falloff
+				if inc > 0.0:
+					field[key] = float(field.get(key, 0.0)) + inc
+					added = true
+	return added
 
 
 func _step_gas(delta: float) -> void:

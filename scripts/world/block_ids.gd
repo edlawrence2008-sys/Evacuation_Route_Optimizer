@@ -18,7 +18,7 @@ const LIBRARY_PATH := "res://resources/blocks/.tres"
 const BEDROCK_NAME := "bedrock"
 const MATERIALS = preload("res://scripts/block_materials.gd")
 
-static var _library: MeshLibrary = null
+static var _by_id: Dictionary = {}
 static var _by_name: Dictionary = {}
 static var _group_normal: Dictionary = {}
 static var _material_normal: Dictionary = {}
@@ -33,14 +33,15 @@ static func _ensure_ready() -> void:
 	if not ResourceLoader.exists(LIBRARY_PATH):
 		return
 
-	_library = load(LIBRARY_PATH) as MeshLibrary
-	if _library == null:
+	var library := load(LIBRARY_PATH) as MeshLibrary
+	if library == null:
 		return
 
-	for item_id: int in _library.get_item_list():
-		var resolved_name := String(_library.get_item_name(item_id))
+	for item_id: int in library.get_item_list():
+		var resolved_name := String(library.get_item_name(item_id))
 		if resolved_name.is_empty():
 			continue
+		_by_id[item_id] = resolved_name
 		_by_name[resolved_name] = item_id
 
 		if MATERIALS.variant_of(resolved_name) != "block":
@@ -103,8 +104,8 @@ static func id_for_name_in(name: String, library: MeshLibrary) -> int:
 	if library == null:
 		return id_for_name(name)
 
-	_ensure_ready()
-	if library == _library:
+	if library.resource_path == LIBRARY_PATH:
+		_ensure_ready()
 		return id_for_name(name)
 
 	var clean := name.strip_edges()
@@ -141,21 +142,17 @@ static func id_for_name_in(name: String, library: MeshLibrary) -> int:
 
 static func has_item(item_id: int) -> bool:
 	_ensure_ready()
-	if _library == null:
-		return false
-	return _library.get_item_list().has(item_id)
+	return _by_id.has(item_id)
 
 
 static func item_name(item_id: int) -> String:
 	_ensure_ready()
-	if not has_item(item_id):
-		return ""
-	return String(_library.get_item_name(item_id))
+	return String(_by_id.get(item_id, ""))
 
 
-## Drops the cached library. Editor tools call this after regenerating blocks.
+## Drops the cached library lookup tables. Editor tools call this after regenerating blocks.
 static func reload() -> void:
-	_library = null
+	_by_id.clear()
 	_by_name.clear()
 	_group_normal.clear()
 	_material_normal.clear()

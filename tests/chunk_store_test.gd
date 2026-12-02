@@ -33,6 +33,7 @@ func _run() -> void:
 	_test_memory()
 	_test_step_slabs_retrofit()
 	await _test_collision_mesh()
+	await _test_box_greedy_and_threaded_mesher()
 
 	print("checks=%d failures=%d" % [_checks, _failures])
 	print("=== %s ===" % ("PASS" if _failures == 0 else "FAIL"))
@@ -399,6 +400,90 @@ func _test_step_slabs_retrofit() -> void:
 	grid.free()
 
 
+func _test_box_greedy_and_threaded_mesher() -> void:
+	var grid: NavGridMap = _make_grid(true)
+	grid.baked_ao_enabled = false
+	var mesher := grid.get_mesher()
+	_expect("mesher: threaded_meshing enabled by default", mesher != null and mesher.threaded_meshing)
+
+	# Chunk (0, 0): 4x4 bottom-slab floor (item 4).
+	for x in 4:
+		for z in 4:
+			grid.place_block(Vector3i(x, 0, z), 4, 0)
+
+	# Chunk (1, 0): 4x4 cube floor built via WorkerThreadPool.
+	for x in range(16, 20):
+		for z in 4:
+			grid.place_block(Vector3i(x, 0, z), 0, 0)
+
+	for _i in 20:
+		await process_frame
+	await physics_frame
+
+	var chunk_root := mesher.get_chunk_root()
+	_expect("mesher: ChunkMeshes root created", chunk_root != null)
+	if chunk_root == null:
+		grid.free()
+		return
+
+	var slab_node := chunk_root.get_node_or_null("Chunk_0_0") as MeshInstance3D
+	_expect("mesher: slab chunk mesh built", slab_node != null and slab_node.mesh != null)
+	if slab_node != null and slab_node.mesh != null:
+		var slab_tris := _mesh_triangle_count(slab_node.mesh)
+		_expect(
+			"slab greedy: 4x4 slab floor merges to 12 triangles",
+			slab_tris == 12,
+			str(slab_tris)
+		)
+
+	var worker_node := chunk_root.get_node_or_null("Chunk_1_0") as MeshInstance3D
+	_expect(
+		"threaded: chunk (1,0) mesh and collision built",
+		worker_node != null and worker_node.mesh != null and grid.has_chunk_collision(Vector2i(1, 0))
+	)
+
+	# Enable baked AO: visual slab faces split for per-corner AO, while
+	# collision remains greedy-merged at 12 triangles.
+	grid.baked_ao_enabled = true
+	for _i in 20:
+		await process_frame
+	await physics_frame
+
+	if slab_node != null and slab_node.mesh != null:
+		var ao_visual_tris := _mesh_triangle_count(slab_node.mesh)
+		_expect(
+			"ao visual: 4x4 slab floor splits for AO (> 12 tris)",
+			ao_visual_tris > 12,
+			str(ao_visual_tris)
+		)
+
+	var body := chunk_root.get_node_or_null("ChunkBody_0_0") as StaticBody3D
+	var col_shape := body.get_node_or_null("Shape") as CollisionShape3D if body != null else null
+	var concave := col_shape.shape as ConcavePolygonShape3D if col_shape != null else null
+	var col_tris := int(concave.get_faces().size() / 3) if concave != null else -1
+	_expect(
+		"ao collision: decoupled trimesh stays greedy-merged (12 tris)",
+		col_tris == 12,
+		str(col_tris)
+	)
+
+	grid.free()
+
+
+func _mesh_triangle_count(mesh: Mesh) -> int:
+	var tris := 0
+	for s in mesh.get_surface_count():
+		var arrays := mesh.surface_get_arrays(s)
+		if arrays.is_empty():
+			continue
+		var idx: Variant = arrays[Mesh.ARRAY_INDEX]
+		if idx is PackedInt32Array and not (idx as PackedInt32Array).is_empty():
+			tris += int((idx as PackedInt32Array).size() / 3)
+		elif arrays[Mesh.ARRAY_VERTEX] is PackedVector3Array:
+			tris += int((arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size() / 3)
+	return tris
+
+
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
@@ -429,6 +514,17 @@ func _make_library() -> MeshLibrary:
 		library.set_item_name(item, "TestCube%d" % item)
 		library.set_item_mesh(item, box)
 		library.set_item_shapes(item, [shape, Transform3D.IDENTITY])
+
+	var slab_box := BoxMesh.new()
+	slab_box.size = Vector3(1.0, 0.5, 1.0)
+	var slab_shape := BoxShape3D.new()
+	slab_shape.size = Vector3(1.0, 0.5, 1.0)
+	var slab_xform := Transform3D(Basis.IDENTITY, Vector3(0.0, -0.25, 0.0))
+	library.create_item(4)
+	library.set_item_name(4, "Auto_Slab_Bottom_test")
+	library.set_item_mesh(4, slab_box)
+	library.set_item_mesh_transform(4, slab_xform)
+	library.set_item_shapes(4, [slab_shape, slab_xform])
 
 	return library
 

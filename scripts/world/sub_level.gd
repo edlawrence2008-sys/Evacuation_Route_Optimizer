@@ -19,6 +19,7 @@ const SUBLEVEL_LAYER: int = 16
 const MAX_COLLISION_SHAPES: int = 128
 const STRUCTURAL_STABILITY = preload("res://scripts/world/structural_stability.gd")
 const BLOCK_MATERIALS = preload("res://scripts/block_materials.gd")
+const COLOR_PALETTE = preload("res://scripts/color_palette_db.gd")
 const ASH_SETTLER = preload("res://scripts/world/ash_settler.gd")
 const FIRE_TEXTURE: Texture2D = preload("res://textures/specialblocks/fire.png")
 const FIRE_SHADER = preload("res://shaders/fire_billboard.gdshader")
@@ -184,6 +185,7 @@ func set_cells(data: Dictionary, apply_stability: bool = true) -> void:
 		cells[cell] = {
 			"item": item,
 			"orientation": int(entry.get("orientation", 0)),
+			"color": int(entry.get("color", -1)),
 		}
 
 	ASH_SETTLER.settle_cells_columns(cells, mesh_library)
@@ -219,6 +221,7 @@ func serialize_state() -> Dictionary:
 			cell.z,
 			int(entry.get("item", -1)),
 			int(entry.get("orientation", 0)),
+			int(entry.get("color", -1)),
 		])
 
 	var xform := global_transform
@@ -282,6 +285,7 @@ func restore_state(state: Dictionary) -> bool:
 			data[cell] = {
 				"item": int(row[3]),
 				"orientation": int(row[4]),
+				"color": int(row[5]) if row.size() >= 6 else -1,
 			}
 
 	if data.is_empty():
@@ -341,11 +345,20 @@ func move_placeables_to(target: Node) -> void:
 		(child as Node3D).reparent(target, true)
 
 
-func add_cell(cell: Vector3i, item: int, orientation: int = 0) -> bool:
+func add_cell(
+	cell: Vector3i,
+	item: int,
+	orientation: int = 0,
+	color_index: int = -1
+) -> bool:
 	if cells.has(cell) or item < 0:
 		return false
 
-	cells[cell] = {"item": item, "orientation": orientation}
+	cells[cell] = {
+		"item": item,
+		"orientation": orientation,
+		"color": color_index,
+	}
 	topology_dirty = true
 	last_edit_at = _now()
 
@@ -430,6 +443,13 @@ func get_block_orientation(cell: Vector3i) -> int:
 	if not entry is Dictionary:
 		return 0
 	return int((entry as Dictionary).get("orientation", 0))
+
+
+func get_block_color(cell: Vector3i) -> int:
+	var entry: Variant = cells.get(cell, null)
+	if not entry is Dictionary:
+		return -1
+	return int((entry as Dictionary).get("color", -1))
 
 
 func has_block(cell: Vector3i) -> bool:
@@ -893,6 +913,23 @@ func extinguish_at_world(world_position: Vector3, radius: float) -> int:
 
 func is_burning() -> bool:
 	return not _burning_cells.is_empty()
+
+
+func has_burning_cells() -> bool:
+	return not _burning_cells.is_empty()
+
+
+func get_fire_damage_radius() -> float:
+	return _fire_damage_radius
+
+
+func get_burning_world_positions() -> Array[Vector3]:
+	var positions: Array[Vector3] = []
+	if _burning_cells.is_empty():
+		return positions
+	for cell_value: Variant in _burning_cells.keys():
+		positions.append(cell_center_world(cell_value as Vector3i))
+	return positions
 
 
 ## Fire ticks twice a second: damages nearby health targets, spreads to
@@ -1607,6 +1644,7 @@ func world_cell_placement(grid: NavGridMap) -> Dictionary:
 		result[target] = {
 			"item": item,
 			"orientation": orientation,
+			"color": int(entry.get("color", -1)),
 		}
 
 	return result
@@ -1714,6 +1752,9 @@ func _build_mesh() -> ArrayMesh:
 		return null
 
 	var groups: Dictionary = {}
+	var greedy_groups: Dictionary = {}
+	var full_opaque_cells: Dictionary = {}
+	var full_cube_cache: Dictionary = {}
 	var ctm_groups: Dictionary = {}
 	var missing: Array[Vector3i] = []
 
@@ -1747,23 +1788,48 @@ func _build_mesh() -> ArrayMesh:
 			missing.append(cell)
 			continue
 
+		var orientation: int = int((cells[cell] as Dictionary).get("orientation", 0))
+		var color_index: int = int((cells[cell] as Dictionary).get("color", -1))
+		if orientation == 0 and _is_greedy_cube_item(item, source, full_cube_cache):
+			full_opaque_cells[cell] = item
+			if not greedy_groups.has(item):
+				greedy_groups[item] = {
+					"item": item,
+					"material": source.surface_get_material(0),
+					"cells": [],
+					"has_color": false,
+				}
+			if color_index >= 0:
+				greedy_groups[item]["has_color"] = true
+			greedy_groups[item]["cells"].append(cell)
+			continue
+
 		for surface in source.get_surface_count():
-			var key := "%d:%d" % [item, surface]
+			var key := "%d:%d:%d" % [item, surface, color_index]
 			if not groups.has(key):
 				groups[key] = {
 					"item": item,
 					"surface": surface,
+					"color": color_index,
 					"cells": [],
 				}
 			groups[key]["cells"].append(cell)
 
-	if groups.is_empty() and ctm_groups.is_empty() and missing.is_empty():
+	if (
+		groups.is_empty()
+		and greedy_groups.is_empty()
+		and ctm_groups.is_empty()
+		and missing.is_empty()
+	):
 		return null
 
 	var result := ArrayMesh.new()
 	var fallback := StandardMaterial3D.new()
 	fallback.albedo_color = Color(0.5, 0.46, 0.42)
 	fallback.roughness = 1.0
+
+	if not greedy_groups.is_empty():
+		_append_greedy_cube_groups(result, greedy_groups, full_opaque_cells, fallback)
 
 	for key: Variant in groups:
 		var group: Dictionary = groups[key]
@@ -1788,6 +1854,11 @@ func _build_mesh() -> ArrayMesh:
 
 		builder.commit(result)
 		var material: Material = source.surface_get_material(surface)
+		var group_color: int = int(group.get("color", -1))
+		if group_color >= 0 and material is StandardMaterial3D:
+			var tinted := (material as StandardMaterial3D).duplicate() as StandardMaterial3D
+			tinted.albedo_color = COLOR_PALETTE.color_at(group_color)
+			material = tinted
 		result.surface_set_material(
 			result.get_surface_count() - 1,
 			material if material != null else fallback
@@ -1843,6 +1914,181 @@ func _is_full_block_item(item: int) -> bool:
 	)
 
 
+func _is_greedy_cube_item(
+	item: int,
+	source: Mesh,
+	cache: Dictionary
+) -> bool:
+	if cache.has(item):
+		return bool(cache[item])
+
+	var ok := false
+	if (
+		_is_full_block_item(item)
+		and source.get_surface_count() == 1
+		and mesh_library.get_item_mesh_transform(item) == Transform3D.IDENTITY
+		and source.get_aabb().size.is_equal_approx(block_size)
+		and (source is BoxMesh or source.get_faces().size() == 36)
+	):
+		var mat: Material = source.surface_get_material(0)
+		ok = true
+		if mat is BaseMaterial3D:
+			ok = (mat as BaseMaterial3D).transparency == BaseMaterial3D.TRANSPARENCY_DISABLED
+	cache[item] = ok
+	return ok
+
+
+func _append_greedy_cube_groups(
+	result: ArrayMesh,
+	greedy_groups: Dictionary,
+	full_opaque_cells: Dictionary,
+	fallback: Material
+) -> void:
+	for item: Variant in greedy_groups:
+		var group: Dictionary = greedy_groups[item]
+		var item_cells: Array = group["cells"]
+		if item_cells.is_empty():
+			continue
+
+		var min_c: Vector3i = item_cells[0]
+		var max_c: Vector3i = item_cells[0]
+		for cell: Vector3i in item_cells:
+			min_c = min_c.min(cell)
+			max_c = max_c.max(cell)
+		var dims: Vector3i = max_c - min_c + Vector3i.ONE
+
+		var masks: Dictionary = {}
+		for cell: Vector3i in item_cells:
+			var local: Vector3i = cell - min_c
+			for direction_id: int in 6:
+				if full_opaque_cells.has(cell + FACE_NORMALS[direction_id]):
+					continue
+				var axis: int = direction_id >> 1
+				var u_axis: int = (axis + 1) % 3
+				var v_axis: int = (axis + 2) % 3
+				var key := Vector2i(direction_id, local[axis])
+				var mask: PackedByteArray = masks.get(key, PackedByteArray())
+				if mask.is_empty():
+					mask.resize(dims[u_axis] * dims[v_axis])
+					mask.fill(0)
+					masks[key] = mask
+				var cell_color: int = int((cells[cell] as Dictionary).get("color", -1))
+				var mask_code: int = 1 if cell_color < 0 else (2 + clampi(cell_color, 0, 126))
+				mask[local[u_axis] + local[v_axis] * dims[u_axis]] = mask_code
+
+		if masks.is_empty():
+			continue
+
+		var has_color: bool = bool(group.get("has_color", false))
+		var builder := SurfaceTool.new()
+		builder.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var quad_count := 0
+
+		for key: Vector2i in masks:
+			var direction_id: int = key.x
+			var slice: int = key.y
+			var mask: PackedByteArray = masks[key]
+			var axis: int = direction_id >> 1
+			var face_sign: int = 1 if (direction_id & 1) == 1 else -1
+			var u_axis: int = (axis + 1) % 3
+			var v_axis: int = (axis + 2) % 3
+			var u_dim: int = dims[u_axis]
+			var v_dim: int = dims[v_axis]
+
+			for v in v_dim:
+				var u := 0
+				while u < u_dim:
+					var code: int = mask[u + v * u_dim]
+					if code == 0:
+						u += 1
+						continue
+					var width := 1
+					while u + width < u_dim and mask[u + width + v * u_dim] == code:
+						width += 1
+					var height := 1
+					var can_grow := true
+					while can_grow and v + height < v_dim:
+						for k in width:
+							if mask[u + k + (v + height) * u_dim] != code:
+								can_grow = false
+								break
+						if can_grow:
+							height += 1
+					for dv in height:
+						for du in width:
+							mask[u + du + (v + dv) * u_dim] = 0
+
+					var quad_tint := (
+						Color.WHITE
+						if code <= 1
+						else COLOR_PALETTE.color_at(code - 2)
+					)
+
+					var cell_low: Vector3i = min_c
+					cell_low[axis] += slice
+					cell_low[u_axis] += u
+					cell_low[v_axis] += v
+
+					var base: Vector3 = cell_center_local(cell_low) - block_size * 0.5
+					base[axis] += block_size[axis] if face_sign > 0 else 0.0
+					var p00: Vector3 = base
+					var p10: Vector3 = p00
+					p10[u_axis] += float(width) * block_size[u_axis]
+					var p11: Vector3 = p10
+					p11[v_axis] += float(height) * block_size[v_axis]
+					var p01: Vector3 = p00
+					p01[v_axis] += float(height) * block_size[v_axis]
+
+					var normal := Vector3.ZERO
+					normal[axis] = float(face_sign)
+					var corners: Array[Vector3] = [p00, p10, p11, p01]
+					var winding: Array = (
+						[0, 2, 1, 0, 3, 2]
+						if face_sign > 0
+						else [0, 1, 2, 0, 2, 3]
+					)
+					for ci: int in winding:
+						var corner: Vector3 = corners[ci]
+						var uv: Vector2
+						match axis:
+							0:
+								uv = Vector2(
+									-face_sign * corner.z / block_size.z,
+									-corner.y / block_size.y
+								)
+							1:
+								uv = Vector2(
+									corner.x / block_size.x,
+									face_sign * corner.z / block_size.z
+								)
+							_:
+								uv = Vector2(
+									face_sign * corner.x / block_size.x,
+									-corner.y / block_size.y
+								)
+						builder.set_normal(normal)
+						if has_color:
+							builder.set_color(quad_tint)
+						builder.set_uv(uv)
+						builder.add_vertex(corner)
+					quad_count += 1
+					u += width
+
+		if quad_count <= 0:
+			continue
+
+		builder.commit(result)
+		var material: Material = group["material"]
+		if has_color and material is BaseMaterial3D:
+			var vc_mat := (material as BaseMaterial3D).duplicate() as BaseMaterial3D
+			vc_mat.vertex_color_use_as_albedo = true
+			material = vc_mat
+		result.surface_set_material(
+			result.get_surface_count() - 1,
+			material if material != null else fallback
+		)
+
+
 ## Per-face CTM quad emission, matching ChunkMesher's atlas/mask convention.
 func _append_ctm_block(
 	builder: SurfaceTool,
@@ -1853,6 +2099,8 @@ func _append_ctm_block(
 	if base.is_empty():
 		return 0
 
+	var cell_color: int = int((cells.get(cell, {}) as Dictionary).get("color", -1))
+	var tint := Color.WHITE if cell_color < 0 else COLOR_PALETTE.color_at(cell_color)
 	var cell_min: Vector3 = cell_center_local(cell) - block_size * 0.5
 	var emitted := 0
 
@@ -1867,6 +2115,7 @@ func _append_ctm_block(
 		var mask: int = _ctm_mask_for_base(
 			cell,
 			base,
+			cell_color,
 			dirs[0],
 			dirs[1]
 		)
@@ -1877,7 +2126,8 @@ func _append_ctm_block(
 			dirs[0],
 			dirs[1],
 			cell_min,
-			mask
+			mask,
+			tint
 		)
 		emitted += 1
 
@@ -1910,6 +2160,7 @@ func _ctm_face_dirs(axis: int, face_sign: int) -> Array:
 func _ctm_mask_for_base(
 	cell: Vector3i,
 	base: String,
+	color_index: int,
 	u_dir: Vector3i,
 	v_dir: Vector3i
 ) -> int:
@@ -1931,8 +2182,10 @@ func _ctm_mask_for_base(
 		var neighbor: Vector3i = cell + check[1]
 		if not cells.has(neighbor):
 			continue
-		var item: int = int((cells[neighbor] as Dictionary).get("item", -1))
-		if item >= 0 and ctm_grid.get_ctm_base(item) == base:
+		var n_entry: Dictionary = cells[neighbor]
+		var item: int = int(n_entry.get("item", -1))
+		var n_color: int = int(n_entry.get("color", -1))
+		if item >= 0 and ctm_grid.get_ctm_base(item) == base and n_color == color_index:
 			mask |= int(check[0])
 	return mask
 
@@ -1944,7 +2197,8 @@ func _append_ctm_quad(
 	u_dir: Vector3i,
 	v_dir: Vector3i,
 	cell_min: Vector3,
-	mask: int
+	mask: int,
+	tint: Color = Color.WHITE
 ) -> void:
 	var u_axis: int = (axis + 1) % 3
 	var v_axis: int = (axis + 2) % 3
@@ -1988,6 +2242,7 @@ func _append_ctm_quad(
 			(local.dot(v_vec) - v_base) / v_extent
 		)
 		builder.set_normal(normal)
+		builder.set_color(tint)
 		builder.set_uv((tile + uv) / float(CTM_ATLAS_GRID))
 		builder.add_vertex(corner)
 

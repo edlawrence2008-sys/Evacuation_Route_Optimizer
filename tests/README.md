@@ -32,6 +32,10 @@ godot --headless --path . --script res://tests/optimizer_benchmark.gd
 godot --headless --path . --script res://tests/water_pipe_benchmark.gd
 godot --headless --path . --script res://tests/player_movement_test.gd
 godot --headless --path . --script res://tests/settings_ui_test.gd
+godot --headless --path . --script res://tests/foliage_batcher_test.gd
+godot --headless --path . --script res://tests/stability_test.gd
+godot --headless --path . --script res://tests/sublevel_test.gd
+godot --headless --path . --script res://tests/useables_test.gd
 ```
 
 | File | Covers | Expected |
@@ -46,19 +50,23 @@ godot --headless --path . --script res://tests/settings_ui_test.gd
 | `demo_restore_test.tscn` | Load State restore: serials/speeds/positions/pre-movement/counters, exit totals, evacuation-history replay, serial floor, and a spawner that keeps spawning within its restored quota; verifies the player row-index mirror | `checks=22 failures=0` |
 | `recording_control_test.tscn` | Runtime-export capture/restore (including Vector3 JSON round-trip), per-save manifest block, placeable child-script and Vector3 exports, continuation demo prefix copy, combined summary, manual start/stop and quota-completion auto-finalize | `checks=31 failures=0` |
 | `procgen_test.gd` | `VoxelSectionStore`: sparse and dense encodings, palette growth and >256 overflow, dense<->sparse hysteresis, negative/extreme Y, min/max, deterministic serialization, ZSTD round-trip, malformed blobs, memory ceilings; `FlatGenerator`'s 80-cell platform; `WorldRecipe` determinism and manifest | `checks=52 failures=0` |
-| `chunk_store_test.gd` | Real `NavGridMap` v2 section round-trip, v1 legacy load and upgrade-on-save, `WorldRecipe` -> `load_chunk`, `ChunkFileStore` disk round-trip, section-index memory, dropped runtime GridMap mirror, per-chunk collision body and physics ray, compressed section fast import (dense and sparse), cells+items read, the `/slabs` retrofit (placement and idempotence), and cheap streamed-navigation removal/rebuild | `checks=43 failures=0` |
+| `chunk_store_test.gd` | Real `NavGridMap` v2 section round-trip, v1 legacy load and upgrade-on-save, `WorldRecipe` -> `load_chunk`, `ChunkFileStore` disk round-trip, section-index memory, dropped runtime GridMap mirror, per-chunk collision body and physics ray, compressed section fast import (dense and sparse), cells+items read, the `/slabs` retrofit (placement and idempotence), cheap streamed-navigation removal/rebuild, axis-aligned slab greedy merging, AO-decoupled greedy collision, and `WorkerThreadPool` chunk meshing | `checks=50 failures=0` |
 | `heightmap_generator_test.gd` | Heightmap terrain: hard one-block-per-cell slope guarantee, half-step bottom-slab placement on every lower side of a step, footprint bounds, determinism across instances and repeated calls, `get_params`/`apply_params` round-trip, 256x256 generation cost, store size, per-chunk collision cost on a real grid, render LOD levels and far-collision gating, cross-chunk navigation, and end-to-end `ChunkStreamer.world_recipe` generation | `checks=36 failures=0`; prints generation, store and collision timings |
 | `png_map_generator_test.gd` | PNG map generator: pixel colour to block mapping, automatic block-colour fallback for photos, hybrid height + colour-map import, alpha holes, brightness heights, blocks-per-pixel scaling, 90° rotation, E-W/N-S flips, centred footprints, colour tolerance, determinism, and `get_params`/`apply_params` round-trip | `checks=73 failures=0` |
-| `hazard_test.gd` | Wall-aware gas/smoke CA: solids reject injection, direct diffusion stops at a wall, ceilings stop smoke rise, water cannot occupy or cross a solid wall, and signed buoyancy (LPG sinks by default, methane rises when configured, hot smoke rises, cold smoke sinks) | `checks=16 failures=0` |
+| `hazard_test.gd` | Wall-aware gas/smoke CA, signed buoyancy, water walls, `WorldFire` / `SubLevel` heat sampling, unified `HazardWorld` nav hazard maps, `NavGridMap` hazard detouring, and `ObjectiveFunction` / `MODE_SAFETY` exit avoidance | `checks=33 failures=0` |
 | `optimizer_feedback_test.tscn` | Real agents/exits/bridge: auto-solve, overlay with one label per exit, periodic re-solve with unchanged skipping, far late-spawn queueing/assignment, and the console `opt_overlay` toggle | `checks=11 failures=0` |
 | `experiment_tools_test.tscn` | Live plan capture/save/reload/apply, reconstruction of a plan from a recording, and the six tidy tables + dictionary + raw copies | `checks=54 failures=0` |
 | `settings_ui_test.gd` | Structural settings UI rows, tiers and readouts | `checks=15 failures=0` |
 | `player_movement_test.gd` | `Trace` ray results, real `StepAssist` sweeps (0.5 m slab, corner-support fallback, 1 m refusal), the real player stepping while blocked at 0.5 m/s, and snap-down (0.5 m step vs taller drop) | `checks=19 failures=0` |
+| `foliage_batcher_test.gd` | Foliage MultiMesh batching, sprite hiding/restoring, and plant removal rebuilds | `checks=8 failures=0` |
+| `stability_test.gd` | Structural stability support propagation, material caps, placement/removal cascades, debris and HUD readout | `checks=83 failures=0` |
+| `sublevel_test.gd` | Moving sub-levels: spawn/edit, split, weld, dock, collision, serialize/restore, stability/fire, staticify, dupe, nav bake, world fire | `checks=108 failures=0` |
+| `useables_test.gd` | Useables tools (`FireTool`, `GasTool`, `StaticBodifier`, `NavBodifier`, `DupeGun`, `PhysicsGun`) | `checks=47 failures=0` |
 | `optimizer_benchmark.gd` | Timing only: 600 agents in 40 cohorts against 4 exits | Prints setup/algorithm timings; no assertions |
 | `water_pipe_benchmark.gd` | Timing only: proposed 2.5D pipe-model update over 1,024 / 4,096 / 16,384 / 65,536 packed cells (two-axis flux + two apply passes) | Prints ms/step and average ms/frame at 10 Hz; no assertions |
 
-Total: **726 assertions across eighteen assertion harnesses**, plus the two
-timing-only benchmarks (20 harnesses total).
+Total: **996 assertions across twenty-two assertion harnesses**, plus the two
+timing-only benchmarks (24 harnesses total).
 
 ## Pilot harness
 

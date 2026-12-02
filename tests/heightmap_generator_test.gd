@@ -34,6 +34,9 @@ func _run() -> void:
 	await _test_collision_cost()
 	await _test_lod()
 	await _test_streamer_generation()
+	_test_infinite_and_custom_terrain()
+	_test_world_depth_bedrock_plane()
+	await _test_unbounded_recipe_lod_streaming()
 
 	print("checks=%d failures=%d" % [_checks, _failures])
 	print("=== %s ===" % ("PASS" if _failures == 0 else "FAIL"))
@@ -56,6 +59,9 @@ func _make_generator(origin: Vector2i, size: Vector2i) -> Gen:
 	generator.surface_item = 0
 	generator.subsurface_item = 1
 	generator.column_depth = 3
+	# Legacy exact-cell-count fixtures use floating shells; standardized world
+	# depth has its own dedicated test (`_test_world_depth_bedrock_plane`).
+	generator.world_depth_enabled = false
 	# Most tests assert exact column cell counts; the slab pass is covered by
 	# `_test_step_slabs()` with its own generator.
 	generator.step_slabs_enabled = false
@@ -580,6 +586,213 @@ func _test_streamer_generation() -> void:
 	container.queue_free()
 	await process_frame
 	_remove_dir(temp_dir)
+
+
+func _test_infinite_and_custom_terrain() -> void:
+	var gen = Gen.new()
+	gen.noise_seed = SEED
+	gen.unbounded = true
+	gen.footprint_size = Vector2i.ZERO
+	gen.amplitude = 64.0
+	gen.scale = 200.0
+	gen.octaves = 5
+	gen.ridge_amount = 0.55
+	gen.warp_strength = 0.4
+	gen.mountain_boost = 0.5
+	gen.terrace_steps = 4
+	gen.elevation_materials = true
+	gen.enforce_walkable_slope = false
+	gen.surface_item = 0
+	gen.subsurface_item = 1
+	gen.step_slabs_enabled = false
+
+	_expect("infinite: chunk count 0 (unbounded)", gen.get_footprint_chunk_count() == 0, "")
+	_expect("infinite: rect empty (unbounded)", gen.get_footprint_chunk_rect() == Rect2i(), "")
+	_expect("infinite: covers distant positive chunk", gen.covers_chunk(Vector2i(100, -100)), "")
+	_expect("infinite: covers distant negative chunk", gen.covers_chunk(Vector2i(-250, 250)), "")
+
+	var col: Dictionary = gen.sample_column(1600, -1600)
+	_expect("infinite: distant sample non-empty", not col.is_empty(), str(col))
+	var lod1_mip: Dictionary = gen.sample_lod1_mip(Vector2i(100, -100))
+	_expect("infinite: sample_lod1_mip emits coarse voxels", not lod1_mip.is_empty(), str(lod1_mip.size()))
+
+	var params: Dictionary = gen.get_params()
+	var restored = Gen.new()
+	restored.apply_params(params)
+	_expect(
+		"infinite: params round-trip preserves custom knobs",
+		restored.unbounded
+		and absf(restored.warp_strength - 0.4) < 0.001
+		and absf(restored.mountain_boost - 0.5) < 0.001
+		and restored.terrace_steps == 4
+		and restored.elevation_materials
+		and not restored.enforce_walkable_slope,
+		""
+	)
+
+	# With walkable slope protection enabled in continuous mode, verify a
+	# distant 64x64 patch preserves adjacent delta <= 1 everywhere.
+	gen.enforce_walkable_slope = true
+	gen.terrace_steps = 0
+	gen.invalidate()
+	var worst_delta: int = 0
+	for dx in 63:
+		for dz in 63:
+			var x: int = 1600 + dx
+			var z: int = -1600 + dz
+			var h: int = int(gen.sample_column(x, z)["height"])
+			var hx: int = int(gen.sample_column(x + 1, z)["height"])
+			var hz: int = int(gen.sample_column(x, z + 1)["height"])
+			worst_delta = maxi(worst_delta, maxi(absi(hx - h), absi(hz - h)))
+	_expect("infinite: walkable slope limit holds at distance", worst_delta <= 1, str(worst_delta))
+
+
+func _test_world_depth_bedrock_plane() -> void:
+	var fresh = Gen.new()
+	_expect(
+		"world_depth: enabled by default at y=-16",
+		fresh.world_depth_enabled and fresh.world_depth_y == -16,
+		"%s / %s" % [fresh.world_depth_enabled, fresh.world_depth_y]
+	)
+
+	var gen = Gen.new()
+	gen.noise_seed = SEED
+	gen.footprint_origin = Vector2i(-32, -32)
+	gen.footprint_size = Vector2i(64, 64)
+	gen.amplitude = 10.0
+	gen.scale = 24.0
+	gen.surface_item = 0
+	gen.subsurface_item = 1
+	gen.bedrock_block = ""
+	gen.bedrock_item = 2
+	gen.world_depth_enabled = true
+	gen.world_depth_y = -12
+	gen.step_slabs_enabled = false
+
+	var entries: Array = gen.generate_column(Vector2i.ZERO, {"chunk_size": 16, "min_y": -256, "max_y": 255})
+	var cols: Dictionary = {}
+	var bedrock_count: int = 0
+	var below_plane: int = 0
+	for entry: Dictionary in entries:
+		var pos: Vector3i = entry["position"]
+		var item: int = int(entry["item"])
+		var key := Vector2i(pos.x, pos.z)
+		if not cols.has(key):
+			cols[key] = {}
+		(cols[key] as Dictionary)[pos.y] = item
+		if pos.y < -12:
+			below_plane += 1
+		if pos.y == -12 and item == 2:
+			bedrock_count += 1
+
+	var all_solid := cols.size() == 256
+	for key: Vector2i in cols:
+		var ys: Dictionary = cols[key]
+		if not ys.has(-12) or int(ys[-12]) != 2:
+			all_solid = false
+			break
+		var top_y: int = int(gen.sample_column(key.x, key.y)["height"])
+		for y in range(-11, top_y + 1):
+			if not ys.has(y):
+				all_solid = false
+				break
+		if not all_solid:
+			break
+
+	_expect("world_depth: 256 columns bedrock at exact plane y=-12", bedrock_count == 256, str(bedrock_count))
+	_expect("world_depth: no cells emitted below bedrock plane", below_plane == 0, str(below_plane))
+	_expect("world_depth: every column solidly filled to bedrock plane", all_solid, "")
+
+
+func _test_unbounded_recipe_lod_streaming() -> void:
+	var temp_dir := "user://test_infinite_lod_world"
+	_remove_dir_recursive(temp_dir)
+
+	var container := Node3D.new()
+	container.name = "InfiniteLodStreamTest"
+	root.add_child(container)
+
+	var player := Node3D.new()
+	player.name = "Player"
+	player.position = Vector3(0, 6, 0)
+	container.add_child(player)
+
+	var grid: NavGridMap = _make_grid(container)
+	grid.name = "GridMap"
+
+	var gen = Gen.new()
+	gen.noise_seed = SEED
+	gen.unbounded = true
+	gen.footprint_size = Vector2i.ZERO
+	gen.amplitude = 48.0
+	gen.scale = 128.0
+	gen.warp_strength = 0.35
+	gen.mountain_boost = 0.45
+	gen.enforce_walkable_slope = false
+	gen.surface_item = 0
+	gen.subsurface_item = 1
+	gen.step_slabs_enabled = false
+
+	var recipe = Recipe.new()
+	recipe.generator = gen
+
+	var streamer = Streamer.new()
+	streamer.name = "ChunkStreamer"
+	streamer.player_path = NodePath("../Player")
+	streamer.grid_path = NodePath("../GridMap")
+	streamer.chunk_store_dir = temp_dir
+	streamer.generate_flat_floor = true
+	streamer.world_recipe = recipe
+	streamer.load_radius_chunks = 2
+	streamer.unload_radius_chunks = 3
+	streamer.mesh_radius_chunks = 2
+	streamer.lod1_extra_chunks = 2
+	streamer.lod2_extra_chunks = 2
+	streamer.nav_radius_chunks = 1
+	streamer.lod_override = 1
+	streamer.scan_interval = 100.0
+	container.add_child(streamer)
+
+	var mesher := grid.get_mesher()
+	_expect("infinite lod: LOD0 keeps mesh_radius (2)", mesher != null and mesher.lod0_radius_chunks == 2, "")
+	_expect("infinite lod: total radius is 2 + 2 + 2 (6)", mesher != null and mesher.mesh_radius_chunks == 6, "")
+
+	for _i in 60:
+		await process_frame
+	await physics_frame
+
+	var stats: Dictionary = grid.get_chunk_lod_stats()
+	_expect("infinite lod: LOD1 chunks rendered from recipe", int(stats.get("lod1", 0)) > 0, str(stats))
+	_expect("infinite lod: LOD2 chunks rendered from recipe", int(stats.get("lod2", 0)) > 0, str(stats))
+	_expect("infinite lod: outer chunk (5,0) stays unloaded in NavGridMap", not streamer.is_chunk_loaded(Vector2i(5, 0)), "")
+
+	var chunk_root: Node3D = mesher.get_chunk_root() if mesher != null else null
+	container.free()
+	if is_instance_valid(chunk_root):
+		chunk_root.free()
+	await process_frame
+	_remove_dir_recursive(temp_dir)
+
+
+func _remove_dir_recursive(path: String) -> void:
+	var abs_path: String = ProjectSettings.globalize_path(path)
+	if not DirAccess.dir_exists_absolute(abs_path):
+		return
+	var dir := DirAccess.open(abs_path)
+	if dir == null:
+		return
+	dir.list_dir_begin()
+	var entry: String = dir.get_next()
+	while not entry.is_empty():
+		if entry != "." and entry != "..":
+			var sub: String = abs_path.path_join(entry)
+			if dir.current_is_dir():
+				_remove_dir_recursive(sub)
+			else:
+				DirAccess.remove_absolute(sub)
+		entry = dir.get_next()
+	dir.list_dir_end()
+	DirAccess.remove_absolute(abs_path)
 
 
 func _remove_dir(path: String) -> void:

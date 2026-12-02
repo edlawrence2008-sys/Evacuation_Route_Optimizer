@@ -1,0 +1,49 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" uid="uid://dth7evi1dnfpi" path="res://scenes/menu/pause_button_3d.tscn" id="1_btn"]
+
+[node name="LodPanel" type="Node3D"]
+visible = false
+
+[node name="LeftColumn" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.68, 0, 0.035)
+
+[node name="LodEnabled" parent="LeftColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, 0.36, 0)
+action = &"lod_enabled"
+caption = "Distance LOD"
+
+[node name="Lod1Extra" parent="LeftColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, 0.12, 0)
+action = &"lod1_extra"
+caption = "LOD1 Range"
+
+[node name="Lod2Extra" parent="LeftColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, -0.12, 0)
+action = &"lod2_extra"
+caption = "LOD2 Range"
+
+[node name="RightColumn" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.68, 0, 0.035)
+
+[node name="Lod1Shadows" parent="RightColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, 0.36, 0)
+action = &"lod1_shadows"
+caption = "LOD1 Shadows"
+
+[node name="Lod2Shadows" parent="RightColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, 0.12, 0)
+action = &"lod2_shadows"
+caption = "LOD2 Shadows"
+
+[node name="LodReset" parent="RightColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, -0.12, 0)
+action = &"lod_reset"
+caption = "Reset LOD"
+
+[node name="LodBack" parent="." instance=ExtResource("1_btn")]
+position = Vector3(0, -0.55, 0.035)
+action = &"back_graphics"
+caption = "Back"
+label_size = 24
+keep_label_aspect = true

@@ -34,8 +34,16 @@ var exits: Array = []
 ## never as the prediction of a proposed assignment.
 var congestion_heat: Dictionary = {}
 var nav: Dictionary = {}
-## Hazard cells/volumes. Empty until the hazard phase; the optimizer ignores it.
+## Detailed hazard entries for recording/inspection, plus sparse nav-cell severity
+## map (Vector3i -> float in 0..1) used by the objective evaluator.
 var hazards: Array = []
+var hazard_map: Dictionary = {}
+
+
+func get_hazard_at(cell: Vector3i) -> float:
+	if hazard_map.is_empty():
+		return 0.0
+	return clampf(float(hazard_map.get(cell, 0.0)), 0.0, 1.0)
 
 
 func get_cell_size() -> Vector3:

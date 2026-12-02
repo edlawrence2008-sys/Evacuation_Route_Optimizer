@@ -57,31 +57,15 @@ static func sync_from_blocks(
 
 		var preview := library.get_item_preview(item_id)
 
-		var color_variant := COLOR_PALETTE.color_index(item_name) >= 0
-		var is_ctm := item_name.begins_with("Auto_Connect_")
-		if color_variant and not is_ctm:
-			# Autoblock color icons must use the multiplicative albedo math of
-			# the placed material. Ignore editor-lit scene previews, which are
-			# brighter and use a different lighting model.
-			var generated_preview := _make_texture_preview(
-				item_name,
-				library
-			)
-			if generated_preview != null:
-				library.set_item_preview(item_id, generated_preview)
-		elif scene_previews.has(item_name):
+		if scene_previews.has(item_name):
 			var scene_preview: Texture2D = scene_previews[item_name]
 			if scene_preview != null:
 				library.set_item_preview(item_id, scene_preview)
 		elif (
-			color_variant
-			or preview == null
+			preview == null
 			or preview.get_width() != 64
 			or preview.get_height() != 64
 		):
-			# CTM color variants keep the generator's tinted display/interior
-			# tile; without a scene preview they fall back to the same
-			# multiplicative source tint.
 			var generated_preview := _make_texture_preview(
 				item_name,
 				library
@@ -90,6 +74,19 @@ static func sync_from_blocks(
 				library.set_item_preview(item_id, generated_preview)
 
 		synced += 1
+
+	# Prune legacy `*_cNN` color variants without shifting remaining IDs.
+	var stale_ids: PackedInt32Array = PackedInt32Array()
+	for id: int in library.get_item_list():
+		var existing_name := String(library.get_item_name(id))
+		if (
+			COLOR_PALETTE.color_index(existing_name) >= 0
+			and blocks_root.get_node_or_null(NodePath(existing_name)) == null
+		):
+			stale_ids.append(id)
+	stale_ids.sort()
+	for idx in range(stale_ids.size() - 1, -1, -1):
+		library.remove_item(stale_ids[idx])
 
 	var save_error := ResourceSaver.save(library, library_path)
 

@@ -28,6 +28,8 @@ $tests = @(
     @{ Name = "recording_control";    Mode = "scene";  Path = "res://tests/recording_control_test.tscn" },
     @{ Name = "procgen";              Mode = "script"; Path = "res://tests/procgen_test.gd" },
     @{ Name = "chunk_store";          Mode = "script"; Path = "res://tests/chunk_store_test.gd" },
+    @{ Name = "voxel_lod";            Mode = "script"; Path = "res://tests/voxel_lod_test.gd" },
+    @{ Name = "voxel_color";          Mode = "script"; Path = "res://tests/voxel_color_test.gd" },
     @{ Name = "heightmap_generator";  Mode = "script"; Path = "res://tests/heightmap_generator_test.gd" },
     @{ Name = "png_map_generator";    Mode = "script"; Path = "res://tests/png_map_generator_test.gd" },
     @{ Name = "hazard";               Mode = "script"; Path = "res://tests/hazard_test.gd" },
@@ -35,6 +37,10 @@ $tests = @(
     @{ Name = "experiment_tools";     Mode = "scene";  Path = "res://tests/experiment_tools_test.tscn" },
     @{ Name = "player_movement";      Mode = "script"; Path = "res://tests/player_movement_test.gd" },
     @{ Name = "settings_ui";          Mode = "script"; Path = "res://tests/settings_ui_test.gd" },
+    @{ Name = "foliage_batcher";      Mode = "script"; Path = "res://tests/foliage_batcher_test.gd" },
+    @{ Name = "stability";            Mode = "script"; Path = "res://tests/stability_test.gd" },
+    @{ Name = "sublevel";             Mode = "script"; Path = "res://tests/sublevel_test.gd" },
+    @{ Name = "useables";             Mode = "script"; Path = "res://tests/useables_test.gd" },
     @{ Name = "optimizer_benchmark";  Mode = "script"; Path = "res://tests/optimizer_benchmark.gd" },
     @{ Name = "water_pipe_benchmark"; Mode = "script"; Path = "res://tests/water_pipe_benchmark.gd" }
 )

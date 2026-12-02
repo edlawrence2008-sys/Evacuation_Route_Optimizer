@@ -481,22 +481,20 @@ func _update_sky_colors(day_progress: float, night_progress: float) -> void:
 		)
 
 	environment.ambient_light_color = effective_ambient
-	# Keep the distance fog close to the horizon colour, so the far chunks fade
-	# into the sky instead of into a flat grey band.
-	environment.fog_light_color = horizon.lerp(sky_color, 0.25)
+	# Match distance fog to the exact horizon colour so far terrain fades
+	# seamlessly into the sky with no visible band.
+	environment.fog_light_color = horizon
 
 	if sky_material is ProceduralSkyMaterial:
 		var procedural := sky_material as ProceduralSkyMaterial
 		procedural.sky_top_color = zenith
 		procedural.sky_horizon_color = horizon
-		procedural.ground_horizon_color = ground_horizon
-		procedural.ground_bottom_color = ground_bottom
+		procedural.ground_horizon_color = horizon
+		procedural.ground_bottom_color = horizon
 		procedural.energy_multiplier = maxf(
 			procedural.energy_multiplier,
 			0.0
 		)
-		if lower_sky_colors_present():
-			procedural.ground_bottom_color = lower_sky
 
 	_update_sky_cover(sky_material, day_progress, night_progress)
 
@@ -645,9 +643,9 @@ func _apply_fog_state() -> void:
 		)
 		environment.fog_depth_curve = 1.5
 
-	# Keep the sky mostly readable: with depth fog the background sits at the
-	# far depth, so sky_affect = 1 would flood the whole sky with fog colour.
-	environment.fog_sky_affect = 0.25
+	# Keep the sky untinted by depth fog so `fog_light_color == horizon` blends
+	# seamlessly into `sky_horizon_color` with no horizon seam.
+	environment.fog_sky_affect = 0.0
 	environment.fog_sun_scatter = 0.0
 	# Apply the opacity immediately too. Maps without CycleData never run
 	# _apply_look(), so relying only on the per-frame pass left depth fog at the

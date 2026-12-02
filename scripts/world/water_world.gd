@@ -122,6 +122,29 @@ func get_stats() -> Dictionary:
 	}
 
 
+## Read-only list of wet water cells at or above `min_depth` metres, for
+## HazardWorld / navigation hazard mapping. Returns [] when dry.
+func get_wet_hazard_cells(min_depth: float = 0.45) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	if _tiles.is_empty():
+		return result
+	for tile: Tile in _tiles.values():
+		for iz in TILE_CELLS:
+			for ix in TILE_CELLS:
+				var index := tile.index(ix, iz)
+				var depth := tile.depth_at(index)
+				if depth < min_depth:
+					continue
+				var center := _cell_center(tile, ix, iz)
+				center.y = tile.floor_y[index] + depth * 0.5
+				result.append({
+					"position": center,
+					"depth": depth,
+					"cell_size": cell_size,
+				})
+	return result
+
+
 func clear_all() -> void:
 	for tile: Tile in _tiles.values():
 		if tile.mesh_instance != null and is_instance_valid(tile.mesh_instance):

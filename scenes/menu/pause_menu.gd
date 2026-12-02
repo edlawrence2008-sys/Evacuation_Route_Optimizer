@@ -26,7 +26,7 @@ const UI_SOUND_TYPING_FINISH := preload("res://sounds/ui/typing_input_finish.wav
 const TRANSITION_ACTIONS := [
 	"settings", "stats", "saves", "water_tuning", "back_main", "back_settings",
 	"settings_graphics", "settings_gameplay", "settings_audio", "settings_controls",
-	"sky_clouds", "back_graphics", "export_defaults",
+	"sky_clouds", "lod_settings", "back_graphics", "export_defaults",
 ]
 
 ## Actions shown in the dedicated Controls page. Internal ui_* actions that are
@@ -75,6 +75,7 @@ var _defaults_record: CheckBox = null
 @onready var _water_panel: Node3D = $Panel/WaterPanel
 @onready var _graphics_panel: Node3D = $Panel/GraphicsPanel
 @onready var _sky_clouds_panel: Node3D = $Panel/SkyCloudsPanel
+@onready var _lod_panel: Node3D = $Panel/LodPanel
 @onready var _gameplay_panel: Node3D = $Panel/GameplayPanel
 @onready var _audio_panel: Node3D = $Panel/AudioPanel
 @onready var _controls_panel: Node3D = $Panel/ControlsPanel
@@ -167,6 +168,19 @@ var _new_map_auto_palette: bool = true
 var _new_map_image_rotation: int = 0
 var _new_map_flip_x: bool = false
 var _new_map_flip_z: bool = false
+var _new_map_terrain_preset: String = "highlands"
+var _new_map_amplitude: float = 28.0
+var _new_map_scale: float = 140.0
+var _new_map_ridge: float = 0.45
+var _new_map_warp: float = 0.35
+var _new_map_mountain_boost: float = 0.45
+var _new_map_octaves: int = 5
+var _new_map_terrace_steps: int = 0
+var _new_map_elevation_materials: bool = true
+var _new_map_walkable_slope: bool = false
+var _new_map_step_slabs: bool = true
+var _new_map_world_depth_enabled: bool = true
+var _new_map_world_depth_y: int = -16
 var _pending_new_map_name: String = "New Map"
 
 
@@ -520,6 +534,7 @@ func _show_view(view: String, refresh: bool = true, animate: bool = true) -> voi
 	_water_panel.visible = view == "water"
 	_graphics_panel.visible = view == "graphics"
 	_sky_clouds_panel.visible = view == "sky_clouds"
+	_lod_panel.visible = view == "lod"
 	_gameplay_panel.visible = view == "gameplay"
 	_audio_panel.visible = view == "audio"
 	_controls_panel.visible = view == "controls"
@@ -538,6 +553,8 @@ func _show_view(view: String, refresh: bool = true, animate: bool = true) -> voi
 			_section_title.text = "GRAPHICS"
 		"sky_clouds":
 			_section_title.text = "SKY & CLOUDS"
+		"lod":
+			_section_title.text = "LOD SETTINGS"
 		"gameplay":
 			_section_title.text = "GAMEPLAY"
 		"audio":
@@ -558,6 +575,7 @@ func _show_view(view: String, refresh: bool = true, animate: bool = true) -> voi
 	_set_panel_buttons_active(_water_panel, view == "water")
 	_set_panel_buttons_active(_graphics_panel, view == "graphics")
 	_set_panel_buttons_active(_sky_clouds_panel, view == "sky_clouds")
+	_set_panel_buttons_active(_lod_panel, view == "lod")
 	_set_panel_buttons_active(_gameplay_panel, view == "gameplay")
 	_set_panel_buttons_active(_audio_panel, view == "audio")
 	_set_panel_buttons_active(_controls_panel, view == "controls")
@@ -572,6 +590,7 @@ func _show_view(view: String, refresh: bool = true, animate: bool = true) -> voi
 		elif (
 			view == "graphics"
 			or view == "sky_clouds"
+			or view == "lod"
 			or view == "gameplay"
 			or view == "audio"
 		):
@@ -2004,6 +2023,8 @@ func _animate_view(view: String) -> void:
 			_play_buttons_intro(_graphics_panel)
 		"sky_clouds":
 			_play_buttons_intro(_sky_clouds_panel)
+		"lod":
+			_play_buttons_intro(_lod_panel)
 		"gameplay":
 			_play_buttons_intro(_gameplay_panel)
 		"audio":
@@ -2317,12 +2338,26 @@ func _dynamic_caption(action: String) -> String:
 			return "Fog: " + PerformanceSettings.fog_name()
 		"sky_fog_offset":
 			return "Fog Offset: " + PerformanceSettings.fog_offset_name()
+		"sky_fog_anchor":
+			return "Fog Anchor: " + PerformanceSettings.fog_anchor_name()
 		"sky_speed":
 			return "Cycle Speed: " + PerformanceSettings.sky_speed_name()
 		"cloud_speed":
 			return "Cloud Speed: " + PerformanceSettings.cloud_speed_name()
 		"cloud_coverage":
 			return "Coverage: " + PerformanceSettings.cloud_coverage_name()
+		"lod_settings":
+			return "LOD: " + PerformanceSettings.lod_enabled_name()
+		"lod_enabled":
+			return "Distance LOD: " + PerformanceSettings.lod_enabled_name()
+		"lod1_extra":
+			return "LOD1 Range: " + PerformanceSettings.lod1_extra_name()
+		"lod2_extra":
+			return "LOD2 Range: " + PerformanceSettings.lod2_extra_name()
+		"lod1_shadows":
+			return "LOD1 Shadows: " + PerformanceSettings.lod1_shadows_name()
+		"lod2_shadows":
+			return "LOD2 Shadows: " + PerformanceSettings.lod2_shadows_name()
 		"water":
 			return "Water FX: " + PerformanceSettings.water_name()
 		"water_flow":
@@ -2372,6 +2407,14 @@ func _world_size_label(size_name: String) -> String:
 			return "Small (128)"
 		"large":
 			return "Large (384)"
+		"huge":
+			return "Huge (1024)"
+		"massive":
+			return "Massive (2048)"
+		"continental":
+			return "Continental (4096)"
+		"infinite":
+			return "Infinite (Unbounded)"
 		_:
 			return "Medium (256)"
 
@@ -2382,6 +2425,14 @@ func _world_size_short(size_name: String) -> String:
 			return "128"
 		"large":
 			return "384"
+		"huge":
+			return "1024"
+		"massive":
+			return "2048"
+		"continental":
+			return "4096"
+		"infinite":
+			return "Infinite"
 		_:
 			return "256"
 
@@ -2514,6 +2565,8 @@ func _click_at(screen_position: Vector2) -> void:
 			_show_view("graphics")
 		"sky_clouds":
 			_show_view("sky_clouds")
+		"lod_settings":
+			_show_view("lod")
 		"back_graphics":
 			_show_view("graphics")
 		"settings_gameplay":
@@ -2651,6 +2704,9 @@ func _click_at(screen_position: Vector2) -> void:
 		"sky_fog_offset":
 			PerformanceSettings.cycle_fog_offset()
 			_refresh_labels()
+		"sky_fog_anchor":
+			PerformanceSettings.cycle_fog_anchor()
+			_refresh_labels()
 		"sky_speed":
 			PerformanceSettings.cycle_sky_speed()
 			_refresh_labels()
@@ -2662,6 +2718,24 @@ func _click_at(screen_position: Vector2) -> void:
 			_refresh_labels()
 		"sky_clouds_reset":
 			PerformanceSettings.reset_sky_clouds()
+			_refresh_labels()
+		"lod_enabled":
+			PerformanceSettings.toggle_lod()
+			_refresh_labels()
+		"lod1_extra":
+			PerformanceSettings.cycle_lod1_extra()
+			_refresh_labels()
+		"lod2_extra":
+			PerformanceSettings.cycle_lod2_extra()
+			_refresh_labels()
+		"lod1_shadows":
+			PerformanceSettings.toggle_lod1_shadows()
+			_refresh_labels()
+		"lod2_shadows":
+			PerformanceSettings.toggle_lod2_shadows()
+			_refresh_labels()
+		"lod_reset":
+			PerformanceSettings.reset_lod_settings()
 			_refresh_labels()
 		"water":
 			PerformanceSettings.toggle_water()
@@ -3005,18 +3079,23 @@ func _prompt_world_settings() -> void:
 	box.add_child(type_option)
 
 	var size_option := OptionButton.new()
-	size_option.add_item("Small (128)", 0)
-	size_option.add_item("Medium (256)", 1)
-	size_option.add_item("Large (384)", 2)
-
-	match _new_map_world_size:
-		"small":
-			size_option.selected = 0
-		"large":
-			size_option.selected = 2
-		_:
-			size_option.selected = 1
-
+	var size_choices: Array[Array] = [
+		["small", "Small (128)"],
+		["medium", "Medium (256)"],
+		["large", "Large (384)"],
+		["huge", "Huge (1024)"],
+		["massive", "Massive (2048)"],
+		["continental", "Continental (4096)"],
+		["infinite", "Infinite (Unbounded)"],
+	]
+	var size_sel: int = 1
+	for s_idx in size_choices.size():
+		var pair: Array = size_choices[s_idx]
+		size_option.add_item(String(pair[1]), s_idx)
+		size_option.set_item_metadata(s_idx, String(pair[0]))
+		if String(pair[0]) == _new_map_world_size:
+			size_sel = s_idx
+	size_option.selected = size_sel
 	size_option.theme = _dialog_theme(16)
 	box.add_child(size_option)
 
@@ -3026,6 +3105,177 @@ func _prompt_world_settings() -> void:
 	seed_edit.custom_minimum_size = Vector2(400.0, 32.0)
 	seed_edit.theme = _dialog_theme(16)
 	box.add_child(seed_edit)
+
+	var world_depth_box := HBoxContainer.new()
+	world_depth_box.add_theme_constant_override("separation", 8)
+	world_depth_box.visible = (
+		_new_map_world_type == "procgen"
+		and (_new_map_generator_id == "heightmap_v1" or _new_map_generator_id == "png_map_v1")
+	)
+
+	var depth_check := CheckBox.new()
+	depth_check.text = "World depth bedrock Y"
+	depth_check.button_pressed = _new_map_world_depth_enabled
+	depth_check.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	depth_check.theme = _dialog_theme(16)
+	world_depth_box.add_child(depth_check)
+
+	var depth_spin := SpinBox.new()
+	depth_spin.min_value = -128.0
+	depth_spin.max_value = 0.0
+	depth_spin.step = 4.0
+	depth_spin.value = float(_new_map_world_depth_y)
+	depth_spin.editable = _new_map_world_depth_enabled
+	depth_spin.custom_minimum_size = Vector2(110.0, 0.0)
+	depth_spin.theme = _dialog_theme(16)
+	world_depth_box.add_child(depth_spin)
+
+	depth_check.toggled.connect(func(pressed: bool) -> void:
+		depth_spin.editable = pressed
+	)
+	box.add_child(world_depth_box)
+
+	var terrain_box := VBoxContainer.new()
+	terrain_box.add_theme_constant_override("separation", 6)
+	terrain_box.visible = (
+		_new_map_world_type == "procgen"
+		and _new_map_generator_id == "heightmap_v1"
+	)
+
+	var preset_row := HBoxContainer.new()
+	preset_row.add_theme_constant_override("separation", 8)
+	var preset_label := Label.new()
+	preset_label.text = "Preset"
+	preset_label.custom_minimum_size = Vector2(150.0, 0.0)
+	preset_row.add_child(preset_label)
+
+	var preset_option := OptionButton.new()
+	var terrain_presets: Array[Array] = [
+		["rolling", "Rolling Hills (Walkable)"],
+		["highlands", "Highlands"],
+		["alpine", "Alpine Mountains"],
+		["canyons", "Canyons & Mesas"],
+		["plains", "Flat Plains"],
+		["custom", "Custom"],
+	]
+	var preset_sel: int = 1
+	for p_idx in terrain_presets.size():
+		var p_pair: Array = terrain_presets[p_idx]
+		preset_option.add_item(String(p_pair[1]), p_idx)
+		preset_option.set_item_metadata(p_idx, String(p_pair[0]))
+		if String(p_pair[0]) == _new_map_terrain_preset:
+			preset_sel = p_idx
+	preset_option.selected = preset_sel
+	preset_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	preset_option.theme = _dialog_theme(16)
+	preset_row.add_child(preset_option)
+	terrain_box.add_child(preset_row)
+
+	var add_spin := func(caption: String, min_v: float, max_v: float, step_v: float, val: float) -> SpinBox:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var lbl := Label.new()
+		lbl.text = caption
+		lbl.custom_minimum_size = Vector2(150.0, 0.0)
+		row.add_child(lbl)
+		var spin := SpinBox.new()
+		spin.min_value = min_v
+		spin.max_value = max_v
+		spin.step = step_v
+		spin.value = val
+		spin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		spin.theme = _dialog_theme(16)
+		row.add_child(spin)
+		terrain_box.add_child(row)
+		return spin
+
+	var amp_spin: SpinBox = add_spin.call("Height Amplitude", 2.0, 120.0, 2.0, _new_map_amplitude)
+	var scale_spin: SpinBox = add_spin.call("Feature Scale", 24.0, 512.0, 8.0, _new_map_scale)
+	var ridge_spin: SpinBox = add_spin.call("Ridge Amount", 0.0, 1.0, 0.05, _new_map_ridge)
+	var warp_spin: SpinBox = add_spin.call("Domain Warp", 0.0, 1.0, 0.05, _new_map_warp)
+	var boost_spin: SpinBox = add_spin.call("Mountain Contrast", 0.0, 1.0, 0.05, _new_map_mountain_boost)
+	var octaves_spin: SpinBox = add_spin.call("Octaves", 1.0, 6.0, 1.0, float(_new_map_octaves))
+	var terrace_spin: SpinBox = add_spin.call("Terrace Steps", 0.0, 12.0, 1.0, float(_new_map_terrace_steps))
+
+	var elev_check := CheckBox.new()
+	elev_check.text = "Elevation / slope block coloring"
+	elev_check.button_pressed = _new_map_elevation_materials
+	elev_check.theme = _dialog_theme(16)
+	terrain_box.add_child(elev_check)
+
+	var walkable_check := CheckBox.new()
+	walkable_check.text = "Limit slope to walkable stairs (<=1 block)"
+	walkable_check.button_pressed = _new_map_walkable_slope
+	walkable_check.theme = _dialog_theme(16)
+	terrain_box.add_child(walkable_check)
+
+	var slab_check := CheckBox.new()
+	slab_check.text = "Step slabs on 1-block risers"
+	slab_check.button_pressed = _new_map_step_slabs
+	slab_check.theme = _dialog_theme(16)
+	terrain_box.add_child(slab_check)
+
+	preset_option.item_selected.connect(func(index: int) -> void:
+		var p_id := String(preset_option.get_item_metadata(index))
+		match p_id:
+			"rolling":
+				amp_spin.value = 14.0
+				scale_spin.value = 96.0
+				ridge_spin.value = 0.25
+				warp_spin.value = 0.15
+				boost_spin.value = 0.20
+				octaves_spin.value = 4.0
+				terrace_spin.value = 0.0
+				elev_check.button_pressed = true
+				walkable_check.button_pressed = true
+				slab_check.button_pressed = true
+			"highlands":
+				amp_spin.value = 28.0
+				scale_spin.value = 140.0
+				ridge_spin.value = 0.45
+				warp_spin.value = 0.35
+				boost_spin.value = 0.45
+				octaves_spin.value = 5.0
+				terrace_spin.value = 0.0
+				elev_check.button_pressed = true
+				walkable_check.button_pressed = false
+				slab_check.button_pressed = true
+			"alpine":
+				amp_spin.value = 72.0
+				scale_spin.value = 220.0
+				ridge_spin.value = 0.70
+				warp_spin.value = 0.45
+				boost_spin.value = 0.75
+				octaves_spin.value = 6.0
+				terrace_spin.value = 0.0
+				elev_check.button_pressed = true
+				walkable_check.button_pressed = false
+				slab_check.button_pressed = true
+			"canyons":
+				amp_spin.value = 44.0
+				scale_spin.value = 160.0
+				ridge_spin.value = 0.55
+				warp_spin.value = 0.50
+				boost_spin.value = 0.30
+				octaves_spin.value = 4.0
+				terrace_spin.value = 6.0
+				elev_check.button_pressed = true
+				walkable_check.button_pressed = false
+				slab_check.button_pressed = true
+			"plains":
+				amp_spin.value = 5.0
+				scale_spin.value = 128.0
+				ridge_spin.value = 0.10
+				warp_spin.value = 0.10
+				boost_spin.value = 0.0
+				octaves_spin.value = 3.0
+				terrace_spin.value = 0.0
+				elev_check.button_pressed = false
+				walkable_check.button_pressed = true
+				slab_check.button_pressed = true
+	)
+
+	box.add_child(terrain_box)
 
 	var image_box := VBoxContainer.new()
 	image_box.add_theme_constant_override("separation", 8)
@@ -3369,11 +3619,12 @@ func _prompt_world_settings() -> void:
 	# Keep the Apply/Cancel bar reachable on short windows: the content scrolls
 	# inside a viewport-capped dialog instead of pushing the buttons off-screen.
 	var view_size := get_viewport().get_visible_rect().size
-	var png_scroll_height := clampf(view_size.y * 0.55, 160.0, 330.0)
+	var expanded_scroll_height := clampf(view_size.y * 0.58, 180.0, 380.0)
+	var has_extra_box := image_box.visible or terrain_box.visible
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size = Vector2(
 		520.0,
-		png_scroll_height if image_box.visible else 160.0
+		expanded_scroll_height if has_extra_box else 160.0
 	)
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -3396,11 +3647,15 @@ func _prompt_world_settings() -> void:
 		size_option.disabled = index == 0 or not sizes
 		seed_edit.editable = index > 0
 		var png_selected := index > 0 and generator_id == "png_map_v1"
+		var terrain_selected := index > 0 and generator_id == "heightmap_v1"
 		image_box.visible = png_selected
+		terrain_box.visible = terrain_selected
+		world_depth_box.visible = png_selected or terrain_selected
 		var viewport_size := get_viewport().get_visible_rect().size
-		var png_height := clampf(viewport_size.y * 0.55, 160.0, 330.0)
-		scroll.custom_minimum_size.y = png_height if png_selected else 160.0
-		var dialog_px_height := 600 if png_selected else 300
+		var extra_height := clampf(viewport_size.y * 0.58, 180.0, 380.0)
+		var expanded := png_selected or terrain_selected
+		scroll.custom_minimum_size.y = extra_height if expanded else 160.0
+		var dialog_px_height := 620 if expanded else 300
 		_popup_dialog_centered(dialog, Vector2i(
 			mini(560, int(viewport_size.x * 0.92)),
 			mini(dialog_px_height, int(viewport_size.y * 0.86))
@@ -3421,13 +3676,27 @@ func _prompt_world_settings() -> void:
 				type_option.get_item_metadata(type_option.selected)
 			)
 
-		match size_option.selected:
-			0:
-				_new_map_world_size = "small"
-			2:
-				_new_map_world_size = "large"
-			_:
-				_new_map_world_size = "medium"
+		_new_map_world_size = String(
+			size_option.get_item_metadata(size_option.selected)
+		)
+		if _new_map_world_size.is_empty():
+			_new_map_world_size = "medium"
+
+		_new_map_terrain_preset = String(
+			preset_option.get_item_metadata(preset_option.selected)
+		)
+		_new_map_amplitude = float(amp_spin.value)
+		_new_map_scale = float(scale_spin.value)
+		_new_map_ridge = float(ridge_spin.value)
+		_new_map_warp = float(warp_spin.value)
+		_new_map_mountain_boost = float(boost_spin.value)
+		_new_map_octaves = maxi(1, int(octaves_spin.value))
+		_new_map_terrace_steps = maxi(0, int(terrace_spin.value))
+		_new_map_elevation_materials = elev_check.button_pressed
+		_new_map_walkable_slope = walkable_check.button_pressed
+		_new_map_step_slabs = slab_check.button_pressed
+		_new_map_world_depth_enabled = depth_check.button_pressed
+		_new_map_world_depth_y = int(depth_spin.value)
 
 		var value := seed_edit.text.strip_edges().to_int()
 		_new_map_seed = value if value != 0 else (randi() & 0x7FFFFFFF)
@@ -3453,7 +3722,7 @@ func _prompt_world_settings() -> void:
 		dialog.queue_free()
 	)
 	var popup_view := get_viewport().get_visible_rect().size
-	var popup_height := 600 if image_box.visible else 300
+	var popup_height := 620 if has_extra_box else 300
 	_popup_dialog_centered(dialog, Vector2i(
 		mini(560, int(popup_view.x * 0.92)),
 		mini(popup_height, int(popup_view.y * 0.86))
@@ -3541,7 +3810,22 @@ func _finish_new_map() -> void:
 
 		var generator_options: Dictionary = {}
 
-		if _new_map_generator_id == "png_map_v1":
+		if _new_map_generator_id == "heightmap_v1":
+			generator_options = {
+				"amplitude": _new_map_amplitude,
+				"scale": _new_map_scale,
+				"ridge_amount": _new_map_ridge,
+				"warp_strength": _new_map_warp,
+				"mountain_boost": _new_map_mountain_boost,
+				"octaves": _new_map_octaves,
+				"terrace_steps": _new_map_terrace_steps,
+				"elevation_materials": _new_map_elevation_materials,
+				"enforce_walkable_slope": _new_map_walkable_slope,
+				"step_slabs_enabled": _new_map_step_slabs,
+				"world_depth_enabled": _new_map_world_depth_enabled,
+				"world_depth_y": _new_map_world_depth_y,
+			}
+		elif _new_map_generator_id == "png_map_v1":
 			generator_options = {
 				"image_path": _new_map_image_path.strip_edges(),
 				"color_image_path": _new_map_color_image_path.strip_edges(),
@@ -3552,6 +3836,8 @@ func _finish_new_map() -> void:
 				"rotation": _new_map_image_rotation,
 				"flip_x": _new_map_flip_x,
 				"flip_z": _new_map_flip_z,
+				"world_depth_enabled": _new_map_world_depth_enabled,
+				"world_depth_y": _new_map_world_depth_y,
 			}
 
 		world_options = {

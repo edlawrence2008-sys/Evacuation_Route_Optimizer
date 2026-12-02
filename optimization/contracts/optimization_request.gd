@@ -55,20 +55,19 @@ var max_cohorts: int = 60
 
 
 ## Starting weights, in seconds. These are behavioural priors to sweep, not
-## calibrated constants. Phase 1 scores time, congestion and queue only; the
-## other terms are accepted but stay at zero until their models exist.
+## calibrated constants.
 static func default_weights(for_mode: String) -> Dictionary:
 	match for_mode:
 		MODE_FASTEST:
-			return {"time": 1.0, "congestion": 0.1, "queue": 0.1}
+			return {"time": 1.0, "congestion": 0.1, "queue": 0.1, "hazard": 0.2}
 		MODE_CONGESTION:
-			return {"time": 0.6, "congestion": 1.0, "queue": 0.4}
+			return {"time": 0.6, "congestion": 1.0, "queue": 0.4, "hazard": 0.3}
 		MODE_SAFETY:
-			return {"time": 0.6, "congestion": 0.6, "queue": 0.2}
+			return {"time": 0.6, "congestion": 0.6, "queue": 0.2, "hazard": 1.5}
 		MODE_DISRUPTION:
-			return {"time": 1.0, "congestion": 0.6, "queue": 0.4}
+			return {"time": 1.0, "congestion": 0.6, "queue": 0.4, "hazard": 1.0}
 		_:
-			return {"time": 1.0, "congestion": 0.4, "queue": 0.3}
+			return {"time": 1.0, "congestion": 0.4, "queue": 0.3, "hazard": 0.5}
 
 
 func get_weights() -> Dictionary:

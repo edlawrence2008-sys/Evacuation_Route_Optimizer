@@ -716,20 +716,33 @@ func _generator_params(world: Dictionary) -> Dictionary:
 	if generator_id == "heightmap_v1":
 		var size_name := String(world.get("size", "medium"))
 		var extent := Vector2i(256, 256)
+		var is_unbounded := false
 
 		match size_name:
 			"small":
 				extent = Vector2i(128, 128)
 			"large":
 				extent = Vector2i(384, 384)
+			"huge":
+				extent = Vector2i(1024, 1024)
+			"massive":
+				extent = Vector2i(2048, 2048)
+			"continental":
+				extent = Vector2i(4096, 4096)
+			"infinite":
+				extent = Vector2i.ZERO
+				is_unbounded = true
 
 		params = {
 			"noise_seed": int(world.get("seed", 0)),
+			"unbounded": is_unbounded,
 			"footprint_origin": [
 				-int(extent.x * 0.5),
 				-int(extent.y * 0.5),
 			],
 			"footprint_size": [extent.x, extent.y],
+			"world_depth_enabled": true,
+			"world_depth_y": -16,
 			"column_depth": 3,
 			"surface_block": "grass_normal",
 			"subsurface_block": "dirt_normal",
@@ -747,6 +760,8 @@ func _generator_params(world: Dictionary) -> Dictionary:
 		params = {
 			"noise_seed": int(world.get("seed", 0)),
 			"base_height": 0,
+			"world_depth_enabled": true,
+			"world_depth_y": -16,
 			"column_depth": 3,
 			"surface_block": "grass_normal",
 			"subsurface_block": "dirt_normal",

@@ -20,12 +20,14 @@ const SLOT_TEXTURE_PATH: String = "res://textures/inventory/hotbar.png"
 const SELECTION_TEXTURE_PATH: String = (
 	"res://textures/inventory/hotbar_selection.png"
 )
+const COLOR_PALETTE := preload("res://scripts/color_palette_db.gd")
 ## The selection art is a full 22x22 overlay (border + tinted centre), so the
 ## whole texture is used — cropping any row cuts the top of the frame off.
 const SELECTION_REGION := Rect2(0.0, 0.0, 22.0, 22.0)
 
 var _slots: Array[Dictionary] = []
 var _item_ids := PackedInt32Array()
+var _item_colors := PackedInt32Array()
 var _placeable_scenes: Array[PackedScene] = []
 var _placeable_previews: Array[Texture2D] = []
 var _palette_ids: Array[String] = []
@@ -41,7 +43,7 @@ var _selection_texture: Texture2D = null
 ## Per-slot Control so a slot can accept a block or placeable dragged out of
 ## the inventory (see `_get_drag_data` in scenes/inventory/inventory_item.gd).
 class SlotControl extends Control:
-	signal item_dropped(index: int, item_id: int)
+	signal item_dropped(index: int, item_id: int, color_index: int)
 	signal placeable_dropped(index: int, scene: PackedScene, preview: Texture2D)
 	signal palette_dropped(
 		index: int,
@@ -117,7 +119,11 @@ class SlotControl extends Control:
 			var preview: Texture2D = data.get("preview")
 			placeable_dropped.emit(index, scene, preview)
 		else:
-			item_dropped.emit(index, int(data["hotbar_item_id"]))
+			item_dropped.emit(
+				index,
+				int(data["hotbar_item_id"]),
+				int(data.get("color_index", -1))
+			)
 
 	func _get_drag_data(_at_position: Vector2) -> Variant:
 		var container = get_meta("item_container")
@@ -155,6 +161,12 @@ class SlotControl extends Control:
 			rect.size = Vector2(48.0, 48.0)
 			rect.position = Vector2(2.0, 2.0)
 			rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			var color_index: int = int(item.get("color_index", -1))
+			rect.self_modulate = (
+				COLOR_PALETTE.color_at(color_index)
+				if color_index >= 0 and String(item.get("kind", "block")) == "block"
+				else Color.WHITE
+			)
 			root.add_child(rect)
 		else:
 			var label := Label.new()
@@ -212,6 +224,8 @@ func _ensure_built() -> void:
 
 	_item_ids.resize(SLOT_COUNT)
 	_item_ids.fill(-1)
+	_item_colors.resize(SLOT_COUNT)
+	_item_colors.fill(-1)
 	_placeable_scenes.resize(SLOT_COUNT)
 	_placeable_scenes.fill(null)
 	_placeable_previews.resize(SLOT_COUNT)
@@ -233,9 +247,11 @@ func setup(ids: PackedInt32Array, mesh_library: MeshLibrary = null) -> void:
 
 	_mesh_library = mesh_library
 	_item_ids.resize(SLOT_COUNT)
+	_item_colors.resize(SLOT_COUNT)
 
 	for index in SLOT_COUNT:
 		_item_ids[index] = ids[index] if index < ids.size() else -1
+		_item_colors[index] = -1
 		_placeable_scenes[index] = null
 		_placeable_previews[index] = null
 		_palette_ids[index] = ""
@@ -246,11 +262,16 @@ func setup(ids: PackedInt32Array, mesh_library: MeshLibrary = null) -> void:
 	select_slot(_selected_index)
 
 
-func set_slot_item(index: int, item_id: int) -> void:
+func set_slot_item(
+	index: int,
+	item_id: int,
+	color_index: int = -1
+) -> void:
 	if index < 0 or index >= SLOT_COUNT:
 		return
 
 	_item_ids[index] = item_id
+	_item_colors[index] = color_index if item_id >= 0 else -1
 	_placeable_scenes[index] = null
 	_placeable_previews[index] = null
 	_palette_ids[index] = ""
@@ -267,6 +288,13 @@ func get_slot_item(index: int) -> int:
 	return _item_ids[index]
 
 
+func get_slot_color(index: int) -> int:
+	if index < 0 or index >= SLOT_COUNT:
+		return -1
+
+	return _item_colors[index]
+
+
 ## Stores a placeable scene in a slot. The slot shows a placeable instead of a
 ## mesh-library block; the selected slot decides what the build controller uses.
 func set_slot_placeable(
@@ -278,6 +306,7 @@ func set_slot_placeable(
 		return
 
 	_item_ids[index] = -1
+	_item_colors[index] = -1
 	_placeable_scenes[index] = scene
 	_placeable_previews[index] = preview
 	_palette_ids[index] = ""
@@ -306,6 +335,7 @@ func set_slot_palette(
 		return
 
 	_item_ids[index] = -1
+	_item_colors[index] = -1
 	_placeable_scenes[index] = null
 	_placeable_previews[index] = null
 	_palette_ids[index] = palette_id
@@ -360,6 +390,7 @@ func container_get_slot(index: int) -> Dictionary:
 	return {
 		"kind": "block",
 		"item_id": item_id,
+		"color_index": _item_colors[index],
 		"preview": (
 			_mesh_library.get_item_preview(item_id)
 			if _mesh_library != null
@@ -391,7 +422,11 @@ func container_set_slot(index: int, data: Dictionary) -> Dictionary:
 		var preview: Texture2D = data.get("preview")
 		set_slot_placeable(index, scene, preview)
 	else:
-		set_slot_item(index, int(data.get("item_id", -1)))
+		set_slot_item(
+			index,
+			int(data.get("item_id", -1)),
+			int(data.get("color_index", -1))
+		)
 
 	return previous
 
@@ -527,6 +562,7 @@ func _refresh_icon(index: int) -> void:
 	var icon: TextureRect = slot["icon"]
 	var item_id: int = _item_ids[index]
 	var preview: Texture2D = null
+	var tint := Color.WHITE
 
 	if _placeable_scenes[index] != null:
 		preview = _placeable_previews[index]
@@ -534,8 +570,12 @@ func _refresh_icon(index: int) -> void:
 		preview = _palette_previews[index]
 	elif item_id != -1 and _mesh_library != null:
 		preview = _mesh_library.get_item_preview(item_id)
+		var color_index: int = _item_colors[index]
+		if color_index >= 0:
+			tint = COLOR_PALETTE.color_at(color_index)
 
 	icon.texture = preview
+	icon.self_modulate = tint
 	icon.visible = preview != null
 
 
@@ -557,8 +597,12 @@ func _on_slot_gui_input(event: InputEvent, index: int) -> void:
 
 ## Called when a block is dragged from the inventory onto a slot. Selecting the
 ## slot also refreshes the preview/label through the usual signal chain.
-func _on_slot_item_dropped(index: int, item_id: int) -> void:
-	set_slot_item(index, item_id)
+func _on_slot_item_dropped(
+	index: int,
+	item_id: int,
+	color_index: int = -1
+) -> void:
+	set_slot_item(index, item_id, color_index)
 	select_slot(index)
 
 

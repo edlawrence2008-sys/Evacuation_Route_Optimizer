@@ -49,7 +49,84 @@ func _run() -> void:
 		_expect("%s still present" % path, root.get_node_or_null(path) != null)
 
 	root.free()
+	_test_lod_settings_ui()
+	_test_fog_anchor_ui_and_math()
 	_finish()
+
+
+func _test_lod_settings_ui() -> void:
+	var gfx_packed: PackedScene = load("res://scenes/menu/settings/graphics_menu.tscn")
+	_expect("graphics menu loads", gfx_packed != null)
+	if gfx_packed != null:
+		var gfx := gfx_packed.instantiate()
+		var lod_btn := gfx.get_node_or_null("RightColumn/LodSettings")
+		_expect("graphics: RightColumn/LodSettings exists", lod_btn != null)
+		if lod_btn != null:
+			_expect("graphics: LodSettings action", String(lod_btn.get("action")) == "lod_settings", String(lod_btn.get("action")))
+		gfx.free()
+
+	var lod_packed: PackedScene = load("res://scenes/menu/settings/lod_menu.tscn")
+	_expect("lod menu loads", lod_packed != null)
+	if lod_packed != null:
+		var lod_root := lod_packed.instantiate()
+		var expected := {
+			"LeftColumn/LodEnabled": "lod_enabled",
+			"LeftColumn/Lod1Extra": "lod1_extra",
+			"LeftColumn/Lod2Extra": "lod2_extra",
+			"RightColumn/Lod1Shadows": "lod1_shadows",
+			"RightColumn/Lod2Shadows": "lod2_shadows",
+			"RightColumn/LodReset": "lod_reset",
+			"LodBack": "back_graphics",
+		}
+		for path: String in expected:
+			var n := lod_root.get_node_or_null(path)
+			_expect("lod: %s exists" % path, n != null)
+			if n != null:
+				_expect("lod: %s action" % path, String(n.get("action")) == String(expected[path]), String(n.get("action")))
+		lod_root.free()
+
+
+func _test_fog_anchor_ui_and_math() -> void:
+	var sky_packed: PackedScene = load("res://scenes/menu/settings/sky_clouds_menu.tscn")
+	_expect("sky menu loads", sky_packed != null)
+	if sky_packed != null:
+		var sky_root := sky_packed.instantiate()
+		var offset_btn := sky_root.get_node_or_null("LeftColumn/FogOffset")
+		var anchor_btn := sky_root.get_node_or_null("RightColumn/FogAnchor")
+		_expect("sky: LeftColumn/FogOffset exists", offset_btn != null)
+		_expect("sky: RightColumn/FogAnchor exists", anchor_btn != null)
+		if offset_btn != null:
+			_expect("sky: FogOffset action", String(offset_btn.get("action")) == "sky_fog_offset", String(offset_btn.get("action")))
+		if anchor_btn != null:
+			_expect("sky: FogAnchor action", String(anchor_btn.get("action")) == "sky_fog_anchor", String(anchor_btn.get("action")))
+		sky_root.free()
+
+	var ps_script: GDScript = load("res://scripts/performance_settings.gd")
+	_expect("performance_settings script loads", ps_script != null)
+	if ps_script != null:
+		var ps: Node = ps_script.new()
+		ps.mesh_radius = 8
+		ps.lod1_extra_chunks = 6
+		ps.lod2_extra_chunks = 10
+		ps.fog_distance_offset = 16.0
+
+		ps.lod_enabled = true
+		ps.fog_anchor_mode = 0
+		_expect("fog anchor Farthest LOD chunks", ps.fog_view_radius_chunks() == 24, str(ps.fog_view_radius_chunks()))
+		_expect("fog anchor Farthest LOD dist", is_equal_approx(ps.effective_fog_distance(), 24.0 * 16.0 - 16.0), str(ps.effective_fog_distance()))
+
+		ps.fog_anchor_mode = 1
+		_expect("fog anchor LOD1 chunks", ps.fog_view_radius_chunks() == 14, str(ps.fog_view_radius_chunks()))
+		_expect("fog anchor LOD1 dist", is_equal_approx(ps.effective_fog_distance(), 14.0 * 16.0 - 16.0), str(ps.effective_fog_distance()))
+
+		ps.fog_anchor_mode = 2
+		_expect("fog anchor Real Chunks chunks", ps.fog_view_radius_chunks() == 8, str(ps.fog_view_radius_chunks()))
+		_expect("fog anchor Real Chunks dist", is_equal_approx(ps.effective_fog_distance(), 8.0 * 16.0 - 16.0), str(ps.effective_fog_distance()))
+
+		ps.lod_enabled = false
+		ps.fog_anchor_mode = 0
+		_expect("fog anchor LOD off falls back to real chunks", ps.fog_view_radius_chunks() == 8, str(ps.fog_view_radius_chunks()))
+		ps.free()
 
 
 func _expect(label: String, condition: bool, detail: String = "") -> void:

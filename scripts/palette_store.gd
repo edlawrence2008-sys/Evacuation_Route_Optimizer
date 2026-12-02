@@ -308,6 +308,7 @@ func _clean_slot(data: Dictionary) -> Variant:
 			"kind": "block",
 			"item_id": item_id,
 			"item_name": item_name,
+			"color_index": int(data.get("color_index", -1)),
 		}
 	if kind == "placeable":
 		var scene_path := String(data.get("scene_path", data.get("placeable_path", "")))

@@ -11,9 +11,11 @@ signal variant_unhovered(item_id: int)
 
 const SLOT_TEXTURE := preload("res://textures/inventory/hotbar.png")
 const SELECTION_TEXTURE := preload("res://textures/inventory/hotbar_selection.png")
+const COLOR_PALETTE := preload("res://scripts/color_palette_db.gd")
 const SLOT_SIZE := 60.0
 
 var item_id: int = -1
+var color_index: int = -1
 var item_name: String = ""
 var preview: Texture2D = null
 
@@ -70,14 +72,26 @@ func _build() -> void:
 	add_child(_icon)
 
 
-func setup(id: int, display_name: String, icon: Texture2D, selected: bool) -> void:
+func setup(
+	id: int,
+	display_name: String,
+	icon: Texture2D,
+	selected: bool,
+	color_idx: int = -1
+) -> void:
 	item_id = id
+	color_index = color_idx
 	item_name = display_name
 	preview = icon
 	tooltip_text = display_name
 	if _icon != null:
 		_icon.texture = icon
 		_icon.visible = icon != null
+		_icon.self_modulate = (
+			COLOR_PALETTE.color_at(color_index)
+			if color_index >= 0
+			else Color.WHITE
+		)
 	set_selected(selected)
 
 
@@ -113,6 +127,11 @@ func _get_drag_data(_at_position: Vector2) -> Variant:
 		icon_rect.position = Vector2(-24.0, -24.0)
 		icon_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		icon_rect.modulate = Color(1.0, 1.0, 1.0, 0.85)
+		icon_rect.self_modulate = (
+			COLOR_PALETTE.color_at(color_index)
+			if color_index >= 0
+			else Color.WHITE
+		)
 		drag_preview.add_child(icon_rect)
 	else:
 		var drag_label := Label.new()
@@ -128,6 +147,7 @@ func _get_drag_data(_at_position: Vector2) -> Variant:
 	return {
 		"type": "inventory_block",
 		"hotbar_item_id": item_id,
+		"color_index": color_index,
 		"item_name": item_name,
 	}
 

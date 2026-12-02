@@ -27,6 +27,7 @@ const UI_SOUND_ACCEPT := preload("res://sounds/ui/accept.wav")
 @onready var _settings_panel: Node3D = $Panel/SettingsPanel
 @onready var _graphics_panel: Node3D = $Panel/GraphicsPanel
 @onready var _sky_clouds_panel: Node3D = $Panel/SkyCloudsPanel
+@onready var _lod_panel: Node3D = $Panel/LodPanel
 @onready var _gameplay_panel: Node3D = $Panel/GameplayPanel
 @onready var _audio_panel: Node3D = $Panel/AudioPanel
 @onready var _saves_overlay: Node3D = $Camera3D/SavesOverlay
@@ -131,6 +132,7 @@ func _show_view(view: String, refresh: bool = true, animate: bool = true) -> voi
 	_settings_panel.visible = view == "settings"
 	_graphics_panel.visible = view == "graphics"
 	_sky_clouds_panel.visible = view == "sky_clouds"
+	_lod_panel.visible = view == "lod"
 	_gameplay_panel.visible = view == "gameplay"
 	_audio_panel.visible = view == "audio"
 
@@ -155,6 +157,8 @@ func _show_view(view: String, refresh: bool = true, animate: bool = true) -> voi
 			_section_title.text = "GRAPHICS"
 		"sky_clouds":
 			_section_title.text = "SKY & CLOUDS"
+		"lod":
+			_section_title.text = "LOD SETTINGS"
 		"gameplay":
 			_section_title.text = "GAMEPLAY"
 		"audio":
@@ -165,6 +169,7 @@ func _show_view(view: String, refresh: bool = true, animate: bool = true) -> voi
 	_set_panel_buttons_active(_settings_panel, view == "settings")
 	_set_panel_buttons_active(_graphics_panel, view == "graphics")
 	_set_panel_buttons_active(_sky_clouds_panel, view == "sky_clouds")
+	_set_panel_buttons_active(_lod_panel, view == "lod")
 	_set_panel_buttons_active(_gameplay_panel, view == "gameplay")
 	_set_panel_buttons_active(_audio_panel, view == "audio")
 	_set_hover(null)
@@ -219,6 +224,8 @@ func _animate_view(view: String) -> void:
 			_play_buttons_intro(_graphics_panel)
 		"sky_clouds":
 			_play_buttons_intro(_sky_clouds_panel)
+		"lod":
+			_play_buttons_intro(_lod_panel)
 		"gameplay":
 			_play_buttons_intro(_gameplay_panel)
 		"audio":
@@ -459,6 +466,8 @@ func _click_at(screen_position: Vector2) -> void:
 			_show_view("graphics")
 		"sky_clouds":
 			_show_view("sky_clouds")
+		"lod_settings":
+			_show_view("lod")
 		"back_graphics":
 			_show_view("graphics")
 		"settings_gameplay":
@@ -552,6 +561,9 @@ func _click_at(screen_position: Vector2) -> void:
 		"sky_fog_offset":
 			PerformanceSettings.cycle_fog_offset()
 			_refresh_labels()
+		"sky_fog_anchor":
+			PerformanceSettings.cycle_fog_anchor()
+			_refresh_labels()
 		"sky_speed":
 			PerformanceSettings.cycle_sky_speed()
 			_refresh_labels()
@@ -563,6 +575,24 @@ func _click_at(screen_position: Vector2) -> void:
 			_refresh_labels()
 		"sky_clouds_reset":
 			PerformanceSettings.reset_sky_clouds()
+			_refresh_labels()
+		"lod_enabled":
+			PerformanceSettings.toggle_lod()
+			_refresh_labels()
+		"lod1_extra":
+			PerformanceSettings.cycle_lod1_extra()
+			_refresh_labels()
+		"lod2_extra":
+			PerformanceSettings.cycle_lod2_extra()
+			_refresh_labels()
+		"lod1_shadows":
+			PerformanceSettings.toggle_lod1_shadows()
+			_refresh_labels()
+		"lod2_shadows":
+			PerformanceSettings.toggle_lod2_shadows()
+			_refresh_labels()
+		"lod_reset":
+			PerformanceSettings.reset_lod_settings()
 			_refresh_labels()
 		"fps":
 			PerformanceSettings.cycle_fps()
@@ -608,6 +638,7 @@ func _open_saves() -> void:
 	_set_panel_buttons_active(_settings_panel, false)
 	_set_panel_buttons_active(_graphics_panel, false)
 	_set_panel_buttons_active(_sky_clouds_panel, false)
+	_set_panel_buttons_active(_lod_panel, false)
 	_set_panel_buttons_active(_gameplay_panel, false)
 	_set_panel_buttons_active(_audio_panel, false)
 	_set_hover(null)
@@ -718,12 +749,26 @@ func _dynamic_caption(action: String) -> String:
 			return "Fog: " + PerformanceSettings.fog_name()
 		"sky_fog_offset":
 			return "Fog Offset: " + PerformanceSettings.fog_offset_name()
+		"sky_fog_anchor":
+			return "Fog Anchor: " + PerformanceSettings.fog_anchor_name()
 		"sky_speed":
 			return "Cycle Speed: " + PerformanceSettings.sky_speed_name()
 		"cloud_speed":
 			return "Cloud Speed: " + PerformanceSettings.cloud_speed_name()
 		"cloud_coverage":
 			return "Coverage: " + PerformanceSettings.cloud_coverage_name()
+		"lod_settings":
+			return "LOD: " + PerformanceSettings.lod_enabled_name()
+		"lod_enabled":
+			return "Distance LOD: " + PerformanceSettings.lod_enabled_name()
+		"lod1_extra":
+			return "LOD1 Range: " + PerformanceSettings.lod1_extra_name()
+		"lod2_extra":
+			return "LOD2 Range: " + PerformanceSettings.lod2_extra_name()
+		"lod1_shadows":
+			return "LOD1 Shadows: " + PerformanceSettings.lod1_shadows_name()
+		"lod2_shadows":
+			return "LOD2 Shadows: " + PerformanceSettings.lod2_shadows_name()
 		"volume":
 			return "Volume: " + PerformanceSettings.volume_name()
 		"music":

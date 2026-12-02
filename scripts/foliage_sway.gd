@@ -17,6 +17,10 @@ static var mid_fade_distance: float = 30.0
 
 static var _material_cache: Dictionary = {}
 
+
+static func clear_cache() -> void:
+	_material_cache.clear()
+
 var _lod_accum: float = 0.0
 var _lod_band: int = -1
 var _primary: Sprite3D = null

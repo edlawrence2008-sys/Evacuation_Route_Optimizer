@@ -185,6 +185,10 @@ var save_editor_world_action: Callable = save_editor_world
 ## Safety cap on tracked hot cells, so a pathological crowd cannot grow forever.
 @export var congestion_max_cells: int = 512
 
+@export_group("Hazard Routing")
+## Extra path weight multiplier applied to a cell at 1.0 hazard severity.
+@export var hazard_cost_penalty_max: float = 4.0
+
 ## How a placed block's mesh is allowed to rotate.
 enum DirectionalKind {
 	CARDINAL, ## Four horizontal directions.
@@ -294,6 +298,7 @@ var _dirty_chunks: Dictionary = {}
 var _mesher: ChunkMesher = null
 var _water_system: WaterSystem = null
 var request_queue: Array[Dictionary] = []
+var _request_queue_head: int = 0
 
 ## Debug path drawing state.
 var _debug_paths: Array[Dictionary] = []
@@ -340,6 +345,8 @@ var _nav_snapshot_items: Dictionary = {}
 ## Recent deadlock heat per nav cell (0..1). Hot cells cost more to enter, so
 ## later A* requests and flow bakes route around a jam instead of feeding it.
 var _congestion_heat: Dictionary = {}
+## Hazard severity per nav cell (0..1), populated from HazardWorld.
+var _hazard_cells: Dictionary = {}
 ## Cells whose congestion weight changed since the last signal emission.
 var _congestion_dirty: Dictionary = {}
 var _congestion_accum: float = 0.0
@@ -653,6 +660,7 @@ func initialize_navigation() -> void:
 	_flow_costs.clear()
 	_bake_jobs.clear()
 	_wall_force_cache.clear()
+	_hazard_cells.clear()
 	_congestion_weight_pending.clear()
 	_congestion_weight_accum = 0.0
 	_rebuild_surface_profiles()
@@ -774,11 +782,11 @@ func cancel_path_requests(requester: Node) -> void:
 	if requester == null:
 		return
 
-	for index in range(request_queue.size() - 1, -1, -1):
+	for index in range(request_queue.size() - 1, _request_queue_head - 1, -1):
 		var request: Dictionary = request_queue[index]
 
 		if request.get("requester") == requester:
-			request_queue.remove_at(index)
+			request["requester"] = null
 
 
 func _get_next_id() -> int:
@@ -847,8 +855,13 @@ func _point_weight_scale(cell: Vector3i) -> float:
 	var route_scale: float = (
 		authored_route_cost_scale if authored_route_cells.has(cell) else 1.0
 	)
+	var hazard_scale: float = 1.0
+	if not _hazard_cells.is_empty():
+		var hazard_level: float = clampf(float(_hazard_cells.get(cell, 0.0)), 0.0, 1.0)
+		if hazard_level > 0.0:
+			hazard_scale = 1.0 + hazard_level * hazard_cost_penalty_max
 
-	return maxf(wall_scale, gap_scale) * _surface_weight_scale(cell) * route_scale
+	return maxf(wall_scale, gap_scale) * _surface_weight_scale(cell) * route_scale * hazard_scale
 
 
 ## Rebuilds the per-item surface profiles used for nav-point heights and path
@@ -1040,6 +1053,52 @@ func clear_congestion() -> void:
 	_congestion_heat.clear()
 	_congestion_weight_pending.clear()
 	_congestion_weight_accum = 0.0
+
+
+## Replaces the navigation hazard severity map (nav cell -> float in 0..1),
+## updates affected A* point weights, and invalidates cached flow fields when
+## the map changes.
+func set_hazard_cells(cells: Dictionary) -> void:
+	var normalized: Dictionary = {}
+	for key: Variant in cells.keys():
+		if not (key is Vector3i):
+			continue
+		var level := clampf(float(cells[key]), 0.0, 1.0)
+		if level > 0.001:
+			normalized[key] = level
+
+	if normalized == _hazard_cells:
+		return
+
+	var affected: Dictionary = {}
+	for key: Vector3i in _hazard_cells.keys():
+		affected[key] = true
+	for key: Vector3i in normalized.keys():
+		affected[key] = true
+
+	_hazard_cells = normalized
+	for cell: Vector3i in affected.keys():
+		_apply_nav_point_weight(cell)
+
+	_flow_fields.clear()
+	_flow_costs.clear()
+	_bake_jobs.clear()
+
+
+func clear_hazard_cells() -> void:
+	if _hazard_cells.is_empty():
+		return
+	set_hazard_cells({})
+
+
+func get_hazard_at_cell(cell: Vector3i) -> float:
+	if _hazard_cells.is_empty() or cell == NO_CELL:
+		return 0.0
+	return float(_hazard_cells.get(cell, 0.0))
+
+
+func get_hazard_map() -> Dictionary:
+	return _hazard_cells
 
 
 ## Applies queued congestion weights in bounded batches. Keeping this separate
@@ -1735,18 +1794,22 @@ func _process(_delta: float) -> void:
 	_flush_congestion_weights(_delta)
 	_advance_congestion(_delta)
 
-	if request_queue.is_empty():
+	var pending: int = request_queue.size() - _request_queue_head
+	if pending <= 0:
+		if not request_queue.is_empty():
+			request_queue.clear()
+			_request_queue_head = 0
 		return
 
 	var start_usec: int = Time.get_ticks_usec()
 	# During a burst (hundreds of NPCs routing at once), skip the expensive
 	# per-path smoothing and lane offsetting. Raw cell paths are still valid
 	# and normal play keeps the full quality.
-	var fast_paths: bool = request_queue.size() >= 32
+	var fast_paths: bool = pending >= 32
 
-	while not request_queue.is_empty():
-		var request: Dictionary = request_queue[0]
-		request_queue.remove_at(0)
+	while _request_queue_head < request_queue.size():
+		var request: Dictionary = request_queue[_request_queue_head]
+		_request_queue_head += 1
 
 		var requester: Variant = request.get("requester")
 		var callback: Variant = request.get("callback")
@@ -1789,6 +1852,13 @@ func _process(_delta: float) -> void:
 
 		if Time.get_ticks_usec() - start_usec >= path_budget_usec:
 			break
+
+	if _request_queue_head >= request_queue.size():
+		request_queue.clear()
+		_request_queue_head = 0
+	elif _request_queue_head > 64:
+		request_queue = request_queue.slice(_request_queue_head)
+		_request_queue_head = 0
 
 
 func estimate_path_distance(start_world: Vector3, end_world: Vector3) -> float:
@@ -2480,7 +2550,6 @@ func _build_ctm_items() -> void:
 		return
 
 	var base_materials: Dictionary = {}
-	var tinted_materials: Dictionary = {}
 	for id: int in mesh_library.get_item_list():
 		var item_name := String(mesh_library.get_item_name(id))
 		var base_name := ctm_base_name(item_name)
@@ -2500,23 +2569,8 @@ func _build_ctm_items() -> void:
 				continue
 			base_materials[base_name] = material
 
-		var color_index := ctm_color_index(item_name)
-		var group_name := base_name
-		var item_material := material
-		if color_index >= 0:
-			var tint_key := "%s|c%02d" % [base_name, color_index]
-			item_material = tinted_materials.get(tint_key)
-			if item_material == null:
-				var tinted := material.duplicate() as StandardMaterial3D
-				if tinted != null:
-					tinted.albedo_color = COLOR_PALETTE.color_at(color_index)
-					item_material = tinted
-				else:
-					item_material = material
-				tinted_materials[tint_key] = item_material
-			group_name = tint_key
-		_ctm_materials[id] = item_material
-		_ctm_bases[id] = group_name
+		_ctm_materials[id] = material
+		_ctm_bases[id] = base_name
 
 
 ## Maps an `Auto_Connect_*` item name to its CTM source base name, stripping
@@ -2902,7 +2956,12 @@ func settle_ash_cell(cell: Vector3i) -> void:
 	_ash_settling = false
 
 
-func place_block(cell: Vector3i, item: int, orientation: int = 0) -> bool:
+func place_block(
+	cell: Vector3i,
+	item: int,
+	orientation: int = 0,
+	color_index: int = -1
+) -> bool:
 	if mesh_library == null:
 		return false
 
@@ -2915,10 +2974,11 @@ func place_block(cell: Vector3i, item: int, orientation: int = 0) -> bool:
 	if (
 		get_block_item(cell) == item
 		and get_block_orientation(cell) == orientation
+		and get_block_color(cell) == color_index
 	):
 		return false
 
-	_track_cell_values(cell, item, orientation)
+	_track_cell_values(cell, item, orientation, color_index)
 	mark_chunk_dirty(cell_to_chunk(cell))
 	_refresh_nav_around(cell)
 	block_placed.emit(cell, item)
@@ -2951,7 +3011,8 @@ func remove_block(cell: Vector3i) -> bool:
 func place_blocks(
 	cells: Array[Vector3i],
 	item: int,
-	orientation: int = 0
+	orientation: int = 0,
+	color_index: int = -1
 ) -> int:
 	if mesh_library == null:
 		return 0
@@ -2968,7 +3029,7 @@ func place_blocks(
 		if has_block(cell):
 			continue
 
-		_track_cell_values(cell, item, orientation)
+		_track_cell_values(cell, item, orientation, color_index)
 		placed_cells.append(cell)
 
 	if placed_cells.is_empty():
@@ -3208,24 +3269,27 @@ func _apply_structure_after_edit(
 		batch.assign(unsupported.keys())
 		var moved_items: Dictionary = {}
 		var moved_orientations: Dictionary = {}
+		var moved_colors: Dictionary = {}
 		if collapse_style != COLLAPSE_REMOVE:
 			var captured := _capture_cells(batch)
 			moved_items = captured["items"]
 			moved_orientations = captured["orientations"]
+			moved_colors = captured.get("colors", {})
 
 		remove_blocks(batch)
 		collapsed_cells.append_array(batch)
 
 		match collapse_style:
 			COLLAPSE_FALL:
-				_drop_collapsed_blocks(batch, moved_items, moved_orientations)
+				_drop_collapsed_blocks(batch, moved_items, moved_orientations, moved_colors)
 			COLLAPSE_RIGID:
 				_spawn_collapse_debris(batch, moved_items, moved_orientations)
 			COLLAPSE_SUBLEVEL:
 				get_sublevel_manager().spawn(
 					batch,
 					moved_items,
-					moved_orientations
+					moved_orientations,
+					moved_colors
 				)
 		pending = _solid_neighbours(batch)
 		removed_any = true
@@ -3294,16 +3358,18 @@ func _select_stability_centers(
 	return centers
 
 
-## Reads each placed/removed cell's item and orientation while it still exists.
+## Reads each placed/removed cell's item, orientation, and color while it still exists.
 func _capture_cells(cells: Array[Vector3i]) -> Dictionary:
 	var items: Dictionary = {}
 	var orientations: Dictionary = {}
+	var colors: Dictionary = {}
 
 	for cell: Vector3i in cells:
 		items[cell] = get_block_item(cell)
 		orientations[cell] = get_block_orientation(cell)
+		colors[cell] = get_block_color(cell)
 
-	return {"items": items, "orientations": orientations}
+	return {"items": items, "orientations": orientations, "colors": colors}
 
 
 ## Support field for a set of cells *before* they are removed. Captured by the
@@ -3539,7 +3605,8 @@ func _build_debris_mesh(
 func _drop_collapsed_blocks(
 	cells: Array[Vector3i],
 	items: Dictionary,
-	orientations: Dictionary
+	orientations: Dictionary,
+	colors: Dictionary = {}
 ) -> void:
 	if cells.is_empty():
 		return
@@ -3585,11 +3652,13 @@ func _drop_collapsed_blocks(
 			occupied[landing_y] = true
 
 			var orientation: int = int(orientations.get(source, 0))
-			var key := "%d:%d" % [item, orientation]
+			var color_index: int = int(colors.get(source, -1))
+			var key := "%d:%d:%d" % [item, orientation, color_index]
 			if not moves.has(key):
 				moves[key] = {
 					"item": item,
 					"orientation": orientation,
+					"color": color_index,
 					"cells": [],
 				}
 			moves[key]["cells"].append(destination)
@@ -3632,7 +3701,12 @@ func _land_fallen_blocks(moves: Dictionary) -> void:
 		var entry: Dictionary = moves[key]
 		var cells: Array[Vector3i] = []
 		cells.assign(entry["cells"])
-		place_blocks(cells, int(entry["item"]), int(entry["orientation"]))
+		place_blocks(
+			cells,
+			int(entry["item"]),
+			int(entry["orientation"]),
+			int(entry.get("color", -1))
+		)
 
 	_structural_busy = was_busy
 	_stability_overlay_dirty = true
@@ -3894,6 +3968,7 @@ func _remove_nav_cell(cell: Vector3i) -> void:
 
 	_congestion_heat.erase(cell)
 	_congestion_dirty.erase(cell)
+	_hazard_cells.erase(cell)
 	astar.remove_point(point_id)
 	cell_to_id_map.erase(cell)
 	_id_to_cell.erase(point_id)
@@ -4000,7 +4075,8 @@ func _track_cell(cell: Vector3i) -> void:
 func _track_cell_values(
 	cell: Vector3i,
 	item: int,
-	orientation: int
+	orientation: int,
+	color_index: int = -1
 ) -> void:
 	var chunk: Vector2i = cell_to_chunk(cell)
 
@@ -4009,7 +4085,7 @@ func _track_cell_values(
 		_untrack_min_y(chunk, cell.y)
 		return
 
-	_sections.set_cell(cell, item, orientation)
+	_sections.set_cell(cell, item, orientation, color_index)
 
 	if _grid_mirror_enabled:
 		set_cell_item(cell, item, orientation)
@@ -4209,6 +4285,14 @@ func is_nav_marker_cell(cell: Vector3i) -> bool:
 
 func get_block_orientation(cell: Vector3i) -> int:
 	return _sections.get_cell_orientation(cell)
+
+
+func get_block_color(cell: Vector3i) -> int:
+	return _sections.get_cell_color(cell)
+
+
+func get_block_color_code(cell: Vector3i) -> int:
+	return _sections.get_cell_color_code(cell)
 
 
 ## Every stored cell. Use this instead of `GridMap.get_used_cells()`.
@@ -4426,6 +4510,7 @@ func _load_section_cells(
 		var cell: Vector3i = entry.get("position", Vector3i.ZERO)
 		var item: int = int(entry.get("item", -1))
 		var orientation: int = int(entry.get("orientation", 0))
+		var color_index: int = int(entry.get("color", -1))
 
 		if cell.y < min_block_y or cell.y > max_block_y:
 			skipped += 1
@@ -4435,7 +4520,7 @@ func _load_section_cells(
 			skipped += 1
 			continue
 
-		_track_cell_values(cell, item, orientation)
+		_track_cell_values(cell, item, orientation, color_index)
 		touched.append(cell)
 
 	return skipped

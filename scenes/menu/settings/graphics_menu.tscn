@@ -65,6 +65,11 @@ position = Vector3(0, -0.27, 0)
 action = &"reset"
 caption = "Reset to Medium"
 
+[node name="LodSettings" parent="RightColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, -0.45, 0)
+action = &"lod_settings"
+caption = "LOD Settings"
+
 [node name="GraphicsBack" parent="." instance=ExtResource("1_btn")]
 position = Vector3(0, -0.62, 0.035)
 action = &"back_settings"
