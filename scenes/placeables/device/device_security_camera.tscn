@@ -1,0 +1,54 @@
+[gd_scene load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://scripts/placeables/device_security_camera.gd" id="1_root"]
+[ext_resource type="PackedScene" path="res://models/Specialblocks/device_camera_small.fbx" id="2_model"]
+[ext_resource type="Script" path="res://scripts/components/logic/powered_component.gd" id="3_powered"]
+[ext_resource type="Script" path="res://scripts/components/interactable_component.gd" id="4_interact"]
+[ext_resource type="Script" path="res://scripts/components/logic/wire_port.gd" id="5_port"]
+
+[sub_resource type="BoxMesh" id="Mesh_led"]
+size = Vector3(0.05, 0.05, 0.05)
+
+[sub_resource type="BoxShape3D" id="Shape_select"]
+size = Vector3(0.55, 0.55, 0.55)
+
+[node name="DeviceSecurityCamera" type="Node3D" groups=["device", "placeables"]]
+script = ExtResource("1_root")
+
+[node name="HeadPivot" type="Node3D" parent="."]
+position = Vector3(0, 0.15, 0)
+
+[node name="Model" parent="HeadPivot" instance=ExtResource("2_model")]
+
+[node name="RecLed" type="MeshInstance3D" parent="HeadPivot"]
+position = Vector3(0.08, 0.08, -0.12)
+mesh = SubResource("Mesh_led")
+
+[node name="SecurityCamera3D" type="Camera3D" parent="HeadPivot"]
+position = Vector3(0, 0.04, -0.22)
+fov = 75.0
+
+[node name="PortIn" type="Marker3D" parent="."]
+position = Vector3(0, 0.04, 0)
+script = ExtResource("5_port")
+role = 0
+input_index = 0
+target_component_path = NodePath("../Powered")
+coupling_radius = 0.35
+
+[node name="SelectionArea" type="Area3D" parent="."]
+collision_layer = 7
+collision_mask = 3
+monitoring = false
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="SelectionArea"]
+position = Vector3(0, 0.2, 0)
+shape = SubResource("Shape_select")
+
+[node name="Interactable" type="Node" parent="."]
+script = ExtResource("4_interact")
+interact_prompt = "View Security Camera"
+
+[node name="Powered" type="Node" parent="."]
+script = ExtResource("3_powered")
+starts_powered = true

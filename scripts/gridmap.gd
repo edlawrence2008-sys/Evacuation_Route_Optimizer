@@ -4254,6 +4254,87 @@ func get_chunk_cells_and_items(
 	_sections.get_column_cells_and_items(chunk, out_cells, out_items)
 
 
+## Cells plus parallel packed values in one pass.
+func get_chunk_cells_and_values(
+	chunk: Vector2i,
+	out_cells: Array,
+	out_values: Array
+) -> void:
+	_sections.get_column_cells_and_values(chunk, out_cells, out_values)
+
+
+func get_chunk_section_ys(chunk: Vector2i) -> PackedInt32Array:
+	return _sections.get_column_section_ys(chunk)
+
+
+func get_section_uniform_item(chunk: Vector2i, sy: int) -> int:
+	return _sections.get_section_uniform_item(chunk, sy)
+
+
+func get_section_cells_and_values(
+	chunk: Vector2i,
+	sy: int,
+	out_cells: Array,
+	out_values: Array
+) -> void:
+	_sections.get_section_cells_and_values(chunk, sy, out_cells, out_values)
+
+
+func get_chunk_border_strip(
+	chunk: Vector2i,
+	axis_x: bool,
+	fixed_coord: int,
+	out_y: Array,
+	out_other: Array,
+	out_values: Array
+) -> void:
+	_sections.get_column_border_strip(
+		chunk,
+		axis_x,
+		fixed_coord,
+		out_y,
+		out_other,
+		out_values
+	)
+
+
+func clone_chunk_sections(chunk: Vector2i) -> Dictionary:
+	return _sections.clone_column_sections(chunk)
+
+
+func clone_chunk_section(chunk: Vector2i, sy: int):
+	return _sections.clone_section(chunk, sy)
+
+
+func collect_chunk_distinct_values(chunk: Vector2i, out_seen: Dictionary) -> void:
+	_sections.collect_column_distinct_values(chunk, out_seen)
+
+
+## O(1) main-thread chunk commit for sections pre-decoded and validated on a
+## worker thread by ChunkStreamer.
+func load_chunk_sections(
+	chunk: Vector2i,
+	sections: Dictionary,
+	lowest_y: int
+) -> void:
+	var had_navigation: bool = _nav_chunks.has(chunk)
+	if had_navigation or _sections.get_column_cell_count(chunk) > 0:
+		var touched: Array[Vector3i] = _wipe_chunk(chunk)
+		if had_navigation:
+			clear_chunk_navigation(chunk, touched)
+			_nav_chunks.erase(chunk)
+	else:
+		_chunk_min_y.erase(chunk)
+
+	_sections.set_column_sections(chunk, sections)
+	if lowest_y != VoxelSectionStoreScript.NO_HEIGHT:
+		_chunk_min_y[chunk] = lowest_y
+
+	_nav_chunks.erase(chunk)
+	_dirty_chunks.erase(chunk)
+	chunk_loaded.emit(chunk)
+
+
 ## Cell entries with item and orientation, for serialization and tooling.
 func get_chunk_entries(chunk: Vector2i) -> Array[Dictionary]:
 	return _sections.get_column_entries(chunk)

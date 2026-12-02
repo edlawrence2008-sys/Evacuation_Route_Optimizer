@@ -1,6 +1,8 @@
 extends Node3D
 class_name SoundManager
 
+const ACOUSTIC_PLAYER = preload("res://addons/acoustic_raytracer/acoustic_audio_player_3d.gd")
+
 # ============================================================
 # ENUMS
 # ============================================================
@@ -151,21 +153,42 @@ func _initialize_manager() -> void:
 
 	_player_a = get_node_or_null("footstep_1") as AudioStreamPlayer3D
 	if not is_instance_valid(_player_a):
-		_player_a = AudioStreamPlayer3D.new()
-		_player_a.name = "footstep_1"
-		add_child(_player_a)
+		_player_a = _create_acoustic_player("footstep_1")
+	else:
+		_upgrade_to_acoustic_player(_player_a)
 
 	_player_b = get_node_or_null("footstep_2") as AudioStreamPlayer3D
 	if not is_instance_valid(_player_b):
-		_player_b = AudioStreamPlayer3D.new()
-		_player_b.name = "footstep_2"
-		add_child(_player_b)
+		_player_b = _create_acoustic_player("footstep_2")
+	else:
+		_upgrade_to_acoustic_player(_player_b)
 
 	for i in range(_max_simultaneous_hits):
-		var hp := AudioStreamPlayer3D.new()
-		hp.name = "hit_player_%d" % i
-		add_child(hp)
+		var hp := _create_acoustic_player("hit_player_%d" % i)
 		_hit_players.append(hp)
+
+
+func _create_acoustic_player(node_name: String) -> AudioStreamPlayer3D:
+	var ap: AudioStreamPlayer3D = ACOUSTIC_PLAYER.new()
+	ap.name = node_name
+	ap.set("max_acoustic_distance", 32.0)
+	ap.set("update_interval", 0.14)
+	ap.set("enable_path_tracing", true)
+	ap.set("reposition_to_virtual_source", true)
+	add_child(ap)
+	return ap
+
+
+func _upgrade_to_acoustic_player(player: AudioStreamPlayer3D) -> void:
+	if player is ACOUSTIC_PLAYER:
+		return
+	if player.get_script() == null:
+		player.set_script(ACOUSTIC_PLAYER)
+		player.set("max_acoustic_distance", 32.0)
+		player.set("update_interval", 0.14)
+		player.set("enable_path_tracing", true)
+		player.set("reposition_to_virtual_source", true)
+		player.call("initialize_acoustics")
 
 
 # ============================================================

@@ -138,6 +138,67 @@ func sample_column(x: int, z: int) -> Dictionary:
 	}
 
 
+func prepare_for_threads() -> void:
+	super.prepare_for_threads()
+	_surface_item_id()
+	_subsurface_item_id()
+
+
+## Direct zero-dictionary column fill into a VoxelSectionStore.
+func generate_into_store(
+	chunk: Vector2i,
+	store,
+	context: Dictionary = {}
+) -> void:
+	var chunk_size: int = int(context.get("chunk_size", 16))
+	var min_y: int = int(context.get("min_y", -256))
+	var max_y: int = int(context.get("max_y", 255))
+	var origin: Vector2i = chunk * chunk_size
+	var depth: int = column_depth if fill == Fill.SOLID_COLUMN else 1
+	var surface: int = _surface_item_id()
+	var subsurface: int = _subsurface_item_id()
+	var bedrock: int = resolved_bedrock_item()
+	var can_fill_range: bool = chunk_size == 16 and store.has_method("fill_column_range")
+
+	for local_x in chunk_size:
+		for local_z in chunk_size:
+			var world_x: int = origin.x + local_x
+			var world_z: int = origin.y + local_z
+
+			if not covers(world_x, world_z):
+				continue
+
+			if depth > 1 and can_fill_range:
+				var sub_from: int = maxi(floor_y - depth + 1, min_y)
+				var sub_to: int = mini(floor_y - 1, max_y)
+				if sub_from <= sub_to:
+					store.fill_column_range(
+						chunk,
+						local_x,
+						local_z,
+						sub_from,
+						sub_to,
+						subsurface,
+						0
+					)
+				if floor_y >= min_y and floor_y <= max_y:
+					store.set_cell(Vector3i(world_x, floor_y, world_z), surface, 0)
+			else:
+				for step in depth:
+					var y: int = floor_y - step
+					if y < min_y or y > max_y:
+						continue
+					store.set_cell(
+						Vector3i(world_x, y, world_z),
+						surface if step == 0 else subsurface,
+						0
+					)
+
+			var bedrock_y: int = floor_y - depth
+			if bedrock >= 0 and bedrock_y >= min_y and bedrock_y <= max_y:
+				store.set_cell(Vector3i(world_x, bedrock_y, world_z), bedrock, 0)
+
+
 ## Emits the platform cells directly. A flat generator has no need for the
 ## sample_column adapter's per-column allocation, and a solid column needs more
 ## than one cell per column.

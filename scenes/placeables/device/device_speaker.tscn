@@ -1,0 +1,41 @@
+[gd_scene load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://scripts/placeables/device_speaker.gd" id="1_root"]
+[ext_resource type="PackedScene" path="res://models/Specialblocks/device_speaker.gltf" id="2_model"]
+[ext_resource type="Script" path="res://addons/acoustic_raytracer/acoustic_audio_player_3d.gd" id="3_acoustic"]
+[ext_resource type="Script" path="res://scripts/components/logic/powered_component.gd" id="4_powered"]
+[ext_resource type="Script" path="res://scripts/components/logic/wire_port.gd" id="5_port"]
+
+[sub_resource type="BoxShape3D" id="Shape_select"]
+size = Vector3(0.55, 0.55, 0.55)
+
+[node name="DeviceSpeaker" type="Node3D" groups=["device", "placeables"]]
+script = ExtResource("1_root")
+
+[node name="Model" parent="." instance=ExtResource("2_model")]
+
+[node name="AudioPlayer" type="AudioStreamPlayer3D" parent="."]
+position = Vector3(0, 0.2, 0)
+max_distance = 36.0
+script = ExtResource("3_acoustic")
+
+[node name="PortIn" type="Marker3D" parent="."]
+position = Vector3(0, 0.04, 0)
+script = ExtResource("5_port")
+role = 0
+input_index = 0
+target_component_path = NodePath("../Powered")
+coupling_radius = 0.35
+
+[node name="SelectionArea" type="Area3D" parent="."]
+collision_layer = 7
+collision_mask = 3
+monitoring = false
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="SelectionArea"]
+position = Vector3(0, 0.22, 0)
+shape = SubResource("Shape_select")
+
+[node name="Powered" type="Node" parent="."]
+script = ExtResource("4_powered")
+starts_powered = false

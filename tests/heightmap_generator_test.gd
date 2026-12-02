@@ -757,8 +757,12 @@ func _test_unbounded_recipe_lod_streaming() -> void:
 	_expect("infinite lod: LOD0 keeps mesh_radius (2)", mesher != null and mesher.lod0_radius_chunks == 2, "")
 	_expect("infinite lod: total radius is 2 + 2 + 2 (6)", mesher != null and mesher.mesh_radius_chunks == 6, "")
 
-	for _i in 60:
+	var deadline_ms: int = Time.get_ticks_msec() + 5000
+	while Time.get_ticks_msec() < deadline_ms:
 		await process_frame
+		var cur_stats: Dictionary = grid.get_chunk_lod_stats()
+		if int(cur_stats.get("lod1", 0)) > 0 and int(cur_stats.get("lod2", 0)) > 0:
+			break
 	await physics_frame
 
 	var stats: Dictionary = grid.get_chunk_lod_stats()

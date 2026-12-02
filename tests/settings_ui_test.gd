@@ -73,6 +73,8 @@ func _test_lod_settings_ui() -> void:
 			"LeftColumn/LodEnabled": "lod_enabled",
 			"LeftColumn/Lod1Extra": "lod1_extra",
 			"LeftColumn/Lod2Extra": "lod2_extra",
+			"LeftColumn/Lod3Extra": "lod3_extra",
+			"LeftColumn/Lod4Extra": "lod4_extra",
 			"RightColumn/Lod1Shadows": "lod1_shadows",
 			"RightColumn/Lod2Shadows": "lod2_shadows",
 			"RightColumn/LodReset": "lod_reset",
@@ -108,12 +110,22 @@ func _test_fog_anchor_ui_and_math() -> void:
 		ps.mesh_radius = 8
 		ps.lod1_extra_chunks = 6
 		ps.lod2_extra_chunks = 10
+		ps.lod3_extra_chunks = 0
+		ps.lod4_extra_chunks = 0
 		ps.fog_distance_offset = 16.0
 
 		ps.lod_enabled = true
 		ps.fog_anchor_mode = 0
 		_expect("fog anchor Farthest LOD chunks", ps.fog_view_radius_chunks() == 24, str(ps.fog_view_radius_chunks()))
 		_expect("fog anchor Farthest LOD dist", is_equal_approx(ps.effective_fog_distance(), 24.0 * 16.0 - 16.0), str(ps.effective_fog_distance()))
+
+		ps.lod3_extra_chunks = 16
+		ps.lod4_extra_chunks = 16
+		_expect("effective_view_radius_chunks includes LOD3+LOD4", ps.effective_view_radius_chunks() == 56, str(ps.effective_view_radius_chunks()))
+		_expect("lod3 extra label", ps.lod3_extra_name() == "+16 chunks", ps.lod3_extra_name())
+		_expect("lod4 extra label", ps.lod4_extra_name() == "+16 chunks", ps.lod4_extra_name())
+		ps.lod3_extra_chunks = 0
+		ps.lod4_extra_chunks = 0
 
 		ps.fog_anchor_mode = 1
 		_expect("fog anchor LOD1 chunks", ps.fog_view_radius_chunks() == 14, str(ps.fog_view_radius_chunks()))

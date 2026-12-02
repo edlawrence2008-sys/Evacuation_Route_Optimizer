@@ -14,6 +14,15 @@ const HEIGHTMAP_GENERATOR = preload(
 const PNG_MAP_GENERATOR = preload(
 	"res://scripts/world/PngMapGenerator.gd"
 )
+const CUBIC_GENERATOR = preload(
+	"res://addons/cubic_worlds/CubicPlanetGenerator.gd"
+)
+const WRAP_GENERATOR = preload(
+	"res://addons/cubic_worlds/WrapWorldGenerator.gd"
+)
+const UPRIGHT_CUBE_GENERATOR = preload(
+	"res://addons/cubic_worlds/UprightCubeGenerator.gd"
+)
 
 const ENTRIES: Array[Dictionary] = [
 	{
@@ -27,6 +36,27 @@ const ENTRIES: Array[Dictionary] = [
 		"id": "heightmap_v1",
 		"label": "Heightmap Terrain",
 		"description": "Bounded FBM/ridge terrain with a hard one-block slope and half-step risers.",
+		"sizes": true,
+		"default_size": "medium",
+	},
+	{
+		"id": "wrap_world_v1",
+		"label": "Wraparound World (Torus)",
+		"description": "100% upright circumnavigable world with seamless East-West and North-South wraparound for player & NPCs.",
+		"sizes": true,
+		"default_size": "medium",
+	},
+	{
+		"id": "upright_cube_v1",
+		"label": "Upright Cube (6 Faces)",
+		"description": "Six separate upright faces with standard gravity and seamless 90-degree edge crossings for player & NPCs.",
+		"sizes": true,
+		"default_size": "medium",
+	},
+	{
+		"id": "cubic_v1",
+		"label": "Cubic World (3D Planet)",
+		"description": "True 3D 6-faced cube planet floating in space with optional 6-direction gravity toggle.",
 		"sizes": true,
 		"default_size": "medium",
 	},
@@ -76,6 +106,12 @@ static func create(generator_id: String) -> WorldGenerator:
 			return FLAT_GENERATOR.new()
 		"heightmap_v1":
 			return HEIGHTMAP_GENERATOR.new()
+		"wrap_world_v1":
+			return WRAP_GENERATOR.new()
+		"upright_cube_v1":
+			return UPRIGHT_CUBE_GENERATOR.new()
+		"cubic_v1":
+			return CUBIC_GENERATOR.new()
 		"png_map_v1":
 			return PNG_MAP_GENERATOR.new()
 		_:

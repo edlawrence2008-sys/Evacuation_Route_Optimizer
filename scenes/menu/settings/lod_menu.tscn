@@ -9,19 +9,29 @@ visible = false
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.68, 0, 0.035)
 
 [node name="LodEnabled" parent="LeftColumn" instance=ExtResource("1_btn")]
-position = Vector3(0, 0.36, 0)
+position = Vector3(0, 0.42, 0)
 action = &"lod_enabled"
 caption = "Distance LOD"
 
 [node name="Lod1Extra" parent="LeftColumn" instance=ExtResource("1_btn")]
-position = Vector3(0, 0.12, 0)
+position = Vector3(0, 0.22, 0)
 action = &"lod1_extra"
 caption = "LOD1 Range"
 
 [node name="Lod2Extra" parent="LeftColumn" instance=ExtResource("1_btn")]
-position = Vector3(0, -0.12, 0)
+position = Vector3(0, 0.02, 0)
 action = &"lod2_extra"
 caption = "LOD2 Range"
+
+[node name="Lod3Extra" parent="LeftColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, -0.18, 0)
+action = &"lod3_extra"
+caption = "LOD3 Range"
+
+[node name="Lod4Extra" parent="LeftColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, -0.38, 0)
+action = &"lod4_extra"
+caption = "LOD4 Range"
 
 [node name="RightColumn" type="Node3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.68, 0, 0.035)
@@ -42,7 +52,7 @@ action = &"lod_reset"
 caption = "Reset LOD"
 
 [node name="LodBack" parent="." instance=ExtResource("1_btn")]
-position = Vector3(0, -0.55, 0.035)
+position = Vector3(0, -0.58, 0.035)
 action = &"back_graphics"
 caption = "Back"
 label_size = 24

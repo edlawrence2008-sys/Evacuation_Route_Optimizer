@@ -59,6 +59,13 @@ func apply_params(params: Dictionary) -> void:
 	_bedrock_resolved = -2
 
 
+## Warms shared caches on the main thread before worker tasks run `generate_column`
+## or `generate_into_store`. Safe to call multiple times.
+func prepare_for_threads() -> void:
+	BLOCK_IDS.bedrock_id()
+	resolved_bedrock_item()
+
+
 ## Resolved bedrock item id, or -1 when the block cannot be found. Cached
 ## because generation calls this once per column and the lookup is a library
 ## scan on first use.

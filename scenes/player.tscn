@@ -18,6 +18,7 @@
 [ext_resource type="AudioStream" uid="uid://dqlfkmhdsxrna" path="res://sounds/entities/player/build_hold_cancel.mp3" id="17_buildcancel"]
 [ext_resource type="AudioStream" uid="uid://ynhru1jvsj7x" path="res://sounds/entities/player/build_rotate.mp3" id="18_buildrotate"]
 [ext_resource type="PackedScene" uid="uid://crksyxvtcbhx6" path="res://scenes/menu/pause_menu.tscn" id="19_pause"]
+[ext_resource type="Script" uid="uid://b1o2fhbrj66ld" path="res://addons/acoustic_raytracer/acoustic_listener_3d.gd" id="20_acoustic_listener"]
 
 [sub_resource type="Resource" id="Resource_smehm"]
 script = ExtResource("2_fjrip")
@@ -46,6 +47,9 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.5, 0)
 
 [node name="Camera3D" type="Camera3D" parent="head/CameraSmooth" unique_id=321400013]
 far = 1024.0
+
+[node name="AcousticListener3D" type="AudioListener3D" parent="head/CameraSmooth/Camera3D" unique_id=1242934272]
+script = ExtResource("20_acoustic_listener")
 
 [node name="RayCast3D" type="RayCast3D" parent="head/CameraSmooth/Camera3D" unique_id=38687398]
 target_position = Vector3(0, 0, -2)

@@ -30,6 +30,12 @@ const BLOCK_IDS = preload("res://scripts/world/block_ids.gd")
 ## Additional chunks beyond LOD1 rendered at LOD2 (4x4x4 super-chunks)
 ## when /lod on is active. Pinned as a future user setting.
 @export var lod2_extra_chunks: int = 10
+## Additional chunks beyond LOD2 rendered at LOD3 (8x8x8 super-chunks,
+## direct-sampled off-thread when using HeightmapTerrainGenerator).
+@export var lod3_extra_chunks: int = 0
+## Additional chunks beyond LOD3 rendered at LOD4 (16x16x16 super-chunks,
+## direct-sampled off-thread when using HeightmapTerrainGenerator).
+@export var lod4_extra_chunks: int = 0
 ## Chunks farther than this are not added to the AStar graph.
 @export var nav_radius_chunks: int = 4
 ## Missing chunks inside this radius receive a generated flat floor.
@@ -45,11 +51,14 @@ const BLOCK_IDS = preload("res://scripts/world/block_ids.gd")
 ## Extra budget and per-frame allowance for procedural worlds, where a chunk
 ## may need generation before it can load. Keeps a bounded footprint from
 ## taking tens of seconds to fill in.
-@export var generated_load_budget_usec: int = 9000
+@export var generated_load_budget_usec: int = 3000
 @export var generated_loads_per_frame: int = 4
 ## Navigation is built in its own budgeted pump for generated worlds, one
 ## chunk per frame, so it does not stack with generation and meshing.
 @export var generated_nav_builds_per_frame: int = 1
+@export var threaded_streaming: bool = true
+@export var max_stream_worker_jobs: int = 6
+@export var max_backfill_worker_jobs: int = 8
 @export var scan_interval: float = 0.25
 ## Safety ceiling. 0 means unlimited; a finite ceiling prevents a huge
 ## requested radius from exhausting memory before the player ever reaches it.
@@ -114,11 +123,51 @@ var _nav_queue: Array[Vector2i] = []
 var _nav_pending: Dictionary = {}
 var _lod_backfill_queue: Array[Vector2i] = []
 var _lod_backfill_pending: Dictionary = {}
+var _in_flight_load_jobs: Dictionary = {}
+var _in_flight_backfill_jobs: Dictionary = {}
+var _threads_prepared_recipe: Resource = null
+var _valid_items: PackedInt32Array = PackedInt32Array()
+var _valid_item_set: Dictionary = {}
 
 var _last_center: Vector2i = Vector2i.ZERO
+var _secondary_anchors: Array[Vector2i] = []
+var _secondary_anchor_radius: int = 4
 var _view_initialized: bool = false
 var _scan_timer: float = 0.0
 var _cap_warned: bool = false
+
+
+class ChunkLoadJob:
+	var chunk: Vector2i
+	var from_saved: bool = false
+	var store = null
+	var recipe: Resource = null
+	var can_generate: bool = false
+	var flat_floor_item: int = 44
+	var flat_floor_y: int = 0
+	var flat_min_y: int = -256
+	var flat_max_y: int = 255
+	var flat_bedrock_item: int = -1
+	var valid_items: PackedInt32Array = PackedInt32Array()
+	var valid_item_set: Dictionary = {}
+	var grid_min_y: int = -256
+	var grid_max_y: int = 255
+	var data: Dictionary = {}
+	var ready_sections: Dictionary = {}
+	var ready_min_y: int = 2147483647
+	var use_ready_sections: bool = false
+	var generated: bool = false
+
+
+class LodBackfillJob:
+	var chunk: Vector2i
+	var from_saved: bool = false
+	var store = null
+	var recipe: Resource = null
+	var direct_gen: Resource = null
+	var item_opaque: Dictionary = {}
+	var mip1: Dictionary = {}
+	var mip2: Dictionary = {}
 
 
 func _ready() -> void:
@@ -145,6 +194,7 @@ func _ready() -> void:
 		_mesher.set_lod_cache(_lod_cache)
 	_floor_item = _resolve_floor_item()
 	_bedrock_item = BLOCK_IDS.bedrock_id()
+	_prepare_recipe_for_threads()
 
 	for chunk: Vector2i in _grid.get_populated_chunks():
 		# A saved chunk is the authoritative version of that chunk. This lets
@@ -193,9 +243,7 @@ func _exit_tree() -> void:
 		_editor_preview_ready = false
 		return
 
-	# Quitting no longer flushes the live world. The player saves explicitly
-	# from the pause menu; streamed chunk unloads still save normally.
-	pass
+	_wait_for_worker_jobs()
 
 
 ## Stops this streamer from processing while the scene is replaced by
@@ -203,6 +251,34 @@ func _exit_tree() -> void:
 func prepare_for_scene_reload() -> void:
 	set_process(false)
 	set_physics_process(false)
+	_wait_for_worker_jobs()
+
+
+func _prepare_recipe_for_threads() -> void:
+	if world_recipe == null:
+		_threads_prepared_recipe = null
+		return
+	if _threads_prepared_recipe == world_recipe:
+		return
+	if world_recipe.has_method("prepare_for_threads"):
+		world_recipe.prepare_for_threads()
+	_threads_prepared_recipe = world_recipe
+
+
+func _wait_for_worker_jobs() -> void:
+	for chunk: Vector2i in _in_flight_load_jobs.keys():
+		var entry: Dictionary = _in_flight_load_jobs[chunk]
+		var task_id: int = int(entry.get("task_id", -1))
+		if task_id >= 0:
+			WorkerThreadPool.wait_for_task_completion(task_id)
+	_in_flight_load_jobs.clear()
+
+	for chunk: Vector2i in _in_flight_backfill_jobs.keys():
+		var entry: Dictionary = _in_flight_backfill_jobs[chunk]
+		var task_id: int = int(entry.get("task_id", -1))
+		if task_id >= 0:
+			WorkerThreadPool.wait_for_task_completion(task_id)
+	_in_flight_backfill_jobs.clear()
 
 
 func _notification(what: int) -> void:
@@ -501,6 +577,8 @@ func _serialize_editor_chunk(chunk: Vector2i, cells: Array) -> Dictionary:
 ## after a save is replaced by a generated world; do not call it on a live map
 ## whose saved chunks should survive.
 func reset_streaming() -> void:
+	_wait_for_worker_jobs()
+	_threads_prepared_recipe = null
 	_loaded.clear()
 	_protected.clear()
 	_saved.clear()
@@ -513,6 +591,7 @@ func reset_streaming() -> void:
 	_nav_pending.clear()
 	_lod_backfill_queue.clear()
 	_lod_backfill_pending.clear()
+	_secondary_anchors.clear()
 	_last_center = Vector2i.ZERO
 	_view_initialized = false
 	_scan_timer = 0.0
@@ -525,6 +604,7 @@ func reset_streaming() -> void:
 		_mesher.clear_chunks()
 		_mesher.set_lod_cache(_lod_cache)
 
+	_prepare_recipe_for_threads()
 	_update_view(true)
 
 
@@ -546,6 +626,8 @@ func get_stats() -> Dictionary:
 		"load_queue": _load_queue.size(),
 		"unload_queue": _unload_queue.size(),
 		"nav_queue": _nav_queue.size(),
+		"in_flight_loads": _in_flight_load_jobs.size(),
+		"in_flight_backfills": _in_flight_backfill_jobs.size(),
 		"generation_radius": generation_radius_chunks,
 		"mesh_radius": mesh_radius_chunks,
 		"nav_radius": nav_radius_chunks,
@@ -610,15 +692,21 @@ func _update_view(force: bool) -> void:
 		_mesher.max_builds_per_frame = 1 if world_recipe != null else 0
 		if lod_override == 1:
 			# Additive LOD rings: keep settings full-detail radius intact and
-			# extend LOD1 + LOD2 farther beyond it.
+			# extend LOD1..LOD4 farther beyond it.
 			var lod1_r: int = full_radius + maxi(lod1_extra_chunks, 0)
-			var total_r: int = lod1_r + maxi(lod2_extra_chunks, 0)
+			var lod2_r: int = lod1_r + maxi(lod2_extra_chunks, 0)
+			var lod3_r: int = lod2_r + maxi(lod3_extra_chunks, 0)
+			var total_r: int = lod3_r + maxi(lod4_extra_chunks, 0)
 			_mesher.lod0_radius_chunks = full_radius
 			_mesher.lod1_radius_chunks = lod1_r
+			_mesher.lod2_radius_chunks = lod2_r
+			_mesher.lod3_radius_chunks = lod3_r
+			_mesher.set_lod_terrain_generator(_direct_lod_terrain_generator())
 			_mesher.set_lod_enabled(true)
 			_mesher.set_view_center(center, total_r)
-			_rebuild_lod_backfill_queue(center, full_radius, total_r)
+			_rebuild_lod_backfill_queue(center, full_radius, lod2_r)
 		else:
+			_mesher.set_lod_terrain_generator(null)
 			_mesher.set_lod_enabled(false)
 			_mesher.set_view_center(center, full_radius)
 			_lod_backfill_queue.clear()
@@ -632,6 +720,25 @@ func _update_view(force: bool) -> void:
 	_rebuild_unload_queue(center)
 	_rebuild_nav_queue(center)
 	_fill_protected_floors(center)
+
+
+func _direct_lod_terrain_generator() -> Resource:
+	if world_recipe == null or not generate_flat_floor:
+		return null
+	var gen: Variant = world_recipe.get("generator")
+	var no_overlays: bool = (
+		not (world_recipe.get("overlays") is Array)
+		or (world_recipe.get("overlays") as Array).is_empty()
+	)
+	if (
+		gen != null
+		and no_overlays
+		and world_recipe.get("scenario") == null
+		and gen.has_method("sample_lod_region_mip")
+	):
+		_prepare_recipe_for_threads()
+		return gen as Resource
+	return null
 
 
 ## Re-evaluates radii/queues immediately, e.g. after the pause menu changes the
@@ -659,6 +766,22 @@ func get_chunk_store_dir() -> String:
 	return chunk_store_dir
 
 
+## Registers secondary preload anchor chunks (e.g. destination side of a wrap or
+## cube-face seam) so chunks load and mesh before the player crosses the seam.
+func set_secondary_anchors(anchors: Array[Vector2i], radius: int = 4) -> void:
+	var clamped_r: int = maxi(radius, 0)
+	if anchors == _secondary_anchors and clamped_r == _secondary_anchor_radius:
+		return
+	_secondary_anchors = anchors.duplicate()
+	_secondary_anchor_radius = clamped_r
+	if _mesher != null and _mesher.has_method("set_secondary_centers"):
+		_mesher.set_secondary_centers(_secondary_anchors, _secondary_anchor_radius)
+	if _view_initialized:
+		_rebuild_desired(_last_center)
+		_rebuild_load_queue(_last_center)
+		_rebuild_unload_queue(_last_center)
+
+
 func _rebuild_desired(center: Vector2i) -> void:
 	_desired.clear()
 	var radius: int = maxi(load_radius_chunks, 0)
@@ -682,34 +805,55 @@ func _rebuild_desired(center: Vector2i) -> void:
 
 			_desired[chunk] = true
 
+	if not _secondary_anchors.is_empty() and _secondary_anchor_radius > 0:
+		var sec_r: int = _secondary_anchor_radius
+		var sec_r_sq: int = sec_r * sec_r
+		for anchor: Vector2i in _secondary_anchors:
+			for x in range(-sec_r, sec_r + 1):
+				for z in range(-sec_r, sec_r + 1):
+					if x * x + z * z > sec_r_sq:
+						continue
+					var chunk := Vector2i(anchor.x + x, anchor.y + z)
+					if bounded and not bounds.has_point(chunk):
+						continue
+					_desired[chunk] = true
+
 
 func _rebuild_load_queue(center: Vector2i) -> void:
 	_load_queue.clear()
+	var max_ring: int = maxi(1, load_radius_chunks)
+	var buckets: Array = []
+	buckets.resize(max_ring + 1)
+	for i in buckets.size():
+		buckets[i] = []
 
 	for chunk: Vector2i in _desired:
-		if _loaded.has(chunk):
+		if _loaded.has(chunk) or _in_flight_load_jobs.has(chunk):
 			continue
 
-		if _saved.has(chunk):
+		var enqueue: bool = _saved.has(chunk)
+		if not enqueue:
+			# Bounded recipes: do not spend frames retrying chunks that can never
+			# contain cells. This was a constant background cost around small maps.
+			if (
+				world_recipe != null
+				and world_recipe.has_method("covers_chunk")
+				and not world_recipe.covers_chunk(chunk)
+			):
+				continue
+			enqueue = _should_generate(chunk, center)
+
+		if enqueue:
+			var best_ring: int = maxi(absi(chunk.x - center.x), absi(chunk.y - center.y))
+			for anchor: Vector2i in _secondary_anchors:
+				var sec_ring: int = maxi(absi(chunk.x - anchor.x), absi(chunk.y - anchor.y)) + 1
+				best_ring = mini(best_ring, sec_ring)
+			var ring: int = mini(max_ring, best_ring)
+			(buckets[ring] as Array).append(chunk)
+
+	for ring in buckets.size():
+		for chunk: Vector2i in buckets[ring]:
 			_load_queue.append(chunk)
-			continue
-
-		# Bounded recipes: do not spend frames retrying chunks that can never
-		# contain cells. This was a constant background cost around small maps.
-		if (
-			world_recipe != null
-			and world_recipe.has_method("covers_chunk")
-			and not world_recipe.covers_chunk(chunk)
-		):
-			continue
-
-		if _should_generate(chunk, center):
-			_load_queue.append(chunk)
-
-	_load_queue.sort_custom(
-		func(a: Vector2i, b: Vector2i) -> bool:
-			return _chunk_distance_sq(a, center) < _chunk_distance_sq(b, center)
-	)
 
 
 func _rebuild_unload_queue(center: Vector2i) -> void:
@@ -717,7 +861,7 @@ func _rebuild_unload_queue(center: Vector2i) -> void:
 	var radius_sq: int = unload_radius_chunks * unload_radius_chunks
 
 	for chunk: Vector2i in _loaded:
-		if _protected.has(chunk):
+		if _protected.has(chunk) or _desired.has(chunk):
 			continue
 
 		if _chunk_distance_sq(chunk, center) > radius_sq:
@@ -773,7 +917,65 @@ func _fill_protected_floors(center: Vector2i) -> void:
 # Load / unload / navigation pumps
 # ---------------------------------------------------------------------------
 
+func _ensure_valid_items() -> void:
+	if not _valid_item_set.is_empty():
+		return
+	if _grid == null or _grid.mesh_library == null:
+		return
+	_valid_items = _grid.mesh_library.get_item_list()
+	for id: int in _valid_items:
+		_valid_item_set[id] = true
+
+
 func _pump_loads() -> void:
+	var start_usec: int = Time.get_ticks_usec()
+	var loaded_count: int = 0
+	var budget: int = load_budget_usec
+	var limit: int = max_chunk_loads_per_frame
+	var nav_radius_sq: int = nav_radius_chunks * nav_radius_chunks
+
+	if world_recipe != null:
+		budget = maxi(budget, generated_load_budget_usec)
+		limit = maxi(limit, generated_loads_per_frame)
+
+	if not _in_flight_load_jobs.is_empty():
+		for chunk: Vector2i in _in_flight_load_jobs.keys():
+			var entry: Dictionary = _in_flight_load_jobs[chunk]
+			var task_id: int = int(entry.get("task_id", -1))
+			if task_id >= 0 and not WorkerThreadPool.is_task_completed(task_id):
+				continue
+			if task_id >= 0:
+				WorkerThreadPool.wait_for_task_completion(task_id)
+			var job: ChunkLoadJob = entry.get("job") as ChunkLoadJob
+			_in_flight_load_jobs.erase(chunk)
+
+			if job == null or _loaded.has(chunk) or not _desired.has(chunk):
+				continue
+			if max_loaded_chunks > 0 and _loaded.size() >= max_loaded_chunks:
+				continue
+			if job.use_ready_sections:
+				if job.ready_sections.is_empty():
+					continue
+				if job.generated:
+					_generated[chunk] = true
+				_grid.load_chunk_sections(chunk, job.ready_sections, job.ready_min_y)
+			else:
+				if job.data.is_empty():
+					continue
+				if job.generated:
+					_generated[chunk] = true
+				_grid.load_chunk(job.data, false, false)
+
+			_loaded[chunk] = true
+			_notify_chunk_npcs_streamed(chunk, true)
+			loaded_count += 1
+
+			if _chunk_distance_sq(chunk, _last_center) <= nav_radius_sq:
+				_queue_nav(chunk)
+
+			if loaded_count >= limit or Time.get_ticks_usec() - start_usec >= budget:
+				break
+
 	if max_loaded_chunks > 0 and _loaded.size() >= max_loaded_chunks:
 		_load_queue.clear()
 
@@ -786,57 +988,218 @@ func _pump_loads() -> void:
 			)
 		return
 
-	var start_usec: int = Time.get_ticks_usec()
-	var loaded_count: int = 0
-	var budget: int = load_budget_usec
-	var limit: int = max_chunk_loads_per_frame
-	var nav_radius_sq: int = nav_radius_chunks * nav_radius_chunks
+	_prepare_recipe_for_threads()
+	_ensure_valid_items()
 
-	if world_recipe != null:
-		budget = maxi(budget, generated_load_budget_usec)
-		limit = maxi(limit, generated_loads_per_frame)
+	if not threaded_streaming or max_stream_worker_jobs <= 0:
+		while (
+			not _load_queue.is_empty()
+			and loaded_count < limit
+		):
+			if max_loaded_chunks > 0 and _loaded.size() >= max_loaded_chunks:
+				break
+			var chunk: Vector2i = _load_queue.pop_front()
 
-	while (
-		not _load_queue.is_empty()
-		and loaded_count < limit
-	):
-		var chunk: Vector2i = _load_queue.pop_front()
-
-		if _loaded.has(chunk) or not _desired.has(chunk):
-			continue
-
-		var data: Dictionary = {}
-
-		if _saved.has(chunk):
-			data = _store.load_chunk(chunk)
-
-		if data.is_empty():
-			if not _should_generate(chunk, _last_center):
+			if _loaded.has(chunk) or not _desired.has(chunk):
 				continue
 
-			data = _generate_chunk(chunk)
+			var data: Dictionary = {}
+
+			if _saved.has(chunk):
+				data = _store.load_chunk(chunk)
 
 			if data.is_empty():
-				continue
+				if not _should_generate(chunk, _last_center):
+					continue
 
-			_generated[chunk] = true
+				data = _generate_chunk(chunk)
 
-		var build_navigation: bool = false
+				if data.is_empty():
+					continue
 
-		# Never build A* inline here. A real chunk used to spend ~135 ms in
-		# `_refresh_nav_region`, and up to four such loads landed in one frame.
-		# The budgeted nav pump builds the same ring with the batched
-		# `build_chunk_navigation` path (~10-15 ms per chunk) instead.
-		_grid.load_chunk(data, false, build_navigation)
-		_loaded[chunk] = true
-		_notify_chunk_npcs_streamed(chunk, true)
-		loaded_count += 1
+				_generated[chunk] = true
 
-		if _chunk_distance_sq(chunk, _last_center) <= nav_radius_sq:
-			_queue_nav(chunk)
+			_grid.load_chunk(data, false, false)
+			_loaded[chunk] = true
+			_notify_chunk_npcs_streamed(chunk, true)
+			loaded_count += 1
 
-		if Time.get_ticks_usec() - start_usec >= budget:
+			if _chunk_distance_sq(chunk, _last_center) <= nav_radius_sq:
+				_queue_nav(chunk)
+
+			if Time.get_ticks_usec() - start_usec >= budget:
+				break
+		return
+
+	var worker_cap: int = maxi(1, max_stream_worker_jobs)
+	while not _load_queue.is_empty() and _in_flight_load_jobs.size() < worker_cap:
+		if (
+			max_loaded_chunks > 0
+			and _loaded.size() + _in_flight_load_jobs.size() >= max_loaded_chunks
+		):
 			break
+		var chunk: Vector2i = _load_queue.pop_front()
+		if (
+			_loaded.has(chunk)
+			or _in_flight_load_jobs.has(chunk)
+			or not _desired.has(chunk)
+		):
+			continue
+
+		var from_saved: bool = _saved.has(chunk)
+		var can_gen: bool = _should_generate(chunk, _last_center)
+		if not from_saved and not can_gen:
+			continue
+
+		var job := ChunkLoadJob.new()
+		job.chunk = chunk
+		job.from_saved = from_saved
+		job.store = _store
+		job.recipe = world_recipe
+		job.can_generate = can_gen
+		job.flat_floor_item = _floor_item
+		job.flat_floor_y = floor_y
+		job.flat_min_y = min_block_y
+		job.flat_max_y = max_block_y
+		job.flat_bedrock_item = _bedrock_item
+		job.valid_items = _valid_items
+		job.valid_item_set = _valid_item_set
+		job.grid_min_y = _grid.min_block_y
+		job.grid_max_y = _grid.max_block_y
+
+		var task_id: int = WorkerThreadPool.add_task(
+			_execute_load_job.bind(job),
+			false,
+			"StreamLoad_%d_%d" % [chunk.x, chunk.y]
+		)
+		_in_flight_load_jobs[chunk] = {
+			"task_id": task_id,
+			"job": job,
+		}
+
+
+static func _execute_load_job(job: ChunkLoadJob) -> void:
+	if job == null:
+		return
+	var data: Dictionary = {}
+	if job.from_saved and job.store != null:
+		data = job.store.load_chunk(job.chunk)
+		if (
+			not data.is_empty()
+			and int(data.get("version", 0)) == NavGridMap.CHUNK_DATA_VERSION
+			and data.get("sections", null) is PackedByteArray
+		):
+			var temp_store = VoxelSectionStoreScript.new()
+			if temp_store.import_column_compressed(
+				job.chunk,
+				data["sections"],
+				job.valid_items,
+				job.grid_min_y,
+				job.grid_max_y
+			):
+				job.ready_min_y = temp_store.get_column_min_y(job.chunk)
+				job.ready_sections = temp_store.extract_column_sections(job.chunk)
+				job.use_ready_sections = true
+				return
+			job.data = data
+			return
+		elif not data.is_empty():
+			job.data = data
+			return
+
+	if job.can_generate:
+		if job.recipe != null and job.recipe.has_method("generate_chunk_sections"):
+			var built: Dictionary = job.recipe.generate_chunk_sections(job.chunk)
+			if not built.is_empty():
+				var sections: Dictionary = built.get("sections", {})
+				if not job.valid_item_set.is_empty():
+					VoxelSectionStoreScript.filter_sections_in_place(
+						sections, job.valid_item_set, job.grid_min_y, job.grid_max_y
+					)
+				if not sections.is_empty():
+					var lowest: int = VoxelSectionStoreScript.NO_HEIGHT
+					for sy: int in sections:
+						lowest = mini(lowest, sy * VoxelSectionStoreScript.SIZE + sections[sy].get_min_local_y())
+					job.ready_sections = sections
+					job.ready_min_y = lowest
+					job.use_ready_sections = true
+					job.generated = true
+			return
+		elif job.recipe != null and job.recipe.has_method("generate_chunk_data"):
+			data = job.recipe.generate_chunk_data(job.chunk)
+			if not data.is_empty():
+				job.generated = true
+			job.data = data
+			return
+		elif job.recipe == null:
+			if job.flat_floor_y >= job.flat_min_y and job.flat_floor_y <= job.flat_max_y:
+				var temp_store = VoxelSectionStoreScript.new()
+				var origin: Vector2i = NavGridMap.chunk_origin(job.chunk)
+				for x in NavGridMap.CHUNK_SIZE:
+					for z in NavGridMap.CHUNK_SIZE:
+						temp_store.set_cell(
+							Vector3i(origin.x + x, job.flat_floor_y, origin.y + z),
+							job.flat_floor_item,
+							0
+						)
+						var bedrock_y: int = job.flat_floor_y - 1
+						if (
+							job.flat_bedrock_item >= 0
+							and bedrock_y >= job.flat_min_y
+							and bedrock_y <= job.flat_max_y
+						):
+							temp_store.set_cell(
+								Vector3i(origin.x + x, bedrock_y, origin.y + z),
+								job.flat_bedrock_item,
+								0
+							)
+				var sections: Dictionary = temp_store.extract_column_sections(job.chunk)
+				if not job.valid_item_set.is_empty():
+					VoxelSectionStoreScript.filter_sections_in_place(
+						sections, job.valid_item_set, job.grid_min_y, job.grid_max_y
+					)
+				if not sections.is_empty():
+					var lowest: int = VoxelSectionStoreScript.NO_HEIGHT
+					for sy: int in sections:
+						lowest = mini(lowest, sy * VoxelSectionStoreScript.SIZE + sections[sy].get_min_local_y())
+					job.ready_sections = sections
+					job.ready_min_y = lowest
+					job.use_ready_sections = true
+					job.generated = true
+			return
+
+
+static func _build_flat_chunk_data(
+	chunk: Vector2i,
+	item_id: int,
+	y_level: int,
+	min_y: int,
+	max_y: int,
+	bedrock_id: int
+) -> Dictionary:
+	if y_level < min_y or y_level > max_y:
+		return {}
+
+	var store = VoxelSectionStoreScript.new()
+	var origin: Vector2i = NavGridMap.chunk_origin(chunk)
+
+	for x in NavGridMap.CHUNK_SIZE:
+		for z in NavGridMap.CHUNK_SIZE:
+			store.set_cell(Vector3i(origin.x + x, y_level, origin.y + z), item_id, 0)
+			var bedrock_y: int = y_level - 1
+			if bedrock_id >= 0 and bedrock_y >= min_y and bedrock_y <= max_y:
+				store.set_cell(
+					Vector3i(origin.x + x, bedrock_y, origin.y + z),
+					bedrock_id,
+					0
+				)
+
+	return {
+		"version": NavGridMap.CHUNK_DATA_VERSION,
+		"chunk_x": chunk.x,
+		"chunk_z": chunk.y,
+		"sections": store.serialize_column_compressed(chunk),
+	}
 
 
 func _pump_unloads() -> void:
@@ -962,26 +1325,43 @@ func _rebuild_lod_backfill_queue(
 	if _lod_cache == null:
 		return
 
+	var max_ring: int = maxi(1, total_radius)
+	var buckets: Array = []
+	buckets.resize(max_ring + 1)
+	for i in buckets.size():
+		buckets[i] = []
+
 	var min_sq: int = full_radius * full_radius
 	var max_sq: int = total_radius * total_radius
 	for chunk: Vector2i in _saved:
-		if _loaded.has(chunk) or _lod_cache.has_chunk(chunk):
+		if (
+			_loaded.has(chunk)
+			or _lod_cache.has_chunk(chunk)
+			or _in_flight_backfill_jobs.has(chunk)
+		):
 			continue
 		var dist_sq: int = _chunk_distance_sq(chunk, center)
 		if dist_sq <= min_sq or dist_sq > max_sq:
 			continue
 		_lod_backfill_pending[chunk] = true
-		_lod_backfill_queue.append(chunk)
+		var ring: int = mini(
+			max_ring,
+			maxi(absi(chunk.x - center.x), absi(chunk.y - center.y))
+		)
+		(buckets[ring] as Array).append(chunk)
 
 	if world_recipe != null and generate_flat_floor:
 		var bounds := Rect2i()
 		if world_recipe.has_method("get_footprint_chunk_rect"):
 			bounds = world_recipe.get_footprint_chunk_rect()
 		var bounded: bool = bounds.size.x > 0 and bounds.size.y > 0
+		var has_covers: bool = bounded and world_recipe.has_method("covers_chunk")
 
 		for dx in range(-total_radius, total_radius + 1):
+			var adx: int = absi(dx)
+			var dx_sq: int = dx * dx
 			for dz in range(-total_radius, total_radius + 1):
-				var dist_sq: int = dx * dx + dz * dz
+				var dist_sq: int = dx_sq + dz * dz
 				if dist_sq <= min_sq or dist_sq > max_sq:
 					continue
 				var chunk := Vector2i(center.x + dx, center.y + dz)
@@ -989,92 +1369,153 @@ func _rebuild_lod_backfill_queue(
 					_loaded.has(chunk)
 					or _lod_cache.has_chunk(chunk)
 					or _lod_backfill_pending.has(chunk)
+					or _in_flight_backfill_jobs.has(chunk)
 				):
 					continue
 				if bounded and not bounds.has_point(chunk):
 					continue
-				if (
-					world_recipe.has_method("covers_chunk")
-					and not world_recipe.covers_chunk(chunk)
-				):
+				if has_covers and not world_recipe.covers_chunk(chunk):
 					continue
 				_lod_backfill_pending[chunk] = true
-				_lod_backfill_queue.append(chunk)
+				(buckets[maxi(adx, absi(dz))] as Array).append(chunk)
 
-	_lod_backfill_queue.sort_custom(
-		func(a: Vector2i, b: Vector2i) -> bool:
-			return _chunk_distance_sq(a, center) < _chunk_distance_sq(b, center)
-	)
+	for ring in buckets.size():
+		for chunk: Vector2i in buckets[ring]:
+			_lod_backfill_queue.append(chunk)
 
 
 func _pump_lod_backfill() -> void:
-	if (
-		lod_override != 1
-		or _mesher == null
-		or _lod_cache == null
-		or _lod_backfill_queue.is_empty()
-	):
+	if lod_override != 1 or _mesher == null or _lod_cache == null:
 		return
 
 	var start_usec: int = Time.get_ticks_usec()
 	var processed: int = 0
-	var max_per_frame: int = 4 if world_recipe != null else 1
-	var item_opaque: Dictionary = _mesher.get_item_lod_opaque()
+	var max_per_frame: int = 8 if world_recipe != null else 4
 
-	while not _lod_backfill_queue.is_empty() and processed < max_per_frame:
+	if not _in_flight_backfill_jobs.is_empty():
+		for chunk: Vector2i in _in_flight_backfill_jobs.keys():
+			var entry: Dictionary = _in_flight_backfill_jobs[chunk]
+			var task_id: int = int(entry.get("task_id", -1))
+			if task_id >= 0 and not WorkerThreadPool.is_task_completed(task_id):
+				continue
+			if task_id >= 0:
+				WorkerThreadPool.wait_for_task_completion(task_id)
+			var job: LodBackfillJob = entry.get("job") as LodBackfillJob
+			_in_flight_backfill_jobs.erase(chunk)
+
+			if (
+				job != null
+				and not _loaded.has(chunk)
+				and not job.mip1.is_empty()
+				and _lod_cache.save_chunk_mips(chunk, job.mip1, job.mip2)
+			):
+				_mesher.notify_lod_cache_chunk(chunk, true)
+
+			processed += 1
+			if processed >= max_per_frame or Time.get_ticks_usec() - start_usec >= 2500:
+				break
+
+	if _lod_backfill_queue.is_empty():
+		return
+
+	var item_opaque: Dictionary = _mesher.get_item_lod_opaque()
+	_prepare_recipe_for_threads()
+	var direct_gen: Resource = _direct_lod_terrain_generator()
+
+	if not threaded_streaming or max_backfill_worker_jobs <= 0:
+		while not _lod_backfill_queue.is_empty() and processed < max_per_frame:
+			var chunk: Vector2i = _lod_backfill_queue.pop_front()
+			_lod_backfill_pending.erase(chunk)
+			if _loaded.has(chunk) or _lod_cache.has_chunk(chunk):
+				continue
+			var job := LodBackfillJob.new()
+			job.chunk = chunk
+			job.from_saved = _saved.has(chunk)
+			job.store = _store
+			job.recipe = world_recipe if generate_flat_floor else null
+			job.direct_gen = direct_gen
+			job.item_opaque = item_opaque
+			_execute_backfill_job(job)
+			if not job.mip1.is_empty() and _lod_cache.save_chunk_mips(chunk, job.mip1, job.mip2):
+				_mesher.notify_lod_cache_chunk(chunk, true)
+			processed += 1
+			if Time.get_ticks_usec() - start_usec >= 2500:
+				break
+		return
+
+	var worker_cap: int = maxi(1, max_backfill_worker_jobs)
+	while (
+		not _lod_backfill_queue.is_empty()
+		and _in_flight_backfill_jobs.size() < worker_cap
+	):
 		var chunk: Vector2i = _lod_backfill_queue.pop_front()
 		_lod_backfill_pending.erase(chunk)
-		if _loaded.has(chunk) or _lod_cache.has_chunk(chunk):
+		if (
+			_loaded.has(chunk)
+			or _lod_cache.has_chunk(chunk)
+			or _in_flight_backfill_jobs.has(chunk)
+		):
 			continue
 
-		var mip1: Dictionary = {}
-		var mip2: Dictionary = {}
+		var from_saved: bool = _saved.has(chunk) and _store != null
+		if not from_saved and (world_recipe == null or not generate_flat_floor):
+			continue
 
-		if _saved.has(chunk) and _store != null:
-			var data: Dictionary = _store.load_chunk(chunk)
+		var job := LodBackfillJob.new()
+		job.chunk = chunk
+		job.from_saved = from_saved
+		job.store = _store
+		job.recipe = world_recipe if generate_flat_floor else null
+		job.direct_gen = direct_gen
+		job.item_opaque = item_opaque
+
+		var task_id: int = WorkerThreadPool.add_task(
+			_execute_backfill_job.bind(job),
+			false,
+			"LodBackfill_%d_%d" % [chunk.x, chunk.y]
+		)
+		_in_flight_backfill_jobs[chunk] = {
+			"task_id": task_id,
+			"job": job,
+		}
+
+
+static func _execute_backfill_job(job: LodBackfillJob) -> void:
+	if job == null:
+		return
+	var chunk: Vector2i = job.chunk
+	var mip1: Dictionary = {}
+	var mip2: Dictionary = {}
+
+	if job.from_saved and job.store != null:
+		var data: Dictionary = job.store.load_chunk(chunk)
+		if data.is_empty():
+			return
+		var cells: Array = []
+		var items: Array = []
+		_decode_chunk_cells_and_items(chunk, data, cells, items)
+		if cells.is_empty():
+			return
+		mip1 = VOXEL_LOD_BUILDER.downsample_chunk_lod1(cells, items, job.item_opaque)
+		mip2 = VOXEL_LOD_BUILDER.downsample_lod1_to_lod2(mip1, job.item_opaque)
+	elif job.recipe != null:
+		if job.direct_gen != null and job.direct_gen.has_method("sample_lod1_mip"):
+			mip1 = job.direct_gen.sample_lod1_mip(chunk)
+			mip2 = VOXEL_LOD_BUILDER.downsample_lod1_to_lod2(mip1, job.item_opaque)
+		elif job.recipe.has_method("generate_chunk_data"):
+			var data: Dictionary = job.recipe.generate_chunk_data(chunk)
 			if data.is_empty():
-				continue
+				return
 			var cells: Array = []
 			var items: Array = []
 			_decode_chunk_cells_and_items(chunk, data, cells, items)
 			if cells.is_empty():
-				continue
-			mip1 = VOXEL_LOD_BUILDER.downsample_chunk_lod1(cells, items, item_opaque)
-			mip2 = VOXEL_LOD_BUILDER.downsample_lod1_to_lod2(mip1, item_opaque)
-		elif world_recipe != null and generate_flat_floor:
-			var gen: Variant = world_recipe.get("generator")
-			var no_overlays: bool = (
-				world_recipe.get("overlays") is Array
-				and (world_recipe.get("overlays") as Array).is_empty()
-			)
-			if (
-				gen != null
-				and no_overlays
-				and world_recipe.get("scenario") == null
-				and gen.has_method("sample_lod1_mip")
-			):
-				mip1 = gen.sample_lod1_mip(chunk)
-				mip2 = VOXEL_LOD_BUILDER.downsample_lod1_to_lod2(mip1, item_opaque)
-			elif world_recipe.has_method("generate_chunk_data"):
-				var data: Dictionary = world_recipe.generate_chunk_data(chunk)
-				if data.is_empty():
-					continue
-				var cells: Array = []
-				var items: Array = []
-				_decode_chunk_cells_and_items(chunk, data, cells, items)
-				if cells.is_empty():
-					continue
-				mip1 = VOXEL_LOD_BUILDER.downsample_chunk_lod1(cells, items, item_opaque)
-				mip2 = VOXEL_LOD_BUILDER.downsample_lod1_to_lod2(mip1, item_opaque)
-		else:
-			continue
+				return
+			mip1 = VOXEL_LOD_BUILDER.downsample_chunk_lod1(cells, items, job.item_opaque)
+			mip2 = VOXEL_LOD_BUILDER.downsample_lod1_to_lod2(mip1, job.item_opaque)
 
-		if not mip1.is_empty() and _lod_cache.save_chunk_mips(chunk, mip1, mip2):
-			_mesher.notify_lod_cache_chunk(chunk, true)
-
-		processed += 1
-		if Time.get_ticks_usec() - start_usec >= 2500:
-			break
+	job.mip1 = mip1
+	job.mip2 = mip2
 
 
 static func _decode_chunk_cells_and_items(

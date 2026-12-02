@@ -181,6 +181,41 @@ var _new_map_walkable_slope: bool = false
 var _new_map_step_slabs: bool = true
 var _new_map_world_depth_enabled: bool = true
 var _new_map_world_depth_y: int = -16
+var _new_map_cubic_size: String = "medium"
+var _new_map_cubic_preset: String = "rolling"
+var _new_map_cubic_amplitude: float = 5.0
+var _new_map_cubic_scale: float = 36.0
+var _new_map_cubic_ridge: float = 0.35
+var _new_map_cubic_octaves: int = 4
+var _new_map_cubic_terrace_steps: int = 0
+var _new_map_cubic_edge_rounding: int = 2
+var _new_map_cubic_crust_thickness: int = 5
+var _new_map_cubic_core_enabled: bool = true
+var _new_map_cubic_core_radius: int = 6
+var _new_map_cubic_elevation_materials: bool = true
+var _new_map_cubic_gravity_enabled: bool = false
+var _new_map_cubic_space_altitude: float = 48.0
+var _new_map_cubic_gravity_scale: float = 1.0
+var _new_map_cubic_edge_camera_tilt: bool = true
+var _new_map_wrap_size: String = "medium"
+var _new_map_wrap_x: bool = true
+var _new_map_wrap_z: bool = true
+var _new_map_wrap_amplitude: float = 16.0
+var _new_map_wrap_scale: float = 64.0
+var _new_map_wrap_ridge: float = 0.35
+var _new_map_wrap_octaves: int = 4
+var _new_map_wrap_terrace_steps: int = 0
+var _new_map_wrap_elevation_materials: bool = true
+var _new_map_wrap_step_slabs: bool = true
+var _new_map_upright_cube_size: String = "medium"
+var _new_map_upright_seam_padding: int = 64
+var _new_map_upright_amplitude: float = 14.0
+var _new_map_upright_scale: float = 48.0
+var _new_map_upright_ridge: float = 0.35
+var _new_map_upright_octaves: int = 4
+var _new_map_upright_terrace_steps: int = 0
+var _new_map_upright_elevation_materials: bool = true
+var _new_map_upright_step_slabs: bool = true
 var _pending_new_map_name: String = "New Map"
 
 
@@ -2354,6 +2389,10 @@ func _dynamic_caption(action: String) -> String:
 			return "LOD1 Range: " + PerformanceSettings.lod1_extra_name()
 		"lod2_extra":
 			return "LOD2 Range: " + PerformanceSettings.lod2_extra_name()
+		"lod3_extra":
+			return "LOD3 Range: " + PerformanceSettings.lod3_extra_name()
+		"lod4_extra":
+			return "LOD4 Range: " + PerformanceSettings.lod4_extra_name()
 		"lod1_shadows":
 			return "LOD1 Shadows: " + PerformanceSettings.lod1_shadows_name()
 		"lod2_shadows":
@@ -2437,6 +2476,62 @@ func _world_size_short(size_name: String) -> String:
 			return "256"
 
 
+func _cubic_size_label(size_name: String) -> String:
+	match size_name:
+		"tiny":
+			return "Tiny (48x48x48)"
+		"small":
+			return "Small (64x64x64)"
+		"large":
+			return "Large (128x128x128)"
+		"huge":
+			return "Huge (192x192x192)"
+		_:
+			return "Medium (96x96x96)"
+
+
+func _cubic_size_short(size_name: String) -> String:
+	match size_name:
+		"tiny":
+			return "48^3"
+		"small":
+			return "64^3"
+		"large":
+			return "128^3"
+		"huge":
+			return "192^3"
+		_:
+			return "96^3"
+
+
+func _wrap_size_label(size_name: String) -> String:
+	match size_name:
+		"small":
+			return "Small (128x128)"
+		"large":
+			return "Large (384x384)"
+		"huge":
+			return "Huge (512x512)"
+		"massive":
+			return "Massive (1024x1024)"
+		_:
+			return "Medium (256x256)"
+
+
+func _upright_cube_size_label(size_name: String) -> String:
+	match size_name:
+		"tiny":
+			return "Tiny (6 faces x 64)"
+		"small":
+			return "Small (6 faces x 96)"
+		"large":
+			return "Large (6 faces x 192)"
+		"huge":
+			return "Huge (6 faces x 256)"
+		_:
+			return "Medium (6 faces x 128)"
+
+
 func _generator_label(generator_id: String) -> String:
 	return WORLD_GENERATORS.label(generator_id)
 
@@ -2447,6 +2542,13 @@ func _world_caption() -> String:
 		return "World: Blank Platform"
 
 	var label := WORLD_GENERATORS.label(_new_map_generator_id)
+
+	if _new_map_generator_id == "cubic_v1":
+		return "World: %s %s" % [label, _cubic_size_short(_new_map_cubic_size)]
+	if _new_map_generator_id == "wrap_world_v1":
+		return "World: Wraparound %s" % _world_size_short(_new_map_wrap_size)
+	if _new_map_generator_id == "upright_cube_v1":
+		return "World: Upright Cube (%s)" % _new_map_upright_cube_size.capitalize()
 
 	if WORLD_GENERATORS.supports_sizes(_new_map_generator_id):
 		return "World: %s %s" % [label, _world_size_short(_new_map_world_size)]
@@ -2727,6 +2829,12 @@ func _click_at(screen_position: Vector2) -> void:
 			_refresh_labels()
 		"lod2_extra":
 			PerformanceSettings.cycle_lod2_extra()
+			_refresh_labels()
+		"lod3_extra":
+			PerformanceSettings.cycle_lod3_extra()
+			_refresh_labels()
+		"lod4_extra":
+			PerformanceSettings.cycle_lod4_extra()
 			_refresh_labels()
 		"lod1_shadows":
 			PerformanceSettings.toggle_lod1_shadows()
@@ -3277,6 +3385,339 @@ func _prompt_world_settings() -> void:
 
 	box.add_child(terrain_box)
 
+	var cubic_box := VBoxContainer.new()
+	cubic_box.add_theme_constant_override("separation", 6)
+	cubic_box.visible = (
+		_new_map_world_type == "procgen"
+		and _new_map_generator_id == "cubic_v1"
+	)
+
+	var cubic_size_row := HBoxContainer.new()
+	cubic_size_row.add_theme_constant_override("separation", 8)
+	var cubic_size_label := Label.new()
+	cubic_size_label.text = "Cube Size"
+	cubic_size_label.custom_minimum_size = Vector2(150.0, 0.0)
+	cubic_size_row.add_child(cubic_size_label)
+
+	var cubic_size_option := OptionButton.new()
+	var cubic_sizes: Array[Array] = [
+		["tiny", "Tiny (48x48x48)"],
+		["small", "Small (64x64x64)"],
+		["medium", "Medium (96x96x96)"],
+		["large", "Large (128x128x128)"],
+		["huge", "Huge (192x192x192)"],
+	]
+	var cubic_size_sel: int = 2
+	for cs_idx in cubic_sizes.size():
+		var cs_pair: Array = cubic_sizes[cs_idx]
+		cubic_size_option.add_item(String(cs_pair[1]), cs_idx)
+		cubic_size_option.set_item_metadata(cs_idx, String(cs_pair[0]))
+		if String(cs_pair[0]) == _new_map_cubic_size:
+			cubic_size_sel = cs_idx
+	cubic_size_option.selected = cubic_size_sel
+	cubic_size_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cubic_size_option.theme = _dialog_theme(16)
+	cubic_size_row.add_child(cubic_size_option)
+	cubic_box.add_child(cubic_size_row)
+
+	var cubic_preset_row := HBoxContainer.new()
+	cubic_preset_row.add_theme_constant_override("separation", 8)
+	var cubic_preset_label := Label.new()
+	cubic_preset_label.text = "Planet Style"
+	cubic_preset_label.custom_minimum_size = Vector2(150.0, 0.0)
+	cubic_preset_row.add_child(cubic_preset_label)
+
+	var cubic_preset_option := OptionButton.new()
+	var cubic_presets: Array[Array] = [
+		["rolling", "Rolling Planet"],
+		["highlands", "Highlands"],
+		["alpine", "Alpine Peaks"],
+		["canyons", "Canyons & Mesas"],
+		["flat_cube", "Flat Cube"],
+		["custom", "Custom"],
+	]
+	var cubic_preset_sel: int = 0
+	for cp_idx in cubic_presets.size():
+		var cp_pair: Array = cubic_presets[cp_idx]
+		cubic_preset_option.add_item(String(cp_pair[1]), cp_idx)
+		cubic_preset_option.set_item_metadata(cp_idx, String(cp_pair[0]))
+		if String(cp_pair[0]) == _new_map_cubic_preset:
+			cubic_preset_sel = cp_idx
+	cubic_preset_option.selected = cubic_preset_sel
+	cubic_preset_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cubic_preset_option.theme = _dialog_theme(16)
+	cubic_preset_row.add_child(cubic_preset_option)
+	cubic_box.add_child(cubic_preset_row)
+
+	var add_cubic_spin := func(caption: String, min_v: float, max_v: float, step_v: float, val: float) -> SpinBox:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var lbl := Label.new()
+		lbl.text = caption
+		lbl.custom_minimum_size = Vector2(150.0, 0.0)
+		row.add_child(lbl)
+		var sp := SpinBox.new()
+		sp.min_value = min_v
+		sp.max_value = max_v
+		sp.step = step_v
+		sp.value = val
+		sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sp.theme = _dialog_theme(16)
+		row.add_child(sp)
+		cubic_box.add_child(row)
+		return sp
+
+	var cubic_amp_spin: SpinBox = add_cubic_spin.call("Height Amplitude", 0.0, 24.0, 0.5, _new_map_cubic_amplitude)
+	var cubic_scale_spin: SpinBox = add_cubic_spin.call("Noise Scale", 12.0, 128.0, 4.0, _new_map_cubic_scale)
+	var cubic_ridge_spin: SpinBox = add_cubic_spin.call("Ridge Amount", 0.0, 1.0, 0.05, _new_map_cubic_ridge)
+	var cubic_octaves_spin: SpinBox = add_cubic_spin.call("Octaves", 1.0, 6.0, 1.0, float(_new_map_cubic_octaves))
+	var cubic_terrace_spin: SpinBox = add_cubic_spin.call("Terrace Steps", 0.0, 12.0, 1.0, float(_new_map_cubic_terrace_steps))
+	var cubic_rounding_spin: SpinBox = add_cubic_spin.call("Edge Rounding", 0.0, 12.0, 1.0, float(_new_map_cubic_edge_rounding))
+	var cubic_crust_spin: SpinBox = add_cubic_spin.call("Crust Thickness", 2.0, 16.0, 1.0, float(_new_map_cubic_crust_thickness))
+	var cubic_core_spin: SpinBox = add_cubic_spin.call("Core Radius", 0.0, 16.0, 1.0, float(_new_map_cubic_core_radius))
+	var cubic_space_spin: SpinBox = add_cubic_spin.call("Space Altitude", 24.0, 128.0, 4.0, _new_map_cubic_space_altitude)
+	var cubic_gravity_spin: SpinBox = add_cubic_spin.call("Gravity Scale", 0.25, 2.0, 0.05, _new_map_cubic_gravity_scale)
+
+	var cubic_elev_check := CheckBox.new()
+	cubic_elev_check.text = "Elevation & cliff materials"
+	cubic_elev_check.button_pressed = _new_map_cubic_elevation_materials
+	cubic_elev_check.theme = _dialog_theme(16)
+	cubic_box.add_child(cubic_elev_check)
+
+	var cubic_core_check := CheckBox.new()
+	cubic_core_check.text = "Central bedrock core"
+	cubic_core_check.button_pressed = _new_map_cubic_core_enabled
+	cubic_core_check.theme = _dialog_theme(16)
+	cubic_core_spin.editable = _new_map_cubic_core_enabled
+	cubic_core_check.toggled.connect(func(pressed: bool) -> void:
+		cubic_core_spin.editable = pressed
+	)
+	cubic_box.add_child(cubic_core_check)
+
+	var cubic_grav_check := CheckBox.new()
+	cubic_grav_check.text = "6-Face Cube Gravity (Experimental)"
+	cubic_grav_check.button_pressed = _new_map_cubic_gravity_enabled
+	cubic_grav_check.theme = _dialog_theme(16)
+	cubic_box.add_child(cubic_grav_check)
+
+	var cubic_tilt_check := CheckBox.new()
+	cubic_tilt_check.text = "Smooth edge camera tilt"
+	cubic_tilt_check.button_pressed = _new_map_cubic_edge_camera_tilt
+	cubic_tilt_check.disabled = not _new_map_cubic_gravity_enabled
+	cubic_tilt_check.theme = _dialog_theme(16)
+	cubic_space_spin.editable = _new_map_cubic_gravity_enabled
+	cubic_gravity_spin.editable = _new_map_cubic_gravity_enabled
+	cubic_grav_check.toggled.connect(func(pressed: bool) -> void:
+		cubic_space_spin.editable = pressed
+		cubic_gravity_spin.editable = pressed
+		cubic_tilt_check.disabled = not pressed
+	)
+	cubic_box.add_child(cubic_tilt_check)
+
+	cubic_preset_option.item_selected.connect(func(idx: int) -> void:
+		var key := String(cubic_preset_option.get_item_metadata(idx))
+		match key:
+			"rolling":
+				cubic_amp_spin.value = 5.0
+				cubic_scale_spin.value = 36.0
+				cubic_ridge_spin.value = 0.35
+				cubic_octaves_spin.value = 4.0
+				cubic_terrace_spin.value = 0.0
+				cubic_rounding_spin.value = 2.0
+				cubic_elev_check.button_pressed = true
+			"highlands":
+				cubic_amp_spin.value = 9.0
+				cubic_scale_spin.value = 40.0
+				cubic_ridge_spin.value = 0.45
+				cubic_octaves_spin.value = 5.0
+				cubic_terrace_spin.value = 0.0
+				cubic_rounding_spin.value = 2.0
+				cubic_elev_check.button_pressed = true
+			"alpine":
+				cubic_amp_spin.value = 14.0
+				cubic_scale_spin.value = 48.0
+				cubic_ridge_spin.value = 0.70
+				cubic_octaves_spin.value = 5.0
+				cubic_terrace_spin.value = 0.0
+				cubic_rounding_spin.value = 1.0
+				cubic_elev_check.button_pressed = true
+			"canyons":
+				cubic_amp_spin.value = 10.0
+				cubic_scale_spin.value = 44.0
+				cubic_ridge_spin.value = 0.50
+				cubic_octaves_spin.value = 4.0
+				cubic_terrace_spin.value = 5.0
+				cubic_rounding_spin.value = 0.0
+				cubic_elev_check.button_pressed = true
+			"flat_cube":
+				cubic_amp_spin.value = 0.0
+				cubic_scale_spin.value = 36.0
+				cubic_ridge_spin.value = 0.0
+				cubic_octaves_spin.value = 1.0
+				cubic_terrace_spin.value = 0.0
+				cubic_rounding_spin.value = 0.0
+				cubic_elev_check.button_pressed = false
+	)
+
+	box.add_child(cubic_box)
+
+	var wrap_box := VBoxContainer.new()
+	wrap_box.add_theme_constant_override("separation", 6)
+	wrap_box.visible = (
+		_new_map_world_type == "procgen"
+		and _new_map_generator_id == "wrap_world_v1"
+	)
+
+	var wrap_size_row := HBoxContainer.new()
+	wrap_size_row.add_theme_constant_override("separation", 8)
+	var wrap_size_lbl := Label.new()
+	wrap_size_lbl.text = "Circumference"
+	wrap_size_lbl.custom_minimum_size = Vector2(150.0, 0.0)
+	wrap_size_row.add_child(wrap_size_lbl)
+	var wrap_size_option := OptionButton.new()
+	var wrap_sizes: Array[Array] = [
+		["small", "Small (128x128)"],
+		["medium", "Medium (256x256)"],
+		["large", "Large (384x384)"],
+		["huge", "Huge (512x512)"],
+		["massive", "Massive (1024x1024)"],
+	]
+	var wrap_size_sel: int = 1
+	for ws_idx in wrap_sizes.size():
+		var ws_pair: Array = wrap_sizes[ws_idx]
+		wrap_size_option.add_item(String(ws_pair[1]), ws_idx)
+		wrap_size_option.set_item_metadata(ws_idx, String(ws_pair[0]))
+		if String(ws_pair[0]) == _new_map_wrap_size:
+			wrap_size_sel = ws_idx
+	wrap_size_option.selected = wrap_size_sel
+	wrap_size_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	wrap_size_option.theme = _dialog_theme(16)
+	wrap_size_row.add_child(wrap_size_option)
+	wrap_box.add_child(wrap_size_row)
+
+	var add_wrap_spin := func(caption: String, min_v: float, max_v: float, step_v: float, val: float) -> SpinBox:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var lbl := Label.new()
+		lbl.text = caption
+		lbl.custom_minimum_size = Vector2(150.0, 0.0)
+		row.add_child(lbl)
+		var sp := SpinBox.new()
+		sp.min_value = min_v
+		sp.max_value = max_v
+		sp.step = step_v
+		sp.value = val
+		sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sp.theme = _dialog_theme(16)
+		row.add_child(sp)
+		wrap_box.add_child(row)
+		return sp
+
+	var wrap_amp_spin: SpinBox = add_wrap_spin.call("Height Amplitude", 0.0, 64.0, 1.0, _new_map_wrap_amplitude)
+	var wrap_scale_spin: SpinBox = add_wrap_spin.call("Noise Scale", 16.0, 256.0, 8.0, _new_map_wrap_scale)
+	var wrap_ridge_spin: SpinBox = add_wrap_spin.call("Ridge Amount", 0.0, 1.0, 0.05, _new_map_wrap_ridge)
+	var wrap_octaves_spin: SpinBox = add_wrap_spin.call("Octaves", 1.0, 6.0, 1.0, float(_new_map_wrap_octaves))
+	var wrap_terrace_spin: SpinBox = add_wrap_spin.call("Terrace Steps", 0.0, 12.0, 1.0, float(_new_map_wrap_terrace_steps))
+
+	var wrap_x_check := CheckBox.new()
+	wrap_x_check.text = "Wrap East <-> West (X)"
+	wrap_x_check.button_pressed = _new_map_wrap_x
+	wrap_x_check.theme = _dialog_theme(16)
+	wrap_box.add_child(wrap_x_check)
+
+	var wrap_z_check := CheckBox.new()
+	wrap_z_check.text = "Wrap North <-> South (Z)"
+	wrap_z_check.button_pressed = _new_map_wrap_z
+	wrap_z_check.theme = _dialog_theme(16)
+	wrap_box.add_child(wrap_z_check)
+
+	var wrap_elev_check := CheckBox.new()
+	wrap_elev_check.text = "Elevation & cliff materials"
+	wrap_elev_check.button_pressed = _new_map_wrap_elevation_materials
+	wrap_elev_check.theme = _dialog_theme(16)
+	wrap_box.add_child(wrap_elev_check)
+
+	var wrap_slab_check := CheckBox.new()
+	wrap_slab_check.text = "Step slabs on 1-block rises"
+	wrap_slab_check.button_pressed = _new_map_wrap_step_slabs
+	wrap_slab_check.theme = _dialog_theme(16)
+	wrap_box.add_child(wrap_slab_check)
+
+	box.add_child(wrap_box)
+
+	var upright_cube_box := VBoxContainer.new()
+	upright_cube_box.add_theme_constant_override("separation", 6)
+	upright_cube_box.visible = (
+		_new_map_world_type == "procgen"
+		and _new_map_generator_id == "upright_cube_v1"
+	)
+
+	var ucube_size_row := HBoxContainer.new()
+	ucube_size_row.add_theme_constant_override("separation", 8)
+	var ucube_size_lbl := Label.new()
+	ucube_size_lbl.text = "Face Size (x6)"
+	ucube_size_lbl.custom_minimum_size = Vector2(150.0, 0.0)
+	ucube_size_row.add_child(ucube_size_lbl)
+	var ucube_size_option := OptionButton.new()
+	var ucube_sizes: Array[Array] = [
+		["tiny", "Tiny (6 faces x 64)"],
+		["small", "Small (6 faces x 96)"],
+		["medium", "Medium (6 faces x 128)"],
+		["large", "Large (6 faces x 192)"],
+		["huge", "Huge (6 faces x 256)"],
+	]
+	var ucube_size_sel: int = 2
+	for us_idx in ucube_sizes.size():
+		var us_pair: Array = ucube_sizes[us_idx]
+		ucube_size_option.add_item(String(us_pair[1]), us_idx)
+		ucube_size_option.set_item_metadata(us_idx, String(us_pair[0]))
+		if String(us_pair[0]) == _new_map_upright_cube_size:
+			ucube_size_sel = us_idx
+	ucube_size_option.selected = ucube_size_sel
+	ucube_size_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ucube_size_option.theme = _dialog_theme(16)
+	ucube_size_row.add_child(ucube_size_option)
+	upright_cube_box.add_child(ucube_size_row)
+
+	var add_ucube_spin := func(caption: String, min_v: float, max_v: float, step_v: float, val: float) -> SpinBox:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var lbl := Label.new()
+		lbl.text = caption
+		lbl.custom_minimum_size = Vector2(150.0, 0.0)
+		row.add_child(lbl)
+		var sp := SpinBox.new()
+		sp.min_value = min_v
+		sp.max_value = max_v
+		sp.step = step_v
+		sp.value = val
+		sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sp.theme = _dialog_theme(16)
+		row.add_child(sp)
+		upright_cube_box.add_child(row)
+		return sp
+
+	var ucube_pad_spin: SpinBox = add_ucube_spin.call("Seam Preview Skirt", 0.0, 128.0, 16.0, float(_new_map_upright_seam_padding))
+	var ucube_amp_spin: SpinBox = add_ucube_spin.call("Height Amplitude", 0.0, 48.0, 1.0, _new_map_upright_amplitude)
+	var ucube_scale_spin: SpinBox = add_ucube_spin.call("Noise Scale", 16.0, 192.0, 8.0, _new_map_upright_scale)
+	var ucube_ridge_spin: SpinBox = add_ucube_spin.call("Ridge Amount", 0.0, 1.0, 0.05, _new_map_upright_ridge)
+	var ucube_octaves_spin: SpinBox = add_ucube_spin.call("Octaves", 1.0, 6.0, 1.0, float(_new_map_upright_octaves))
+	var ucube_terrace_spin: SpinBox = add_ucube_spin.call("Terrace Steps", 0.0, 12.0, 1.0, float(_new_map_upright_terrace_steps))
+
+	var ucube_elev_check := CheckBox.new()
+	ucube_elev_check.text = "Elevation & cliff materials"
+	ucube_elev_check.button_pressed = _new_map_upright_elevation_materials
+	ucube_elev_check.theme = _dialog_theme(16)
+	upright_cube_box.add_child(ucube_elev_check)
+
+	var ucube_slab_check := CheckBox.new()
+	ucube_slab_check.text = "Step slabs on 1-block rises"
+	ucube_slab_check.button_pressed = _new_map_upright_step_slabs
+	ucube_slab_check.theme = _dialog_theme(16)
+	upright_cube_box.add_child(ucube_slab_check)
+
+	box.add_child(upright_cube_box)
+
 	var image_box := VBoxContainer.new()
 	image_box.add_theme_constant_override("separation", 8)
 	image_box.visible = (
@@ -3620,7 +4061,13 @@ func _prompt_world_settings() -> void:
 	# inside a viewport-capped dialog instead of pushing the buttons off-screen.
 	var view_size := get_viewport().get_visible_rect().size
 	var expanded_scroll_height := clampf(view_size.y * 0.58, 180.0, 380.0)
-	var has_extra_box := image_box.visible or terrain_box.visible
+	var has_extra_box := (
+		image_box.visible
+		or terrain_box.visible
+		or cubic_box.visible
+		or wrap_box.visible
+		or upright_cube_box.visible
+	)
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size = Vector2(
 		520.0,
@@ -3636,7 +4083,13 @@ func _prompt_world_settings() -> void:
 	var supports_sizes := WORLD_GENERATORS.supports_sizes(
 		_new_map_generator_id
 	)
-	size_option.disabled = not (procgen_selected and supports_sizes)
+	var uses_custom_size := (
+		_new_map_generator_id == "cubic_v1"
+		or _new_map_generator_id == "wrap_world_v1"
+		or _new_map_generator_id == "upright_cube_v1"
+	)
+	size_option.visible = not (procgen_selected and uses_custom_size)
+	size_option.disabled = not (procgen_selected and supports_sizes and not uses_custom_size)
 	seed_edit.editable = procgen_selected
 
 	type_option.item_selected.connect(func(index: int) -> void:
@@ -3644,16 +4097,24 @@ func _prompt_world_settings() -> void:
 			type_option.get_item_metadata(index)
 		)
 		var sizes := WORLD_GENERATORS.supports_sizes(generator_id)
-		size_option.disabled = index == 0 or not sizes
-		seed_edit.editable = index > 0
 		var png_selected := index > 0 and generator_id == "png_map_v1"
 		var terrain_selected := index > 0 and generator_id == "heightmap_v1"
+		var cubic_selected := index > 0 and generator_id == "cubic_v1"
+		var wrap_selected := index > 0 and generator_id == "wrap_world_v1"
+		var ucube_selected := index > 0 and generator_id == "upright_cube_v1"
+		var custom_size := cubic_selected or wrap_selected or ucube_selected
+		size_option.visible = not custom_size
+		size_option.disabled = index == 0 or not sizes or custom_size
+		seed_edit.editable = index > 0
 		image_box.visible = png_selected
 		terrain_box.visible = terrain_selected
-		world_depth_box.visible = png_selected or terrain_selected
+		cubic_box.visible = cubic_selected
+		wrap_box.visible = wrap_selected
+		upright_cube_box.visible = ucube_selected
+		world_depth_box.visible = png_selected or terrain_selected or wrap_selected or ucube_selected
 		var viewport_size := get_viewport().get_visible_rect().size
 		var extra_height := clampf(viewport_size.y * 0.58, 180.0, 380.0)
-		var expanded := png_selected or terrain_selected
+		var expanded := png_selected or terrain_selected or cubic_selected or wrap_selected or ucube_selected
 		scroll.custom_minimum_size.y = extra_height if expanded else 160.0
 		var dialog_px_height := 620 if expanded else 300
 		_popup_dialog_centered(dialog, Vector2i(
@@ -3697,6 +4158,58 @@ func _prompt_world_settings() -> void:
 		_new_map_step_slabs = slab_check.button_pressed
 		_new_map_world_depth_enabled = depth_check.button_pressed
 		_new_map_world_depth_y = int(depth_spin.value)
+
+		_new_map_cubic_size = String(
+			cubic_size_option.get_item_metadata(cubic_size_option.selected)
+		)
+		if _new_map_cubic_size.is_empty():
+			_new_map_cubic_size = "medium"
+		_new_map_cubic_preset = String(
+			cubic_preset_option.get_item_metadata(cubic_preset_option.selected)
+		)
+		_new_map_cubic_amplitude = float(cubic_amp_spin.value)
+		_new_map_cubic_scale = float(cubic_scale_spin.value)
+		_new_map_cubic_ridge = float(cubic_ridge_spin.value)
+		_new_map_cubic_octaves = maxi(1, int(cubic_octaves_spin.value))
+		_new_map_cubic_terrace_steps = maxi(0, int(cubic_terrace_spin.value))
+		_new_map_cubic_edge_rounding = maxi(0, int(cubic_rounding_spin.value))
+		_new_map_cubic_crust_thickness = maxi(2, int(cubic_crust_spin.value))
+		_new_map_cubic_core_enabled = cubic_core_check.button_pressed
+		_new_map_cubic_core_radius = maxi(0, int(cubic_core_spin.value))
+		_new_map_cubic_elevation_materials = cubic_elev_check.button_pressed
+		_new_map_cubic_gravity_enabled = cubic_grav_check.button_pressed
+		_new_map_cubic_space_altitude = float(cubic_space_spin.value)
+		_new_map_cubic_gravity_scale = float(cubic_gravity_spin.value)
+		_new_map_cubic_edge_camera_tilt = cubic_tilt_check.button_pressed
+
+		_new_map_wrap_size = String(
+			wrap_size_option.get_item_metadata(wrap_size_option.selected)
+		)
+		if _new_map_wrap_size.is_empty():
+			_new_map_wrap_size = "medium"
+		_new_map_wrap_amplitude = float(wrap_amp_spin.value)
+		_new_map_wrap_scale = float(wrap_scale_spin.value)
+		_new_map_wrap_ridge = float(wrap_ridge_spin.value)
+		_new_map_wrap_octaves = maxi(1, int(wrap_octaves_spin.value))
+		_new_map_wrap_terrace_steps = maxi(0, int(wrap_terrace_spin.value))
+		_new_map_wrap_x = wrap_x_check.button_pressed
+		_new_map_wrap_z = wrap_z_check.button_pressed
+		_new_map_wrap_elevation_materials = wrap_elev_check.button_pressed
+		_new_map_wrap_step_slabs = wrap_slab_check.button_pressed
+
+		_new_map_upright_cube_size = String(
+			ucube_size_option.get_item_metadata(ucube_size_option.selected)
+		)
+		if _new_map_upright_cube_size.is_empty():
+			_new_map_upright_cube_size = "medium"
+		_new_map_upright_seam_padding = maxi(0, int(ucube_pad_spin.value))
+		_new_map_upright_amplitude = float(ucube_amp_spin.value)
+		_new_map_upright_scale = float(ucube_scale_spin.value)
+		_new_map_upright_ridge = float(ucube_ridge_spin.value)
+		_new_map_upright_octaves = maxi(1, int(ucube_octaves_spin.value))
+		_new_map_upright_terrace_steps = maxi(0, int(ucube_terrace_spin.value))
+		_new_map_upright_elevation_materials = ucube_elev_check.button_pressed
+		_new_map_upright_step_slabs = ucube_slab_check.button_pressed
 
 		var value := seed_edit.text.strip_edges().to_int()
 		_new_map_seed = value if value != 0 else (randi() & 0x7FFFFFFF)
@@ -3744,7 +4257,25 @@ func _request_new_map_confirm(new_name: String) -> void:
 	if _new_map_world_type == "procgen":
 		var generator_label := WORLD_GENERATORS.label(_new_map_generator_id)
 
-		if WORLD_GENERATORS.supports_sizes(_new_map_generator_id):
+		if _new_map_generator_id == "cubic_v1":
+			world_line = "%s, %s, seed %d" % [
+				generator_label,
+				_cubic_size_label(_new_map_cubic_size),
+				_new_map_seed,
+			]
+		elif _new_map_generator_id == "wrap_world_v1":
+			world_line = "%s, %s, seed %d" % [
+				generator_label,
+				_wrap_size_label(_new_map_wrap_size),
+				_new_map_seed,
+			]
+		elif _new_map_generator_id == "upright_cube_v1":
+			world_line = "%s, %s, seed %d" % [
+				generator_label,
+				_upright_cube_size_label(_new_map_upright_cube_size),
+				_new_map_seed,
+			]
+		elif WORLD_GENERATORS.supports_sizes(_new_map_generator_id):
 			world_line = "%s, %s, seed %d" % [
 				generator_label,
 				_world_size_label(_new_map_world_size),
@@ -3825,6 +4356,50 @@ func _finish_new_map() -> void:
 				"world_depth_enabled": _new_map_world_depth_enabled,
 				"world_depth_y": _new_map_world_depth_y,
 			}
+		elif _new_map_generator_id == "cubic_v1":
+			generator_options = {
+				"amplitude": _new_map_cubic_amplitude,
+				"scale": _new_map_cubic_scale,
+				"ridge_amount": _new_map_cubic_ridge,
+				"octaves": _new_map_cubic_octaves,
+				"terrace_steps": _new_map_cubic_terrace_steps,
+				"edge_rounding": _new_map_cubic_edge_rounding,
+				"crust_thickness": _new_map_cubic_crust_thickness,
+				"core_enabled": _new_map_cubic_core_enabled,
+				"core_radius": _new_map_cubic_core_radius,
+				"elevation_materials": _new_map_cubic_elevation_materials,
+				"cube_gravity_enabled": _new_map_cubic_gravity_enabled,
+				"space_altitude": _new_map_cubic_space_altitude,
+				"gravity_scale": _new_map_cubic_gravity_scale,
+				"edge_camera_tilt": _new_map_cubic_edge_camera_tilt,
+			}
+		elif _new_map_generator_id == "wrap_world_v1":
+			generator_options = {
+				"amplitude": _new_map_wrap_amplitude,
+				"scale": _new_map_wrap_scale,
+				"ridge_amount": _new_map_wrap_ridge,
+				"octaves": _new_map_wrap_octaves,
+				"terrace_steps": _new_map_wrap_terrace_steps,
+				"wrap_x": _new_map_wrap_x,
+				"wrap_z": _new_map_wrap_z,
+				"elevation_materials": _new_map_wrap_elevation_materials,
+				"step_slabs_enabled": _new_map_wrap_step_slabs,
+				"world_depth_enabled": _new_map_world_depth_enabled,
+				"world_depth_y": _new_map_world_depth_y,
+			}
+		elif _new_map_generator_id == "upright_cube_v1":
+			generator_options = {
+				"seam_padding": _new_map_upright_seam_padding,
+				"amplitude": _new_map_upright_amplitude,
+				"scale": _new_map_upright_scale,
+				"ridge_amount": _new_map_upright_ridge,
+				"octaves": _new_map_upright_octaves,
+				"terrace_steps": _new_map_upright_terrace_steps,
+				"elevation_materials": _new_map_upright_elevation_materials,
+				"step_slabs_enabled": _new_map_upright_step_slabs,
+				"world_depth_enabled": _new_map_world_depth_enabled,
+				"world_depth_y": _new_map_world_depth_y,
+			}
 		elif _new_map_generator_id == "png_map_v1":
 			generator_options = {
 				"image_path": _new_map_image_path.strip_edges(),
@@ -3840,11 +4415,19 @@ func _finish_new_map() -> void:
 				"world_depth_y": _new_map_world_depth_y,
 			}
 
+		var chosen_size: String = _new_map_world_size
+		if _new_map_generator_id == "cubic_v1":
+			chosen_size = _new_map_cubic_size
+		elif _new_map_generator_id == "wrap_world_v1":
+			chosen_size = _new_map_wrap_size
+		elif _new_map_generator_id == "upright_cube_v1":
+			chosen_size = _new_map_upright_cube_size
+
 		world_options = {
 			"type": "procgen",
 			"generator": _new_map_generator_id,
 			"seed": _new_map_seed,
-			"size": _new_map_world_size,
+			"size": chosen_size,
 			"options": generator_options,
 		}
 

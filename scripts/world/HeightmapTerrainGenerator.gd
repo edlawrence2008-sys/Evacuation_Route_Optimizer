@@ -265,6 +265,152 @@ func sample_column(x: int, z: int) -> Dictionary:
 	}
 
 
+func prepare_for_threads() -> void:
+	super.prepare_for_threads()
+	_surface_item_id()
+	_subsurface_item_id()
+	if elevation_materials:
+		BLOCK_IDS.id_for_name(low_block)
+		BLOCK_IDS.id_for_name(mid_block)
+		BLOCK_IDS.id_for_name(rock_block)
+		BLOCK_IDS.id_for_name(peak_block)
+	if not _use_continuous_sampling():
+		_ensure_coarse()
+
+
+## Direct zero-dictionary chunk generation into a VoxelSectionStore.
+func generate_into_store(
+	chunk: Vector2i,
+	store,
+	context: Dictionary = {}
+) -> void:
+	if not covers_chunk(chunk):
+		return
+
+	var chunk_size: int = int(context.get("chunk_size", 16))
+	var min_y: int = int(context.get("min_y", -256))
+	var max_y: int = int(context.get("max_y", 255))
+	var origin: Vector2i = chunk * chunk_size
+	var depth: int = maxi(1, column_depth)
+	var surface: int = _surface_item_id()
+	var subsurface: int = _subsurface_item_id()
+	var bedrock: int = resolved_bedrock_item()
+	var low_id: int = _resolve_block_or(low_block, surface) if elevation_materials else surface
+	var mid_id: int = _resolve_block_or(mid_block, surface) if elevation_materials else surface
+	var rock_id: int = _resolve_block_or(rock_block, surface) if elevation_materials else surface
+	var peak_id: int = _resolve_block_or(peak_block, rock_id) if elevation_materials else surface
+	var can_fill_range: bool = chunk_size == 16 and store.has_method("fill_column_range")
+
+	if not _use_continuous_sampling():
+		_ensure_coarse()
+
+	var span: int = chunk_size + 2
+	var heights := PackedInt32Array()
+	heights.resize(span * span)
+	heights.fill(-1000000)
+
+	for gx in span:
+		for gz in span:
+			var sample_x: int = origin.x + gx - 1
+			var sample_z: int = origin.y + gz - 1
+
+			if covers(sample_x, sample_z):
+				heights[gx + gz * span] = _height_at(sample_x, sample_z)
+
+	for local_x in chunk_size:
+		for local_z in chunk_size:
+			var world_x: int = origin.x + local_x
+			var world_z: int = origin.y + local_z
+
+			if not covers(world_x, world_z):
+				continue
+
+			var grid_x: int = local_x + 1
+			var grid_z: int = local_z + 1
+			var top: int = heights[grid_x + grid_z * span]
+
+			var h_e: int = heights[grid_x + 1 + grid_z * span]
+			var h_w: int = heights[grid_x - 1 + grid_z * span]
+			var h_s: int = heights[grid_x + (grid_z + 1) * span]
+			var h_n: int = heights[grid_x + (grid_z - 1) * span]
+
+			var max_neighbor_delta: int = maxi(
+				maxi(absi(h_e - top) if h_e > -999999 else 0, absi(h_w - top) if h_w > -999999 else 0),
+				maxi(absi(h_s - top) if h_s > -999999 else 0, absi(h_n - top) if h_n > -999999 else 0)
+			)
+
+			var col_surface: int = surface
+			var col_sub: int = subsurface
+			if elevation_materials:
+				col_surface = _pick_stratified_surface(
+					top, max_neighbor_delta, surface, low_id, mid_id, rock_id, peak_id
+				)
+				if max_neighbor_delta >= 2:
+					col_sub = rock_id
+
+			var min_neighbor: int = top
+			if h_e > -999999:
+				min_neighbor = mini(min_neighbor, h_e)
+			if h_w > -999999:
+				min_neighbor = mini(min_neighbor, h_w)
+			if h_s > -999999:
+				min_neighbor = mini(min_neighbor, h_s)
+			if h_n > -999999:
+				min_neighbor = mini(min_neighbor, h_n)
+
+			var col_depth: int = maxi(depth, top - min_neighbor + 1)
+			var bottom_y: int = top - col_depth + 1
+			var bedrock_y: int = top - col_depth
+			if world_depth_enabled:
+				var bedrock_plane_y: int = clampi(world_depth_y, min_y, max_y)
+				bedrock_y = mini(bedrock_plane_y, top - 1)
+				bottom_y = bedrock_y + 1
+
+			if can_fill_range:
+				var sub_from: int = maxi(bottom_y, min_y)
+				var sub_to: int = mini(top - 1, max_y)
+				if sub_from <= sub_to:
+					store.fill_column_range(
+						chunk,
+						local_x,
+						local_z,
+						sub_from,
+						sub_to,
+						col_sub,
+						0
+					)
+				if top >= min_y and top <= max_y:
+					store.set_cell(Vector3i(world_x, top, world_z), col_surface, 0)
+			else:
+				for y: int in range(top, bottom_y - 1, -1):
+					if y < min_y or y > max_y:
+						continue
+					store.set_cell(
+						Vector3i(world_x, y, world_z),
+						col_surface if y == top else col_sub,
+						0
+					)
+
+			if bedrock >= 0 and bedrock_y >= min_y and bedrock_y <= max_y:
+				store.set_cell(Vector3i(world_x, bedrock_y, world_z), bedrock, 0)
+
+			if not step_slabs_enabled or step_slab_item < 0:
+				continue
+
+			var has_step_up: bool = (
+				h_e == top + 1
+				or h_w == top + 1
+				or h_s == top + 1
+				or h_n == top + 1
+			)
+			if not has_step_up:
+				continue
+
+			var slab_y: int = top + 1
+			if slab_y >= min_y and slab_y <= max_y:
+				store.set_cell(Vector3i(world_x, slab_y, world_z), step_slab_item, 0)
+
+
 func generate_column(
 	chunk: Vector2i,
 	context: Dictionary = {}
@@ -469,6 +615,180 @@ func sample_lod1_mip(chunk: Vector2i, _context: Dictionary = {}) -> Dictionary:
 				)
 
 	return out
+
+
+## Direct aligned super-chunk sampler for far-horizon rings (LOD3 step=8 / span=8,
+## LOD4 step=16 / span=16). Returns an 18x18 padded snapshot (`snap_items` plus
+## `origin`, `dims`, `snap_origin`, `snap_dims`, `snap_slice`) or `{}` if empty.
+func sample_lod_region_mip(
+	region_origin_chunk: Vector2i,
+	span_chunks: int,
+	step: int,
+	active_mask: PackedByteArray = PackedByteArray()
+) -> Dictionary:
+	var region_size_chunks := Vector2i(span_chunks, span_chunks)
+	if not _is_unbounded():
+		var origin_world: Vector2i = region_origin_chunk * SIZE_CHUNK
+		var end_world: Vector2i = (region_origin_chunk + region_size_chunks) * SIZE_CHUNK
+		if (
+			end_world.x <= footprint_origin.x
+			or origin_world.x >= footprint_origin.x + footprint_size.x
+			or end_world.y <= footprint_origin.y
+			or origin_world.y >= footprint_origin.y + footprint_size.y
+		):
+			return {}
+
+	if not _use_continuous_sampling():
+		_ensure_coarse()
+
+	var surface: int = _surface_item_id()
+	var subsurface: int = _subsurface_item_id()
+	var low_id: int = _resolve_block_or(low_block, surface) if elevation_materials else surface
+	var mid_id: int = _resolve_block_or(mid_block, surface) if elevation_materials else surface
+	var rock_id: int = _resolve_block_or(rock_block, surface) if elevation_materials else surface
+	var peak_id: int = _resolve_block_or(peak_block, rock_id) if elevation_materials else surface
+
+	var coarse_per_side: int = maxi(1, (span_chunks * SIZE_CHUNK) / step)
+	var grid_span: int = coarse_per_side + 2
+	var origin_world: Vector2i = region_origin_chunk * SIZE_CHUNK
+	var heights := PackedInt32Array()
+	heights.resize(grid_span * grid_span)
+	heights.fill(-1000000)
+
+	var half_step: int = step >> 1
+	for gx in grid_span:
+		for gz in grid_span:
+			var wx: int = origin_world.x + (gx - 1) * step + half_step
+			var wz: int = origin_world.y + (gz - 1) * step + half_step
+			if covers(wx, wz):
+				heights[gx + gz * grid_span] = _height_at(wx, wz)
+
+	var min_layers: int = maxi(1, ceili(float(maxi(1, column_depth)) / float(step)))
+	var plane_cy: int = floori(float(world_depth_y) / float(step))
+	var cell_count: int = grid_span * grid_span
+	var col_top := PackedInt32Array()
+	var col_bot := PackedInt32Array()
+	var col_surf_arr := PackedInt32Array()
+	var col_sub_arr := PackedInt32Array()
+	col_top.resize(cell_count)
+	col_bot.resize(cell_count)
+	col_surf_arr.resize(cell_count)
+	col_sub_arr.resize(cell_count)
+	col_top.fill(-1000000)
+
+	var y_min: int = 1 << 30
+	var y_max: int = -(1 << 30)
+	var has_mask: bool = active_mask.size() == coarse_per_side * coarse_per_side
+
+	for gx in grid_span:
+		for gz in grid_span:
+			var gidx: int = gx + gz * grid_span
+			var h: int = heights[gidx]
+			if h <= -999999:
+				continue
+
+			var is_interior: bool = (
+				gx >= 1 and gx <= coarse_per_side
+				and gz >= 1 and gz <= coarse_per_side
+			)
+			if is_interior and has_mask:
+				if active_mask[(gx - 1) + (gz - 1) * coarse_per_side] == 0:
+					continue
+
+			var slope_estimate: int = 0
+			var min_nb_h: int = h
+			if gx + 1 < grid_span:
+				var he: int = heights[gidx + 1]
+				if he > -999999:
+					slope_estimate = maxi(slope_estimate, int(ceil(float(absi(he - h)) / float(step))))
+					min_nb_h = mini(min_nb_h, he)
+			if gx - 1 >= 0:
+				var hw: int = heights[gidx - 1]
+				if hw > -999999:
+					slope_estimate = maxi(slope_estimate, int(ceil(float(absi(hw - h)) / float(step))))
+					min_nb_h = mini(min_nb_h, hw)
+			if gz + 1 < grid_span:
+				var hs: int = heights[gidx + grid_span]
+				if hs > -999999:
+					slope_estimate = maxi(slope_estimate, int(ceil(float(absi(hs - h)) / float(step))))
+					min_nb_h = mini(min_nb_h, hs)
+			if gz - 1 >= 0:
+				var hn: int = heights[gidx - grid_span]
+				if hn > -999999:
+					slope_estimate = maxi(slope_estimate, int(ceil(float(absi(hn - h)) / float(step))))
+					min_nb_h = mini(min_nb_h, hn)
+
+			var col_surface: int = surface
+			var col_sub: int = subsurface
+			if elevation_materials:
+				col_surface = _pick_stratified_surface(
+					h, slope_estimate, surface, low_id, mid_id, rock_id, peak_id
+				)
+				if slope_estimate >= 2:
+					col_sub = rock_id
+
+			var top_cy: int = floori(float(h) / float(step))
+			var min_nb_cy: int = floori(float(min_nb_h) / float(step))
+			var bottom_cy: int = mini(top_cy - min_layers + 1, min_nb_cy)
+			if world_depth_enabled:
+				bottom_cy = mini(bottom_cy, plane_cy)
+
+			col_top[gidx] = top_cy
+			col_bot[gidx] = bottom_cy
+			col_surf_arr[gidx] = col_surface
+			col_sub_arr[gidx] = col_sub
+
+			if is_interior:
+				y_min = mini(y_min, bottom_cy)
+				y_max = maxi(y_max, top_cy)
+
+	if y_min > y_max:
+		return {}
+
+	var coarse_per_chunk: int = SIZE_CHUNK / step
+	var origin := Vector3i(
+		region_origin_chunk.x * coarse_per_chunk,
+		y_min,
+		region_origin_chunk.y * coarse_per_chunk
+	)
+	var dims := Vector3i(coarse_per_side, y_max - y_min + 1, coarse_per_side)
+	var snap_origin: Vector3i = origin - Vector3i.ONE
+	var snap_dims: Vector3i = dims + Vector3i(2, 2, 2)
+	var snap_slice: int = snap_dims.x * snap_dims.z
+	var snap_items := PackedInt32Array()
+	snap_items.resize(snap_dims.x * snap_dims.y * snap_dims.z)
+	snap_items.fill(-1)
+
+	for gx in grid_span:
+		for gz in grid_span:
+			var gidx: int = gx + gz * grid_span
+			var top_cy: int = col_top[gidx]
+			if top_cy <= -999999:
+				continue
+			var bot_cy: int = col_bot[gidx]
+			var is_border: bool = (
+				gx == 0 or gx == grid_span - 1
+				or gz == 0 or gz == grid_span - 1
+			)
+			var fill_from: int = maxi(bot_cy, y_min) if is_border else bot_cy
+			var fill_to: int = mini(top_cy, y_max) if is_border else top_cy
+			var col_surface: int = col_surf_arr[gidx]
+			var col_sub: int = col_sub_arr[gidx]
+			var xz_base: int = gx + gz * snap_dims.x
+			for cy in range(fill_from, fill_to + 1):
+				var ly: int = cy - snap_origin.y
+				snap_items[xz_base + ly * snap_slice] = (
+					col_surface if cy == top_cy else col_sub
+				)
+
+	return {
+		"origin": origin,
+		"dims": dims,
+		"snap_origin": snap_origin,
+		"snap_dims": snap_dims,
+		"snap_slice": snap_slice,
+		"snap_items": snap_items,
+	}
 
 
 func _pick_stratified_surface(

@@ -117,6 +117,7 @@ signal spawning_started()
 signal spawning_stopped()
 signal spawning_paused()
 signal spawning_resumed()
+signal evacuation_mode_changed(enabled: bool)
 
 func register_npc_spawned(npc: Node = null) -> void:
 	npcs_spawned += 1
@@ -206,6 +207,7 @@ func is_global_quota_available() -> bool:
 ## Applies the evacuation behaviour to every live member and to future spawns.
 func set_evacuation_mode(enabled: bool) -> void:
 	evacuation_mode = enabled
+	evacuation_mode_changed.emit(enabled)
 
 	if get_tree() == null:
 		return

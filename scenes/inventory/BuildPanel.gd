@@ -18,6 +18,7 @@ var _syncing: bool = false
 @onready var _placement_option: OptionButton = $Content/Scroll/Column/ToolGrid/PlacementOption
 @onready var _pattern_option: OptionButton = $Content/Scroll/Column/ToolGrid/PatternOption
 @onready var _drag_box: VBoxContainer = $Content/Scroll/Column/DragBox
+@onready var _perpendicular_toggle: CheckButton = $Content/Scroll/Column/PlaceableBox/PerpendicularToggle
 @onready var _param_boxes: Array[VBoxContainer] = [
 	$Content/Scroll/Column/ShapeBox/ParamsRow/Param1Box,
 	$Content/Scroll/Column/ShapeBox/ParamsRow/Param2Box,
@@ -41,6 +42,7 @@ func _ready() -> void:
 	_tool_option.item_selected.connect(_on_control_changed)
 	_placement_option.item_selected.connect(_on_control_changed)
 	_pattern_option.item_selected.connect(_on_control_changed)
+	_perpendicular_toggle.toggled.connect(_on_toggle_changed)
 	for spin: SpinBox in _param_spins:
 		spin.value_changed.connect(_on_param_changed)
 
@@ -79,6 +81,7 @@ func _sync_from_controller() -> void:
 	_tool_option.selected = int(_controller.build_tool)
 	_placement_option.selected = int(_controller.placement_mode)
 	_pattern_option.selected = int(_controller.brush_pattern)
+	_perpendicular_toggle.button_pressed = _controller.placeable_align_to_normal
 	_update_brush_params()
 	_set_param_values(_controller.brush_params)
 	_syncing = false
@@ -101,6 +104,7 @@ func _apply_settings() -> void:
 			int(_param_spins[2].value)
 		),
 		"pattern": _pattern_option.get_selected_id(),
+		"placeable_align_to_normal": _perpendicular_toggle.button_pressed,
 	})
 
 	# Mirror the controller's clamped parameters back into the fields.
@@ -124,6 +128,10 @@ func _on_brush_selected(_index: int) -> void:
 ## OptionButton.item_selected passes the index; wrap it so the zero-argument
 ## apply method can be used.
 func _on_control_changed(_index: int) -> void:
+	_apply_settings()
+
+
+func _on_toggle_changed(_pressed: bool) -> void:
 	_apply_settings()
 
 

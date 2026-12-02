@@ -585,6 +585,12 @@ func _click_at(screen_position: Vector2) -> void:
 		"lod2_extra":
 			PerformanceSettings.cycle_lod2_extra()
 			_refresh_labels()
+		"lod3_extra":
+			PerformanceSettings.cycle_lod3_extra()
+			_refresh_labels()
+		"lod4_extra":
+			PerformanceSettings.cycle_lod4_extra()
+			_refresh_labels()
 		"lod1_shadows":
 			PerformanceSettings.toggle_lod1_shadows()
 			_refresh_labels()
@@ -765,6 +771,10 @@ func _dynamic_caption(action: String) -> String:
 			return "LOD1 Range: " + PerformanceSettings.lod1_extra_name()
 		"lod2_extra":
 			return "LOD2 Range: " + PerformanceSettings.lod2_extra_name()
+		"lod3_extra":
+			return "LOD3 Range: " + PerformanceSettings.lod3_extra_name()
+		"lod4_extra":
+			return "LOD4 Range: " + PerformanceSettings.lod4_extra_name()
 		"lod1_shadows":
 			return "LOD1 Shadows: " + PerformanceSettings.lod1_shadows_name()
 		"lod2_shadows":

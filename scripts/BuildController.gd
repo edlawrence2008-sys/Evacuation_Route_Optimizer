@@ -129,6 +129,9 @@ var placement_mode: int = PlacementMode.ATTACHED
 ## Cylinder: x = radius, y = height.
 var brush_params: Vector3i = Vector3i(3, 3, 3)
 var brush_pattern: int = BrushPattern.SOLID
+## When true, placeables orient their local +Y axis along the aimed block face
+## normal (perpendicular to walls, ceilings, and floors).
+var placeable_align_to_normal: bool = false
 
 
 
@@ -944,10 +947,17 @@ func _update_placeable_ghost(hit: Dictionary) -> void:
 		var spin := _manual_rotation * PI * 0.5
 		if _placeable_ghost_is_foliage:
 			spin += _placeable_ghost_yaw
+		var sub_normal: Vector3 = (
+			sublevel.global_transform.basis.inverse()
+			* (hit.get("normal", Vector3.UP) as Vector3)
+		).normalized()
 		_placeable_ghost.global_transform = Transform3D(
 			sublevel.global_transform.basis
-			* Basis(Vector3.UP, spin)
-			* _placeable_ghost_base_basis,
+			* _placeable_basis_for_hit(
+				{"normal": sub_normal},
+				spin,
+				_placeable_ghost_base_basis
+			),
 			world_pos
 		)
 		_placeable_ghost.visible = true
@@ -970,8 +980,10 @@ func _update_placeable_ghost(hit: Dictionary) -> void:
 	var ghost_spin := _manual_rotation * PI * 0.5
 	if _placeable_ghost_is_foliage:
 		ghost_spin += _placeable_ghost_yaw
-	_placeable_ghost.basis = (
-		Basis(Vector3.UP, ghost_spin) * _placeable_ghost_base_basis
+	_placeable_ghost.basis = _placeable_basis_for_hit(
+		hit,
+		ghost_spin,
+		_placeable_ghost_base_basis
 	)
 	_placeable_ghost.visible = true
 
@@ -1862,6 +1874,9 @@ func set_build_settings(settings: Dictionary) -> void:
 	)
 	brush_params = _clamp_brush_params(brush_kind, params)
 	brush_pattern = int(settings.get("pattern", brush_pattern))
+	placeable_align_to_normal = bool(
+		settings.get("placeable_align_to_normal", placeable_align_to_normal)
+	)
 
 	# Switching modes mid-stroke must not leave an old fill/replace preview
 	# running with the new settings.
@@ -4295,20 +4310,24 @@ func _place_placeable_on_sublevel(
 		var world_pos := sublevel.to_global(
 			sublevel.cell_center_local(target)
 		)
+		var spin := _manual_rotation * PI * 0.5
+		if randomize_foliage_yaw and instance.is_in_group("foliage"):
+			spin += randf() * TAU
+		var sub_normal: Vector3 = (
+			sublevel.global_transform.basis.inverse() * normal
+		).normalized()
 		var basis := (
 			sublevel.global_transform.basis
-			* (instance as Node3D).global_transform.basis
+			* _placeable_basis_for_hit(
+				{"normal": sub_normal},
+				spin,
+				(instance as Node3D).basis
+			)
 		)
 		(instance as Node3D).global_transform = Transform3D(
 			basis,
 			world_pos
 		)
-
-		var spin := _manual_rotation * PI * 0.5
-		if randomize_foliage_yaw and instance.is_in_group("foliage"):
-			spin += randf() * TAU
-		if not is_zero_approx(spin):
-			(instance as Node3D).rotate_object_local(Vector3.UP, spin)
 
 	instance.add_to_group("placeables")
 
@@ -4920,12 +4939,18 @@ func _place_placeable(hit: Dictionary) -> void:
 		_placeable_ghost_yaw = randf() * TAU
 		if _placeable_ghost != null and is_instance_valid(_placeable_ghost):
 			var next_spin := _manual_rotation * PI * 0.5 + _placeable_ghost_yaw
-			_placeable_ghost.basis = (
-				Basis(Vector3.UP, next_spin) * _placeable_ghost_base_basis
+			_placeable_ghost.basis = _placeable_basis_for_hit(
+				hit,
+				next_spin,
+				_placeable_ghost_base_basis
 			)
 
-	if not is_zero_approx(spin):
-		instance.rotate_y(spin)
+	if instance is Node3D:
+		var node3d := instance as Node3D
+		node3d.global_transform = Transform3D(
+			_placeable_basis_for_hit(hit, spin, node3d.basis),
+			node3d.global_position
+		)
 
 	instance.add_to_group("placeables")
 
@@ -4944,20 +4969,54 @@ func _place_placeable(hit: Dictionary) -> void:
 		_hand.call("play_impact")
 
 
+func _placeable_basis_for_hit(
+	hit: Dictionary,
+	spin: float,
+	base_basis: Basis
+) -> Basis:
+	if not placeable_align_to_normal:
+		return Basis(Vector3.UP, spin) * base_basis
+
+	var n: Vector3 = (hit.get("normal", Vector3.UP) as Vector3).normalized()
+	var align_basis: Basis
+	if n.y > 0.99:
+		align_basis = Basis.IDENTITY
+	elif n.y < -0.99:
+		align_basis = Basis(Vector3.RIGHT, PI)
+	else:
+		var x_axis := Vector3.UP.cross(n).normalized()
+		var z_axis := x_axis.cross(n).normalized()
+		align_basis = Basis(x_axis, n, z_axis)
+	return align_basis * Basis(Vector3.UP, spin) * base_basis
+
+
 ## Snaps a placeable to the centre of the hit cell's X/Z footprint while
 ## keeping the surface Y. Wall-mounted placeables are pushed half a cell along
 ## the wall normal so their base sits on the face instead of inside the block.
+## When `placeable_align_to_normal` is enabled, snaps directly to the exact
+## center of the aimed block face (floor, wall, or ceiling).
 ## A scene may export `grid_xz_offset: Vector2` for per-placeable fine-tuning.
 func _placeable_grid_position(scene_offset: Vector2, hit: Dictionary) -> Vector3:
 	var fallback: Vector3 = hit.get("position", Vector3.ZERO)
 	if grid_map == null:
 		return fallback
 
-	var cell: Vector3i = grid_map.get_hit_cell(fallback, hit.get("normal", Vector3.UP))
+	var normal: Vector3 = hit.get("normal", Vector3.UP)
+	var cell: Vector3i = grid_map.get_hit_cell(fallback, normal)
 	var center: Vector3 = grid_map.to_global(grid_map.map_to_local(cell))
+
+	if placeable_align_to_normal:
+		var n: Vector3 = normal.normalized()
+		var half: Vector3 = grid_map.cell_size * 0.5
+		var face_center: Vector3 = center + Vector3(n.x * half.x, n.y * half.y, n.z * half.z)
+		return face_center + Vector3(
+			placeable_xz_offset.x + scene_offset.x,
+			0.0,
+			placeable_xz_offset.y + scene_offset.y
+		)
+
 	var xz := Vector2(center.x, center.z)
 
-	var normal: Vector3 = hit.get("normal", Vector3.UP)
 	if absf(normal.y) < 0.5:
 		var flat := Vector2(normal.x, normal.z)
 		if flat.length_squared() > 0.0001:

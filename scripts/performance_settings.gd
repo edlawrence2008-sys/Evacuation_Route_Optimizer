@@ -14,6 +14,8 @@ const RENDER_SCALES: Array[float] = [0.5, 0.65, 0.8, 1.0]
 const MESH_RADII: Array[int] = [4, 6, 8, 12, 16, 24, 32, 48, 64]
 const LOD1_EXTRA_RADII: Array[int] = [4, 6, 8, 12, 16, 24]
 const LOD2_EXTRA_RADII: Array[int] = [0, 6, 10, 16, 24, 32, 48]
+const LOD3_EXTRA_RADII: Array[int] = [0, 16, 24, 32, 48]
+const LOD4_EXTRA_RADII: Array[int] = [0, 16, 32, 48, 64]
 const AGENT_CAPS: Array[int] = [40, 80, 120, 200, 300, 500, 600, 700, 1000]
 const VOLUMES: Array[float] = [0.0, 0.25, 0.5, 0.75, 1.0]
 const MUSIC_VOLUMES: Array[float] = [0.0, 0.25, 0.5, 0.75, 1.0]
@@ -56,6 +58,8 @@ var nav_radius: int = 4
 var lod_enabled: bool = false
 var lod1_extra_chunks: int = 6
 var lod2_extra_chunks: int = 10
+var lod3_extra_chunks: int = 16
+var lod4_extra_chunks: int = 0
 var lod1_cast_shadows: bool = true
 var lod2_cast_shadows: bool = false
 var agent_cap: int = 120
@@ -331,6 +335,8 @@ func apply_all() -> void:
 		streamer.nav_radius_chunks = nav_radius
 		streamer.lod1_extra_chunks = lod1_extra_chunks
 		streamer.lod2_extra_chunks = lod2_extra_chunks
+		streamer.lod3_extra_chunks = lod3_extra_chunks
+		streamer.lod4_extra_chunks = lod4_extra_chunks
 		streamer.lod_override = 1 if lod_enabled else 0
 		streamer.max_loaded_chunks = maxi(
 			1024 if quality == 0 else (2048 if quality == 1 else 4096),
@@ -440,7 +446,13 @@ func cycle_mesh_radius() -> void:
 
 func effective_view_radius_chunks() -> int:
 	if lod_enabled:
-		return mesh_radius + maxi(lod1_extra_chunks, 0) + maxi(lod2_extra_chunks, 0)
+		return (
+			mesh_radius
+			+ maxi(lod1_extra_chunks, 0)
+			+ maxi(lod2_extra_chunks, 0)
+			+ maxi(lod3_extra_chunks, 0)
+			+ maxi(lod4_extra_chunks, 0)
+		)
 	return mesh_radius
 
 
@@ -485,6 +497,16 @@ func cycle_lod2_extra() -> void:
 	_commit()
 
 
+func cycle_lod3_extra() -> void:
+	lod3_extra_chunks = _next_int(LOD3_EXTRA_RADII, lod3_extra_chunks)
+	_commit()
+
+
+func cycle_lod4_extra() -> void:
+	lod4_extra_chunks = _next_int(LOD4_EXTRA_RADII, lod4_extra_chunks)
+	_commit()
+
+
 func toggle_lod1_shadows() -> void:
 	lod1_cast_shadows = not lod1_cast_shadows
 	_commit()
@@ -499,6 +521,8 @@ func reset_lod_settings() -> void:
 	lod_enabled = false
 	lod1_extra_chunks = 6
 	lod2_extra_chunks = 10
+	lod3_extra_chunks = 16
+	lod4_extra_chunks = 0
 	lod1_cast_shadows = true
 	lod2_cast_shadows = false
 	_commit()
@@ -947,6 +971,14 @@ func lod2_extra_name() -> String:
 	return "Off" if lod2_extra_chunks <= 0 else "+%d chunks" % lod2_extra_chunks
 
 
+func lod3_extra_name() -> String:
+	return "Off" if lod3_extra_chunks <= 0 else "+%d chunks" % lod3_extra_chunks
+
+
+func lod4_extra_name() -> String:
+	return "Off" if lod4_extra_chunks <= 0 else "+%d chunks" % lod4_extra_chunks
+
+
 func lod1_shadows_name() -> String:
 	return "On" if lod1_cast_shadows else "Off"
 
@@ -971,6 +1003,8 @@ func save_settings() -> void:
 	config.set_value("lod", "enabled", lod_enabled)
 	config.set_value("lod", "lod1_extra", lod1_extra_chunks)
 	config.set_value("lod", "lod2_extra", lod2_extra_chunks)
+	config.set_value("lod", "lod3_extra", lod3_extra_chunks)
+	config.set_value("lod", "lod4_extra", lod4_extra_chunks)
 	config.set_value("lod", "lod1_shadows", lod1_cast_shadows)
 	config.set_value("lod", "lod2_shadows", lod2_cast_shadows)
 	config.set_value("sky", "time_mode", sky_time_mode)
@@ -1051,6 +1085,8 @@ func load_settings() -> void:
 	lod_enabled = bool(config.get_value("lod", "enabled", false))
 	lod1_extra_chunks = maxi(0, int(config.get_value("lod", "lod1_extra", 6)))
 	lod2_extra_chunks = maxi(0, int(config.get_value("lod", "lod2_extra", 10)))
+	lod3_extra_chunks = maxi(0, int(config.get_value("lod", "lod3_extra", 16)))
+	lod4_extra_chunks = maxi(0, int(config.get_value("lod", "lod4_extra", 0)))
 	lod1_cast_shadows = bool(config.get_value("lod", "lod1_shadows", true))
 	lod2_cast_shadows = bool(config.get_value("lod", "lod2_shadows", false))
 	sky_time_mode = clampi(

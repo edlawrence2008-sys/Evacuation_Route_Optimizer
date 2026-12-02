@@ -93,6 +93,101 @@ class Section:
 	func is_empty() -> bool:
 		return mode == MODE_EMPTY or count == 0
 
+	func is_uniform_solid() -> bool:
+		return mode == MODE_DENSE and count == VOLUME and palette.size() == 2
+
+	func uniform_value() -> int:
+		return palette[1] if is_uniform_solid() else -1
+
+	func uniform_item() -> int:
+		if not is_uniform_solid():
+			return -1
+		return (palette[1] >> ITEM_SHIFT) & ITEM_MASK
+
+	## Creates an independent copy safe to read from a worker thread.
+	func clone_immutable() -> Section:
+		var copy := Section.new()
+		copy.mode = mode
+		copy.count = count
+		copy.bits = bits
+		copy.dense_disabled = dense_disabled
+		if mode == MODE_DENSE:
+			copy.palette = palette.duplicate()
+			copy.indices = indices.duplicate()
+		elif mode == MODE_SPARSE:
+			copy.sparse_indices = sparse_indices.duplicate()
+			copy.sparse_values = sparse_values.duplicate()
+		return copy
+
+	## Collects distinct non-air packed values into `out_seen` (int -> true).
+	## O(palette.size()) for dense sections instead of scanning all 4096 cells.
+	func collect_distinct_values(out_seen: Dictionary) -> void:
+		if mode == MODE_DENSE:
+			for i in range(1, palette.size()):
+				var val: int = palette[i]
+				if val >= 0:
+					out_seen[val] = true
+		elif mode == MODE_SPARSE:
+			for i in sparse_values.size():
+				var val: int = sparse_values[i]
+				if val >= 0:
+					out_seen[val] = true
+
+	func fill_uniform(value: int) -> void:
+		if value < 0:
+			_reset()
+			return
+		mode = MODE_DENSE
+		count = VOLUME
+		bits = 1
+		dense_disabled = false
+		palette = PackedInt32Array([-1, value])
+		palette_lookup = {-1: 0, value: 1}
+		indices = PackedByteArray()
+		indices.resize(VOLUME >> 3)
+		indices.fill(0xFF)
+		sparse_indices = PackedInt32Array()
+		sparse_values = PackedInt32Array()
+
+	func fill_local_y_range(
+		lx: int,
+		lz: int,
+		ly_from: int,
+		ly_to: int,
+		value: int
+	) -> void:
+		if ly_from > ly_to:
+			return
+		var base_xz: int = lx + lz * SIZE
+		if value < 0:
+			for ly in range(ly_from, ly_to + 1):
+				remove_value(base_xz + (ly << 8))
+			return
+		if is_uniform_solid() and palette[1] == value:
+			return
+		var ly: int = ly_from
+		if mode == MODE_EMPTY:
+			_begin_sparse()
+		if mode == MODE_SPARSE:
+			while ly <= ly_to and mode == MODE_SPARSE:
+				_sparse_set(base_xz + (ly << 8), value)
+				ly += 1
+			if ly > ly_to:
+				return
+		var palette_index: int = _find_or_add(value)
+		if palette_index >= (1 << bits):
+			if not _ensure_capacity(palette_index + 1):
+				while ly <= ly_to:
+					_sparse_set(base_xz + (ly << 8), value)
+					ly += 1
+				return
+		while ly <= ly_to:
+			var local: int = base_xz + (ly << 8)
+			if _read_index(local) == 0:
+				count += 1
+			_write_index(local, palette_index)
+			ly += 1
+
 	func get_value(local: int) -> int:
 		match mode:
 			MODE_SPARSE:
@@ -222,6 +317,102 @@ class Section:
 					base_z + ((local >> 4) & 15)
 				))
 				out_items.append((palette[palette_index] >> ITEM_SHIFT) & ITEM_MASK)
+
+	## Appends cells and their raw packed 32-bit values in one pass.
+	func append_cells_and_values(
+		out_cells: Array,
+		out_values: Array,
+		base_x: int,
+		base_y: int,
+		base_z: int
+	) -> void:
+		if mode == MODE_SPARSE:
+			for i in sparse_indices.size():
+				var local: int = sparse_indices[i]
+				out_cells.append(Vector3i(
+					base_x + (local & 15),
+					base_y + (local >> 8),
+					base_z + ((local >> 4) & 15)
+				))
+				out_values.append(sparse_values[i])
+		elif mode == MODE_DENSE:
+			if is_uniform_solid():
+				var uniform_val: int = palette[1]
+				for ly in SIZE:
+					var wy: int = base_y + ly
+					for lz in SIZE:
+						var wz: int = base_z + lz
+						for lx in SIZE:
+							out_cells.append(Vector3i(base_x + lx, wy, wz))
+							out_values.append(uniform_val)
+				return
+			for local in VOLUME:
+				var palette_index: int = _read_index(local)
+				if palette_index == 0:
+					continue
+				out_cells.append(Vector3i(
+					base_x + (local & 15),
+					base_y + (local >> 8),
+					base_z + ((local >> 4) & 15)
+				))
+				out_values.append(palette[palette_index])
+
+	## Appends cells on one 16x16 face slice of this section.
+	## When `axis_x` is true, `fixed_coord` is `lx` (0 or 15) and `out_other` is `lz`.
+	## When `axis_x` is false, `fixed_coord` is `lz` (0 or 15) and `out_other` is `lx`.
+	func append_border_strip(
+		axis_x: bool,
+		fixed_coord: int,
+		out_y: Array,
+		out_other: Array,
+		out_values: Array,
+		base_y: int
+	) -> void:
+		if mode == MODE_SPARSE:
+			for i in sparse_indices.size():
+				var local: int = sparse_indices[i]
+				if axis_x:
+					if (local & 15) != fixed_coord:
+						continue
+					out_y.append(base_y + (local >> 8))
+					out_other.append((local >> 4) & 15)
+					out_values.append(sparse_values[i])
+				else:
+					if ((local >> 4) & 15) != fixed_coord:
+						continue
+					out_y.append(base_y + (local >> 8))
+					out_other.append(local & 15)
+					out_values.append(sparse_values[i])
+		elif mode == MODE_DENSE:
+			var uniform: bool = is_uniform_solid()
+			var uniform_val: int = palette[1] if uniform else -1
+			for ly in SIZE:
+				var wy: int = base_y + ly
+				var y_off: int = ly << 8
+				if axis_x:
+					var row_base: int = fixed_coord + y_off
+					for lz in SIZE:
+						var val: int = uniform_val
+						if not uniform:
+							var pidx: int = _read_index(row_base + (lz << 4))
+							if pidx == 0:
+								continue
+							val = palette[pidx]
+						out_y.append(wy)
+						out_other.append(lz)
+						out_values.append(val)
+				else:
+					var row_base: int = (fixed_coord << 4) + y_off
+					for lx in SIZE:
+						var val: int = uniform_val
+						if not uniform:
+							var pidx: int = _read_index(row_base + lx)
+							if pidx == 0:
+								continue
+							val = palette[pidx]
+						out_y.append(wy)
+						out_other.append(lx)
+						out_values.append(val)
 
 	func get_min_local_y() -> int:
 		var lowest: int = 16
@@ -548,6 +739,59 @@ func set_cell(
 	)
 
 
+## Fills a vertical slice `[y_from, y_to]` at local `(lx, lz)` inside `column`
+## directly in the underlying sections without per-cell coordinate conversions.
+func fill_column_range(
+	column: Vector2i,
+	lx: int,
+	lz: int,
+	y_from: int,
+	y_to: int,
+	item: int,
+	orientation: int = 0,
+	color_index: int = -1
+) -> void:
+	if y_from > y_to:
+		return
+
+	var packed: int = pack_cell(item, orientation, color_index)
+
+	if not _cache_valid or column != _cached_column:
+		_cached_sections = _columns.get(column, {})
+		_cached_column = column
+		_cached_sy = -2147483648
+		_cached_section = null
+		_cache_valid = true
+
+	var sy_start: int = section_y(y_from)
+	var sy_end: int = section_y(y_to)
+
+	for sy in range(sy_start, sy_end + 1):
+		var sec_base_y: int = sy * SIZE
+		var ly_from: int = clampi(y_from - sec_base_y, 0, SIZE - 1)
+		var ly_to: int = clampi(y_to - sec_base_y, 0, SIZE - 1)
+		var section: Section = _cached_sections.get(sy)
+
+		if section == null:
+			if packed < 0:
+				continue
+			section = Section.new()
+			_cached_sections[sy] = section
+			_columns[column] = _cached_sections
+
+		section.fill_local_y_range(lx, lz, ly_from, ly_to, packed)
+		_cached_sy = sy
+		_cached_section = section
+
+		if packed < 0 and section.is_empty():
+			_cached_sections.erase(sy)
+			if _cached_sections.is_empty():
+				_columns.erase(column)
+			_cache_valid = false
+			_cached_sy = -2147483648
+			_cached_section = null
+
+
 func remove_cell(cell: Vector3i) -> void:
 	_cache_valid = false
 	var column: Vector2i = column_of(cell)
@@ -661,6 +905,186 @@ func get_column_cells_and_items(
 			sy * SIZE,
 			base_z
 		)
+
+
+func get_column_section_ys(column: Vector2i) -> PackedInt32Array:
+	var result := PackedInt32Array()
+	var sections: Dictionary = _columns.get(column, {})
+	for sy: int in sections:
+		result.append(sy)
+	result.sort()
+	return result
+
+
+func get_section_uniform_item(column: Vector2i, sy: int) -> int:
+	var sections: Dictionary = _columns.get(column, {})
+	var section: Section = sections.get(sy)
+	if section == null:
+		return -1
+	return section.uniform_item()
+
+
+func get_section_uniform_value(column: Vector2i, sy: int) -> int:
+	var sections: Dictionary = _columns.get(column, {})
+	var section: Section = sections.get(sy)
+	if section == null:
+		return -1
+	return section.uniform_value()
+
+
+func get_section_cells_and_values(
+	column: Vector2i,
+	sy: int,
+	out_cells: Array,
+	out_values: Array
+) -> void:
+	var sections: Dictionary = _columns.get(column, {})
+	var section: Section = sections.get(sy)
+	if section == null:
+		return
+	section.append_cells_and_values(
+		out_cells,
+		out_values,
+		column.x * SIZE,
+		sy * SIZE,
+		column.y * SIZE
+	)
+
+
+func get_column_cells_and_values(
+	column: Vector2i,
+	out_cells: Array,
+	out_values: Array
+) -> void:
+	var sections: Dictionary = _columns.get(column, {})
+	var base_x: int = column.x * SIZE
+	var base_z: int = column.y * SIZE
+
+	for sy: int in sections:
+		(sections[sy] as Section).append_cells_and_values(
+			out_cells,
+			out_values,
+			base_x,
+			sy * SIZE,
+			base_z
+		)
+
+
+func get_column_border_strip(
+	column: Vector2i,
+	axis_x: bool,
+	fixed_coord: int,
+	out_y: Array,
+	out_other: Array,
+	out_values: Array
+) -> void:
+	var sections: Dictionary = _columns.get(column, {})
+	for sy: int in sections:
+		(sections[sy] as Section).append_border_strip(
+			axis_x,
+			fixed_coord,
+			out_y,
+			out_other,
+			out_values,
+			sy * SIZE
+		)
+
+
+## Returns an immutable clone of `{sy: Section}` for safe worker-thread reading.
+func clone_column_sections(column: Vector2i) -> Dictionary:
+	var sections: Dictionary = _columns.get(column, {})
+	if sections.is_empty():
+		return {}
+	var result: Dictionary = {}
+	for sy: int in sections:
+		result[sy] = (sections[sy] as Section).clone_immutable()
+	return result
+
+
+## Clones one section for safe worker-thread reading, or null if absent.
+func clone_section(column: Vector2i, sy: int) -> Section:
+	var sections: Dictionary = _columns.get(column, {})
+	var section: Section = sections.get(sy)
+	if section == null:
+		return null
+	return section.clone_immutable()
+
+
+## Collects distinct non-air packed values in `column` into `out_seen`.
+func collect_column_distinct_values(column: Vector2i, out_seen: Dictionary) -> void:
+	var sections: Dictionary = _columns.get(column, {})
+	for sy: int in sections:
+		(sections[sy] as Section).collect_distinct_values(out_seen)
+
+
+## Transfers ownership of `{sy: Section}` out of a temporary store.
+func extract_column_sections(column: Vector2i) -> Dictionary:
+	var sections: Dictionary = _columns.get(column, {})
+	if sections.is_empty():
+		return {}
+	_cache_valid = false
+	_columns.erase(column)
+	return sections
+
+
+## Replaces a column's section dictionary directly in O(1).
+func set_column_sections(column: Vector2i, sections: Dictionary) -> void:
+	_cache_valid = false
+	if sections.is_empty():
+		_columns.erase(column)
+	else:
+		_columns[column] = sections
+
+
+## Strips cells whose item id is not in `valid_item_set` or whose y is outside
+## `[min_y, max_y]`. Used by worker-thread chunk preparation before O(1) swap.
+static func filter_sections_in_place(
+	sections: Dictionary,
+	valid_item_set: Dictionary,
+	min_y: int,
+	max_y: int
+) -> int:
+	var skipped: int = 0
+	for sy: int in sections.keys():
+		var section: Section = sections[sy]
+		var base_y: int = sy * SIZE
+		var fully_inside_y: bool = base_y >= min_y and base_y + SIZE - 1 <= max_y
+		if section.mode == Section.MODE_DENSE:
+			var all_valid: bool = fully_inside_y
+			if all_valid:
+				for i in range(1, section.palette.size()):
+					var item: int = unpack_item(section.palette[i])
+					if not valid_item_set.has(item):
+						all_valid = false
+						break
+			if all_valid:
+				continue
+			var to_remove_dense: PackedInt32Array = PackedInt32Array()
+			for local in VOLUME:
+				var pidx: int = section._read_index(local)
+				if pidx == 0:
+					continue
+				var wy: int = base_y + (local >> 8)
+				var item: int = unpack_item(section.palette[pidx])
+				if wy < min_y or wy > max_y or not valid_item_set.has(item):
+					to_remove_dense.append(local)
+			for local in to_remove_dense:
+				section.remove_value(local)
+				skipped += 1
+		elif section.mode == Section.MODE_SPARSE:
+			var to_remove: PackedInt32Array = PackedInt32Array()
+			for i in section.sparse_indices.size():
+				var local: int = section.sparse_indices[i]
+				var wy: int = base_y + (local >> 8)
+				var item: int = unpack_item(section.sparse_values[i])
+				if wy < min_y or wy > max_y or not valid_item_set.has(item):
+					to_remove.append(local)
+			for local in to_remove:
+				section.remove_value(local)
+				skipped += 1
+		if section.is_empty():
+			sections.erase(sy)
+	return skipped
 
 
 ## Cell entries with item and orientation. Used by chunk loading and tooling.

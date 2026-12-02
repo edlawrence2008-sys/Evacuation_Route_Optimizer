@@ -13,6 +13,7 @@ extends RefCounted
 
 const VoxelLodBuilderScript := preload("res://scripts/world/VoxelLodBuilder.gd")
 const VoxelLodCacheScript := preload("res://scripts/world/VoxelLodCache.gd")
+const VoxelSectionStoreScript := preload("res://scripts/world/VoxelSectionStore.gd")
 const ColorPaletteDBScript := preload("res://scripts/color_palette_db.gd")
 
 const CUBE_TOLERANCE: float = 0.02
@@ -66,6 +67,10 @@ const NEIGHBOR_CHUNKS: Array[Vector2i] = [
 ## (no collision). Beyond it uses LOD2 (4x4x4 in 4x4-chunk super-chunks).
 ## Pinned as a future user setting.
 @export var lod1_radius_chunks: int = 12
+## Outer radius of LOD2 (4x4x4) before direct-sampled LOD3 (8x8x8).
+@export var lod2_radius_chunks: int = 22
+## Outer radius of LOD3 (8x8x8) before direct-sampled LOD4 (16x16x16).
+@export var lod3_radius_chunks: int = 22
 ## Shadow casting toggles for LOD1 and LOD2 super-chunks.
 ## Pinned as future user settings.
 @export var lod1_cast_shadows: bool = true
@@ -85,6 +90,7 @@ var _root: Node3D
 var _chunk_nodes: Dictionary = {}
 var _dirty: Dictionary = {}
 var _item_info: Dictionary = {}
+var _item_opaque_cube_flags: PackedByteArray = PackedByteArray()
 var _item_part_cache: Dictionary = {}
 var _oriented_part_cache: Dictionary = {}
 var _box_bounds_cache: Dictionary = {}
@@ -92,6 +98,8 @@ var _box_bounds_cache: Dictionary = {}
 var _item_ao_material_cache: Dictionary = {}
 var _running: bool = false
 var _view_center: Vector2i = Vector2i.ZERO
+var _secondary_centers: Array[Vector2i] = []
+var _secondary_radius: int = 4
 var _collision_nodes: Dictionary = {}
 var _spawn_chunk_built: bool = false
 var _chunk_generation: Dictionary = {}
@@ -108,6 +116,8 @@ var _lod_region_nodes: Dictionary = {}
 var _dirty_lod_regions: Dictionary = {}
 var _lod_region_generation: Dictionary = {}
 var _in_flight_lod_jobs: Dictionary = {}
+var _lod_region_masks: Dictionary = {}
+var _lod_terrain_generator: Resource = null
 var _lod_material: StandardMaterial3D = null
 var _item_lod_colors: Dictionary = {}
 var _item_lod_opaque: Dictionary = {}
@@ -146,9 +156,10 @@ class MeshSurface:
 class ChunkSnapshot:
 	var chunk: Vector2i
 	var cells: Array[Vector3i] = []
-	var item_values: Array[int] = []
-	var orientations: Array[int] = []
-	var color_codes: PackedByteArray = PackedByteArray()
+	var packed_values: Array[int] = []
+	# Each entry is Vector2i(section_y, uniform_packed_value) for uniform
+	# solid opaque sections enclosed on all 6 section sides.
+	var skipped_sections: Array[Vector2i] = []
 
 
 class ChunkBuildJob:
@@ -160,6 +171,7 @@ class ChunkBuildJob:
 	var build_collision: bool = true
 	var has_colored_cells: bool = false
 	var palette_colors: PackedColorArray = PackedColorArray()
+	var item_opaque_cube_flags: PackedByteArray = PackedByteArray()
 	var cell_size: Vector3 = Vector3.ONE
 	var center_offset: Vector3 = Vector3(0.5, 0.5, 0.5)
 	var origin: Vector3i = Vector3i.ZERO
@@ -168,8 +180,14 @@ class ChunkBuildJob:
 	var snap_dims: Vector3i = Vector3i.ZERO
 	var snap_slice: int = 0
 	var snap_items: PackedInt32Array = PackedInt32Array()
+	var snap_opaque: PackedByteArray = PackedByteArray()
 	var snap_orientations: PackedInt32Array = PackedInt32Array()
 	var snap_colors: PackedByteArray = PackedByteArray()
+	var needs_unpack: bool = false
+	var raw_sections: Dictionary = {}
+	var skipped_sections: Array[Vector2i] = []
+	var nb_sections: Array[Dictionary] = []
+	var corner_sections: Array[Dictionary] = []
 	var cells: Array[Vector3i] = []
 	var item_info: Dictionary = {}
 	var oriented_parts: Dictionary = {}
@@ -500,6 +518,9 @@ func queue_all() -> void:
 			if _grid.get_chunk_cell_count(chunk) <= 0 and _desired_lod(chunk) > 0:
 				_mark_lod_band_dirty(chunk)
 
+	if _lod_enabled:
+		_enqueue_direct_lod_regions(true)
+
 
 func _queue_chunk_if_lod_changed(chunk: Vector2i) -> void:
 	var desired: int = _desired_lod(chunk)
@@ -566,7 +587,35 @@ func set_view_center(center: Vector2i, radius: int = -1) -> void:
 				_queue_chunk_if_lod_changed(chunk)
 
 	if _lod_enabled:
+		_enqueue_direct_lod_regions(false)
 		_prune_lod_regions()
+
+
+## Registers secondary full-detail centers (e.g. destination side of a wrap or
+## cube-face seam) so destination chunks mesh and build collision ahead of time.
+func set_secondary_centers(centers: Array[Vector2i], radius: int = 4) -> void:
+	var clamped_r: int = maxi(radius, 0)
+	if centers == _secondary_centers and clamped_r == _secondary_radius:
+		return
+	_secondary_centers = centers.duplicate()
+	_secondary_radius = clamped_r
+	if _grid == null:
+		return
+	for chunk: Vector2i in _grid.get_populated_chunks():
+		if _within_secondary_centers(chunk):
+			_queue_chunk_if_lod_changed(chunk)
+
+
+func _within_secondary_centers(chunk: Vector2i) -> bool:
+	if _secondary_centers.is_empty() or _secondary_radius <= 0:
+		return false
+	var r_sq: int = _secondary_radius * _secondary_radius
+	for sc: Vector2i in _secondary_centers:
+		var dx: int = chunk.x - sc.x
+		var dz: int = chunk.y - sc.y
+		if dx * dx + dz * dz <= r_sq:
+			return true
+	return false
 
 
 func _within_mesh_radius(chunk: Vector2i) -> bool:
@@ -575,7 +624,9 @@ func _within_mesh_radius(chunk: Vector2i) -> bool:
 
 	var dx: int = chunk.x - _view_center.x
 	var dz: int = chunk.y - _view_center.y
-	return dx * dx + dz * dz <= mesh_radius_chunks * mesh_radius_chunks
+	if dx * dx + dz * dz <= mesh_radius_chunks * mesh_radius_chunks:
+		return true
+	return _within_secondary_centers(chunk)
 
 
 func queue_chunk(chunk: Vector2i, include_neighbors: bool = false) -> void:
@@ -618,7 +669,11 @@ func _on_block_removed(cell: Vector3i) -> void:
 
 func _on_chunk_loaded(chunk: Vector2i) -> void:
 	if _within_mesh_radius(chunk):
-		queue_chunk(chunk, true)
+		_mark_dirty(chunk)
+		for offset: Vector2i in NEIGHBOR_CHUNKS:
+			var nb: Vector2i = chunk + offset
+			if _grid.get_chunk_cell_count(nb) > 0:
+				_mark_dirty(nb)
 
 
 func _on_chunk_unloaded(chunk: Vector2i) -> void:
@@ -741,6 +796,18 @@ func _build_item_info() -> void:
 	_item_lod_colors = lod_meta["colors"]
 	_item_lod_opaque = lod_meta["opaque"]
 
+	var max_item_id: int = -1
+	for item_id: int in _item_info:
+		max_item_id = maxi(max_item_id, item_id)
+	_item_opaque_cube_flags = PackedByteArray()
+	if max_item_id >= 0:
+		_item_opaque_cube_flags.resize(max_item_id + 1)
+		_item_opaque_cube_flags.fill(0)
+		for item_id: int in _item_info:
+			var item_entry: Dictionary = _item_info[item_id]
+			if bool(item_entry.get("cube", false)) and bool(item_entry.get("opaque", false)):
+				_item_opaque_cube_flags[item_id] = 1
+
 
 func _fits_subcube(
 	bounds: AABB,
@@ -857,17 +924,55 @@ static func _face_visible_in(
 # Chunk building
 # ---------------------------------------------------------------------------
 
+func _is_opaque_cube_item(item: int) -> bool:
+	return (
+		item >= 0
+		and item < _item_opaque_cube_flags.size()
+		and _item_opaque_cube_flags[item] != 0
+	)
+
+
+func _is_section_enclosed_uniform_opaque(chunk: Vector2i, sy: int) -> bool:
+	if not _is_opaque_cube_item(_grid.get_section_uniform_item(chunk, sy)):
+		return false
+	if not _is_opaque_cube_item(_grid.get_section_uniform_item(chunk, sy - 1)):
+		return false
+	if not _is_opaque_cube_item(_grid.get_section_uniform_item(chunk, sy + 1)):
+		return false
+	if not _is_opaque_cube_item(_grid.get_section_uniform_item(chunk + Vector2i(-1, 0), sy)):
+		return false
+	if not _is_opaque_cube_item(_grid.get_section_uniform_item(chunk + Vector2i(1, 0), sy)):
+		return false
+	if not _is_opaque_cube_item(_grid.get_section_uniform_item(chunk + Vector2i(0, -1), sy)):
+		return false
+	if not _is_opaque_cube_item(_grid.get_section_uniform_item(chunk + Vector2i(0, 1), sy)):
+		return false
+	return true
+
+
 func _create_chunk_snapshot(chunk: Vector2i) -> ChunkSnapshot:
 	var snapshot := ChunkSnapshot.new()
 	snapshot.chunk = chunk
 
-	_grid.get_chunk_cells_and_items(chunk, snapshot.cells, snapshot.item_values)
-	snapshot.orientations.resize(snapshot.cells.size())
-	snapshot.color_codes.resize(snapshot.cells.size())
-	for index in snapshot.cells.size():
-		var c: Vector3i = snapshot.cells[index]
-		snapshot.orientations[index] = _grid.get_block_orientation(c)
-		snapshot.color_codes[index] = _grid.get_block_color_code(c)
+	var section_ys: PackedInt32Array = _grid.get_chunk_section_ys(chunk)
+	if section_ys.size() >= 3:
+		for sy: int in section_ys:
+			if _is_section_enclosed_uniform_opaque(chunk, sy):
+				var uniform_item: int = _grid.get_section_uniform_item(chunk, sy)
+				snapshot.skipped_sections.append(Vector2i(sy, uniform_item))
+			else:
+				_grid.get_section_cells_and_values(
+					chunk,
+					sy,
+					snapshot.cells,
+					snapshot.packed_values
+				)
+	else:
+		_grid.get_chunk_cells_and_values(
+			chunk,
+			snapshot.cells,
+			snapshot.packed_values
+		)
 
 	return snapshot
 
@@ -948,6 +1053,9 @@ func _desired_lod(chunk: Vector2i) -> int:
 	if not _lod_enabled:
 		return 0
 
+	if _within_secondary_centers(chunk):
+		return 0
+
 	var dx: int = chunk.x - _view_center.x
 	var dz: int = chunk.y - _view_center.y
 	var distance_sq: int = dx * dx + dz * dz
@@ -958,7 +1066,13 @@ func _desired_lod(chunk: Vector2i) -> int:
 	if distance_sq <= lod1_radius_chunks * lod1_radius_chunks:
 		return 1
 
-	return 2
+	if distance_sq <= lod2_radius_chunks * lod2_radius_chunks or _lod_terrain_generator == null:
+		return 2
+
+	if distance_sq <= lod3_radius_chunks * lod3_radius_chunks:
+		return 3
+
+	return 4
 
 
 func _rebuild_chunk(chunk: Vector2i) -> void:
@@ -983,26 +1097,13 @@ func _rebuild_chunk(chunk: Vector2i) -> void:
 	_commit_job_result(job)
 
 
-## Captures a thread-safe snapshot of one chunk and pre-populates all item,
-## orientation, box-bounds, CTM, and material caches on the main thread.
+## Captures an immutable section-level snapshot of one chunk and pre-populates
+## all item, orientation, box-bounds, CTM, and material caches on the main
+## thread in O(palette) time; cell unpacking runs off-thread in `_execute_job`.
 func _prepare_chunk_job(chunk: Vector2i, generation: int) -> ChunkBuildJob:
-	var snapshot: ChunkSnapshot = _create_chunk_snapshot(chunk)
-	if snapshot.cells.is_empty():
+	var section_ys: PackedInt32Array = _grid.get_chunk_section_ys(chunk)
+	if section_ys.is_empty():
 		return null
-
-	var y_min: int = 1 << 30
-	var y_max: int = -(1 << 30)
-	for cell: Vector3i in snapshot.cells:
-		y_min = mini(y_min, cell.y)
-		y_max = maxi(y_max, cell.y)
-
-	var origin_xz: Vector2i = NavGridMap.chunk_origin(chunk)
-	var origin := Vector3i(origin_xz.x, y_min, origin_xz.y)
-	var dims := Vector3i(
-		NavGridMap.CHUNK_SIZE,
-		y_max - y_min + 1,
-		NavGridMap.CHUNK_SIZE
-	)
 
 	var dx: int = chunk.x - _view_center.x
 	var dz: int = chunk.y - _view_center.y
@@ -1016,72 +1117,77 @@ func _prepare_chunk_job(chunk: Vector2i, generation: int) -> ChunkBuildJob:
 	job.build_collision = build_collision
 	job.cell_size = _grid.cell_size
 	job.center_offset = _grid.map_to_local(Vector3i.ZERO) - _cell_min_corner(Vector3i.ZERO)
-	job.origin = origin
-	job.dims = dims
-	job.cells = snapshot.cells
 	job.item_info = _item_info
+	job.item_opaque_cube_flags = _item_opaque_cube_flags
+	job.palette_colors = PackedColorArray(ColorPaletteDBScript.colors())
+	job.needs_unpack = true
 
 	if job.debug_colors:
 		job.debug_material = _get_debug_material()
 
-	job.snap_origin = origin - Vector3i.ONE
-	job.snap_dims = dims + Vector3i(2, 2, 2)
-	job.snap_slice = job.snap_dims.x * job.snap_dims.z
-	var total: int = job.snap_dims.x * job.snap_dims.y * job.snap_dims.z
-	job.snap_items.resize(total)
-	job.snap_items.fill(-1)
-	job.snap_orientations.resize(total)
-	job.snap_orientations.fill(0)
-	job.snap_colors.resize(total)
-	job.snap_colors.fill(0)
-	job.palette_colors = PackedColorArray(ColorPaletteDBScript.colors())
+	var check_enclosed: bool = section_ys.size() >= 3
+	var interior_seen: Dictionary = {}
+	for sy: int in section_ys:
+		if check_enclosed and _is_section_enclosed_uniform_opaque(chunk, sy):
+			job.skipped_sections.append(
+				Vector2i(sy, _grid.get_section_uniform_item(chunk, sy))
+			)
+		else:
+			var cloned = _grid.clone_chunk_section(chunk, sy)
+			if cloned != null:
+				job.raw_sections[sy] = cloned
+				cloned.collect_distinct_values(interior_seen)
 
-	for index in snapshot.cells.size():
-		var color_code: int = snapshot.color_codes[index]
-		if color_code > 0:
+	if job.raw_sections.is_empty():
+		return null
+
+	var border_seen: Dictionary = {}
+	var nb_offsets: Array[Vector2i] = [
+		Vector2i(-1, 0),
+		Vector2i(1, 0),
+		Vector2i(0, -1),
+		Vector2i(0, 1),
+	]
+	for off: Vector2i in nb_offsets:
+		var cloned_nb: Dictionary = _grid.clone_chunk_sections(chunk + off)
+		job.nb_sections.append(cloned_nb)
+		for sy: int in cloned_nb:
+			cloned_nb[sy].collect_distinct_values(border_seen)
+
+	var corner_offsets: Array[Vector2i] = [
+		Vector2i(-1, -1),
+		Vector2i(1, -1),
+		Vector2i(-1, 1),
+		Vector2i(1, 1),
+	]
+	for off: Vector2i in corner_offsets:
+		var cloned_c: Dictionary = _grid.clone_chunk_sections(chunk + off)
+		job.corner_sections.append(cloned_c)
+		for sy: int in cloned_c:
+			cloned_c[sy].collect_distinct_values(border_seen)
+
+	for raw_val: Variant in interior_seen:
+		if VoxelSectionStoreScript.unpack_color_code(int(raw_val)) > 0:
 			job.has_colored_cells = true
 			break
 
-	for index in snapshot.cells.size():
-		var cell: Vector3i = snapshot.cells[index]
-		var item: int = snapshot.item_values[index]
-		var orientation: int = snapshot.orientations[index]
-		var color_code: int = snapshot.color_codes[index]
-		var lx: int = cell.x - job.snap_origin.x
-		var ly: int = cell.y - job.snap_origin.y
-		var lz: int = cell.z - job.snap_origin.z
-		var snap_idx: int = lx + lz * job.snap_dims.x + ly * job.snap_slice
-		job.snap_items[snap_idx] = item
-		job.snap_orientations[snap_idx] = orientation
-		job.snap_colors[snap_idx] = color_code
-		_cache_job_item(job, item, orientation, true)
+	for raw_val: Variant in interior_seen:
+		var packed: int = int(raw_val)
+		_cache_job_item(
+			job,
+			VoxelSectionStoreScript.unpack_item(packed),
+			VoxelSectionStoreScript.unpack_orientation(packed),
+			true
+		)
 
-	var end_x: int = origin.x + dims.x
-	var end_z: int = origin.z + dims.z
-	for x: int in job.snap_dims.x:
-		var world_x: int = job.snap_origin.x + x
-		var border_x: bool = world_x < origin.x or world_x >= end_x
-		for z: int in job.snap_dims.z:
-			var world_z: int = job.snap_origin.z + z
-			var border_z: bool = world_z < origin.z or world_z >= end_z
-			if not border_x and not border_z:
-				continue
-
-			var column: int = x + z * job.snap_dims.x
-			for y: int in job.snap_dims.y:
-				var world_y: int = job.snap_origin.y + y
-				var pos := Vector3i(world_x, world_y, world_z)
-				var item: int = _grid.get_block_item(pos)
-				if item != -1:
-					var snap_idx: int = column + y * job.snap_slice
-					job.snap_items[snap_idx] = item
-					var info: Dictionary = _item_info.get(item, {})
-					var orient := 0
-					if bool(info.get("box", false)):
-						orient = _grid.get_block_orientation(pos)
-						job.snap_orientations[snap_idx] = orient
-					job.snap_colors[snap_idx] = _grid.get_block_color_code(pos)
-					_cache_job_item(job, item, orient, false)
+	for raw_val: Variant in border_seen:
+		var packed: int = int(raw_val)
+		_cache_job_item(
+			job,
+			VoxelSectionStoreScript.unpack_item(packed),
+			VoxelSectionStoreScript.unpack_orientation(packed),
+			false
+		)
 
 	return job
 
@@ -1191,9 +1297,187 @@ static func _job_surface(
 	return surface
 
 
+## Unpacks cloned section snapshots into flat `snap_*` arrays on a worker thread
+## so the main thread never loops over thousands of cells during `_prepare_chunk_job`.
+static func _unpack_job_sections(job: ChunkBuildJob) -> void:
+	job.needs_unpack = false
+	var cells: Array[Vector3i] = []
+	var packed_values: Array = []
+	var base_x: int = job.chunk.x * NavGridMap.CHUNK_SIZE
+	var base_z: int = job.chunk.y * NavGridMap.CHUNK_SIZE
+
+	for sy: int in job.raw_sections:
+		job.raw_sections[sy].append_cells_and_values(
+			cells, packed_values, base_x, sy * NavGridMap.CHUNK_SIZE, base_z
+		)
+
+	if cells.is_empty():
+		job.raw_sections.clear()
+		job.nb_sections.clear()
+		job.corner_sections.clear()
+		return
+
+	var y_min: int = 1 << 30
+	var y_max: int = -(1 << 30)
+	for cell: Vector3i in cells:
+		y_min = mini(y_min, cell.y)
+		y_max = maxi(y_max, cell.y)
+
+	var origin := Vector3i(base_x, y_min, base_z)
+	var dims := Vector3i(
+		NavGridMap.CHUNK_SIZE,
+		y_max - y_min + 1,
+		NavGridMap.CHUNK_SIZE
+	)
+	job.origin = origin
+	job.dims = dims
+	job.cells = cells
+	job.snap_origin = origin - Vector3i.ONE
+	job.snap_dims = dims + Vector3i(2, 2, 2)
+	job.snap_slice = job.snap_dims.x * job.snap_dims.z
+	var total: int = job.snap_dims.x * job.snap_dims.y * job.snap_dims.z
+	job.snap_items.resize(total)
+	job.snap_items.fill(-1)
+	job.snap_opaque.resize(total)
+	job.snap_opaque.fill(0)
+	job.snap_orientations.resize(total)
+	job.snap_orientations.fill(0)
+	job.snap_colors.resize(total)
+	job.snap_colors.fill(0)
+
+	var opaque_flags: PackedByteArray = job.item_opaque_cube_flags
+	var opaque_count: int = opaque_flags.size()
+	var snap_ox: int = job.snap_origin.x
+	var snap_oy: int = job.snap_origin.y
+	var snap_oz: int = job.snap_origin.z
+	var snap_dx: int = job.snap_dims.x
+	var snap_slice: int = job.snap_slice
+
+	for i in cells.size():
+		var cell: Vector3i = cells[i]
+		var packed: int = int(packed_values[i])
+		var item: int = (packed >> 8) & 0xFFFF
+		var orient: int = packed & 0xFF
+		var color_code: int = (packed >> 24) & 0x7F
+		var sidx: int = (
+			(cell.x - snap_ox)
+			+ (cell.z - snap_oz) * snap_dx
+			+ (cell.y - snap_oy) * snap_slice
+		)
+		job.snap_items[sidx] = item
+		if item >= 0 and item < opaque_count and opaque_flags[item] != 0:
+			job.snap_opaque[sidx] = 1
+		job.snap_orientations[sidx] = orient
+		job.snap_colors[sidx] = color_code
+
+	for skipped: Vector2i in job.skipped_sections:
+		var sy: int = skipped.x
+		var uniform_item: int = skipped.y
+		var cap_ys: Array[int] = [sy * 16, sy * 16 + 15]
+		for cap_y: int in cap_ys:
+			var ly: int = cap_y - snap_oy
+			if ly < 0 or ly >= job.snap_dims.y:
+				continue
+			var y_base: int = ly * snap_slice
+			for lz_off: int in range(1, NavGridMap.CHUNK_SIZE + 1):
+				var row_base: int = lz_off * snap_dx + y_base
+				for lx_off: int in range(1, NavGridMap.CHUNK_SIZE + 1):
+					var sidx: int = lx_off + row_base
+					job.snap_items[sidx] = uniform_item
+					job.snap_opaque[sidx] = 1
+
+	var strip_specs: Array = [
+		[0, true, NavGridMap.CHUNK_SIZE - 1, 0],
+		[1, true, 0, job.snap_dims.x - 1],
+		[2, false, NavGridMap.CHUNK_SIZE - 1, 0],
+		[3, false, 0, job.snap_dims.z - 1],
+	]
+	for spec: Array in strip_specs:
+		var nb_idx: int = int(spec[0])
+		if nb_idx >= job.nb_sections.size():
+			continue
+		var nb_secs: Dictionary = job.nb_sections[nb_idx]
+		if nb_secs.is_empty():
+			continue
+		var axis_x: bool = spec[1]
+		var fixed_coord: int = int(spec[2])
+		var snap_fixed: int = int(spec[3])
+		var strip_y: Array = []
+		var strip_other: Array = []
+		var strip_vals: Array = []
+		for sy: int in nb_secs:
+			nb_secs[sy].append_border_strip(
+				axis_x, fixed_coord, strip_y, strip_other, strip_vals, sy * 16
+			)
+		for i in strip_y.size():
+			var ly: int = int(strip_y[i]) - snap_oy
+			if ly < 0 or ly >= job.snap_dims.y:
+				continue
+			var other_snap: int = int(strip_other[i]) + 1
+			var packed: int = int(strip_vals[i])
+			var item: int = (packed >> 8) & 0xFFFF
+			var slx: int = snap_fixed if axis_x else other_snap
+			var slz: int = other_snap if axis_x else snap_fixed
+			var sidx: int = slx + slz * snap_dx + ly * snap_slice
+			job.snap_items[sidx] = item
+			if item >= 0 and item < opaque_count and opaque_flags[item] != 0:
+				job.snap_opaque[sidx] = 1
+			var info: Dictionary = job.item_info.get(item, {})
+			if bool(info.get("box", false)):
+				job.snap_orientations[sidx] = packed & 0xFF
+			job.snap_colors[sidx] = (packed >> 24) & 0x7F
+
+	var corner_specs: Array = [
+		[0, 0, 0, 15, 15],
+		[1, job.snap_dims.x - 1, 0, 0, 15],
+		[2, 0, job.snap_dims.z - 1, 15, 0],
+		[3, job.snap_dims.x - 1, job.snap_dims.z - 1, 0, 0],
+	]
+	for spec: Array in corner_specs:
+		var c_idx: int = int(spec[0])
+		if c_idx >= job.corner_sections.size():
+			continue
+		var c_secs: Dictionary = job.corner_sections[c_idx]
+		if c_secs.is_empty():
+			continue
+		var slx: int = int(spec[1])
+		var slz: int = int(spec[2])
+		var local_xz: int = int(spec[3]) + (int(spec[4]) << 4)
+		var col: int = slx + slz * snap_dx
+		for sy: int in c_secs:
+			var sec_base_y: int = sy * 16
+			if sec_base_y + 15 < snap_oy or sec_base_y >= snap_oy + job.snap_dims.y:
+				continue
+			var sec = c_secs[sy]
+			var ly_start: int = maxi(0, snap_oy - sec_base_y)
+			var ly_end: int = mini(15, snap_oy + job.snap_dims.y - 1 - sec_base_y)
+			for local_y in range(ly_start, ly_end + 1):
+				var packed: int = sec.get_value(local_xz + (local_y << 8))
+				if packed < 0:
+					continue
+				var item: int = (packed >> 8) & 0xFFFF
+				var snap_y: int = sec_base_y + local_y - snap_oy
+				var sidx: int = col + snap_y * snap_slice
+				job.snap_items[sidx] = item
+				if item >= 0 and item < opaque_count and opaque_flags[item] != 0:
+					job.snap_opaque[sidx] = 1
+				var info: Dictionary = job.item_info.get(item, {})
+				if bool(info.get("box", false)):
+					job.snap_orientations[sidx] = packed & 0xFF
+				job.snap_colors[sidx] = (packed >> 24) & 0x7F
+
+	job.raw_sections.clear()
+	job.nb_sections.clear()
+	job.corner_sections.clear()
+
+
 ## Pure CPU chunk build. Safe to run on WorkerThreadPool: reads only immutable
 ## job snapshots/caches and writes only into `job.surfaces` / `job.collision_surface`.
 static func _execute_job(job: ChunkBuildJob) -> void:
+	if job.needs_unpack:
+		_unpack_job_sections(job)
+	if job.cells.is_empty():
+		return
 	var cube_masks: Dictionary = {}
 	var box_masks: Dictionary = {}
 	var ctm_cube_masks: Dictionary = {}
@@ -1203,6 +1487,15 @@ static func _execute_job(job: ChunkBuildJob) -> void:
 	var separate_collision: bool = (
 		job.build_collision and job.baked_ao and not job.suppress_ao
 	)
+	var neighbor_offsets := PackedInt32Array([
+		-1,
+		1,
+		-job.snap_slice,
+		job.snap_slice,
+		-job.snap_dims.x,
+		job.snap_dims.x,
+	])
+	var has_snap_opaque: bool = job.snap_opaque.size() == job.snap_items.size()
 
 	for cell: Vector3i in job.cells:
 		var idx: int = _job_snap_index(job, cell)
@@ -1250,10 +1543,20 @@ static func _execute_job(job: ChunkBuildJob) -> void:
 
 		if bool(info.get("cube", false)):
 			for direction_id: int in 6:
-				var neighbor_item: int = _job_snap_item(
-					job, cell + FACE_NORMALS[direction_id]
-				)
-				if not _face_visible_in(job.item_info, item, neighbor_item):
+				var nidx: int = idx + neighbor_offsets[direction_id]
+				if has_snap_opaque:
+					if job.snap_opaque[nidx] != 0:
+						continue
+					var neighbor_item: int = job.snap_items[nidx]
+					if neighbor_item != -1:
+						var ninfo: Dictionary = job.item_info.get(neighbor_item, {})
+						if (
+							not ninfo.is_empty()
+							and bool(ninfo["cube"])
+							and neighbor_item == item
+						):
+							continue
+				elif not _face_visible_in(job.item_info, item, job.snap_items[nidx]):
 					continue
 				_put_cube_mask(
 					cube_masks,
@@ -2748,11 +3051,151 @@ func _commit_chunk(
 
 
 # ---------------------------------------------------------------------------
-# Voxy-style 3D cubic super-chunk LODs (LOD1 2x2x2, LOD2 4x4x4)
+# Voxy-style 3D cubic super-chunk LODs (LOD1 2x2x2 .. LOD4 16x16x16)
 # ---------------------------------------------------------------------------
 
 static func _lod_region_span(lod: int) -> int:
-	return 2 if lod == 1 else 4
+	match lod:
+		1:
+			return 2
+		2:
+			return 4
+		3:
+			return 8
+		4:
+			return 16
+		_:
+			return 4
+
+
+static func _lod_region_step(lod: int) -> int:
+	match lod:
+		1:
+			return 2
+		2:
+			return 4
+		3:
+			return 8
+		4:
+			return 16
+		_:
+			return 4
+
+
+func set_lod_terrain_generator(generator: Resource) -> void:
+	if _lod_terrain_generator == generator:
+		return
+	_lod_terrain_generator = generator
+	for region_key: Vector3i in _lod_region_nodes.keys():
+		if region_key.x >= 3:
+			_remove_lod_region_node(region_key)
+	for region_key: Vector3i in _dirty_lod_regions.keys():
+		if region_key.x >= 3:
+			_dirty_lod_regions.erase(region_key)
+	_lod_region_masks.clear()
+	if _running and _lod_enabled:
+		queue_all()
+
+
+func _compute_direct_lod_mask(region_key: Vector3i) -> PackedByteArray:
+	if not _lod_enabled or _lod_terrain_generator == null:
+		return PackedByteArray()
+	var lod: int = region_key.x
+	if lod < 3:
+		return PackedByteArray()
+	var span: int = _lod_region_span(lod)
+	var step: int = _lod_region_step(lod)
+	var coarse_per_chunk: int = maxi(1, NavGridMap.CHUNK_SIZE / step)
+	var interior_xz: int = span * coarse_per_chunk
+	var mask := PackedByteArray()
+	mask.resize(interior_xz * interior_xz)
+	mask.fill(0)
+	var has_bounds: bool = _lod_terrain_generator.has_method("covers_chunk")
+	var any_active: bool = false
+
+	for dx: int in span:
+		for dz: int in span:
+			var chunk := Vector2i(region_key.y * span + dx, region_key.z * span + dz)
+			if not _within_mesh_radius(chunk) or _desired_lod(chunk) != lod:
+				continue
+			if has_bounds and not _lod_terrain_generator.covers_chunk(chunk):
+				continue
+			any_active = true
+			for ox: int in coarse_per_chunk:
+				for oz: int in coarse_per_chunk:
+					var mx: int = dx * coarse_per_chunk + ox
+					var mz: int = dz * coarse_per_chunk + oz
+					mask[mx + mz * interior_xz] = 1
+
+	return mask if any_active else PackedByteArray()
+
+
+func _enqueue_direct_lod_regions(force_all: bool) -> void:
+	if (
+		not _lod_enabled
+		or _lod_terrain_generator == null
+		or mesh_radius_chunks <= lod2_radius_chunks
+	):
+		return
+
+	var has_lod3: bool = lod3_radius_chunks > lod2_radius_chunks
+	var has_lod4: bool = mesh_radius_chunks > lod3_radius_chunks
+	var max_r_sq: int = mesh_radius_chunks * mesh_radius_chunks
+
+	for lod: int in [3, 4]:
+		if lod == 3 and not has_lod3:
+			continue
+		if lod == 4 and not has_lod4:
+			continue
+		var span: int = _lod_region_span(lod)
+		var inner_r: int = lod2_radius_chunks if lod == 3 else lod3_radius_chunks
+		var inner_r_sq: int = inner_r * inner_r
+		var rx_min: int = floori(float(_view_center.x - mesh_radius_chunks) / float(span))
+		var rx_max: int = floori(float(_view_center.x + mesh_radius_chunks) / float(span))
+		var rz_min: int = floori(float(_view_center.y - mesh_radius_chunks) / float(span))
+		var rz_max: int = floori(float(_view_center.y + mesh_radius_chunks) / float(span))
+
+		for rx in range(rx_min, rx_max + 1):
+			var min_cx: int = rx * span
+			var max_cx: int = min_cx + span - 1
+			var near_dx: int = clampi(_view_center.x, min_cx, max_cx) - _view_center.x
+			var far_dx: int = maxi(absi(min_cx - _view_center.x), absi(max_cx - _view_center.x))
+
+			for rz in range(rz_min, rz_max + 1):
+				var min_cz: int = rz * span
+				var max_cz: int = min_cz + span - 1
+				var near_dz: int = clampi(_view_center.y, min_cz, max_cz) - _view_center.y
+				if near_dx * near_dx + near_dz * near_dz > max_r_sq:
+					continue
+				var far_dz: int = maxi(absi(min_cz - _view_center.y), absi(max_cz - _view_center.y))
+				if far_dx * far_dx + far_dz * far_dz <= inner_r_sq:
+					continue
+
+				var region_key := Vector3i(lod, rx, rz)
+				var built_or_queued: bool = (
+					_lod_region_nodes.has(region_key)
+					or _dirty_lod_regions.has(region_key)
+					or _in_flight_lod_jobs.has(region_key)
+				)
+				var fully_inside_band: bool = (
+					near_dx * near_dx + near_dz * near_dz > inner_r_sq
+					and far_dx * far_dx + far_dz * far_dz <= max_r_sq
+				)
+				if not force_all and built_or_queued and fully_inside_band:
+					continue
+
+				var mask: PackedByteArray = _compute_direct_lod_mask(region_key)
+				if mask.is_empty():
+					if _lod_region_nodes.has(region_key):
+						_remove_lod_region_node(region_key)
+					continue
+
+				if force_all:
+					_mark_lod_region_dirty(region_key)
+					continue
+
+				if not built_or_queued or _lod_region_masks.get(region_key) != mask:
+					_mark_lod_region_dirty(region_key)
 
 
 static func _chunk_to_lod_region(chunk: Vector2i, lod: int) -> Vector3i:
@@ -2827,12 +3270,16 @@ func _ensure_chunk_mip(chunk: Vector2i, lod: int) -> Dictionary:
 			return cached1 as Dictionary
 		if _grid.get_chunk_cell_count(chunk) > 0:
 			var cells: Array = []
+			var values: Array = []
+			_grid.get_chunk_cells_and_values(chunk, cells, values)
 			var items: Array = []
-			_grid.get_chunk_cells_and_items(chunk, cells, items)
+			items.resize(cells.size())
 			var color_codes := PackedByteArray()
 			color_codes.resize(cells.size())
 			for idx in cells.size():
-				color_codes[idx] = _grid.get_block_color_code(cells[idx])
+				var packed: int = int(values[idx])
+				items[idx] = VoxelSectionStoreScript.unpack_item(packed)
+				color_codes[idx] = VoxelSectionStoreScript.unpack_color_code(packed)
 			var mip1: Dictionary = VoxelLodBuilderScript.downsample_chunk_lod1(
 				cells, items, _item_lod_opaque, color_codes
 			)
@@ -2879,12 +3326,13 @@ func _process_lod_regions(lod_start: int) -> void:
 				WorkerThreadPool.wait_for_task_completion(task_id)
 			_in_flight_lod_jobs.erase(region_key)
 
-			if (
-				_lod_enabled
-				and job != null
-				and job.generation == int(_lod_region_generation.get(region_key, 0))
-			):
-				_commit_lod_region_job(job)
+			if _lod_enabled and job != null:
+				var current_gen: int = int(_lod_region_generation.get(region_key, 0))
+				if (
+					job.generation == current_gen
+					or (not _lod_region_nodes.has(region_key) and not job.out_vertices.is_empty())
+				):
+					_commit_lod_region_job(job)
 
 			if Time.get_ticks_usec() - lod_start >= lod_build_budget_usec:
 				return
@@ -2959,15 +3407,35 @@ func _prepare_lod_region_job(
 		return null
 
 	var lod: int = region_key.x
-	var step: int = 2 if lod == 1 else 4
+	var step: int = _lod_region_step(lod)
 	var span: int = _lod_region_span(lod)
-	var coarse_per_chunk: int = NavGridMap.CHUNK_SIZE / step
-	var interior_xz: int = span * coarse_per_chunk
+	if lod >= 3:
+		if _lod_terrain_generator == null:
+			_lod_region_masks.erase(region_key)
+			return null
+		var mask: PackedByteArray = _compute_direct_lod_mask(region_key)
+		if mask.is_empty():
+			_lod_region_masks.erase(region_key)
+			return null
+		_lod_region_masks[region_key] = mask
+		if _lod_terrain_generator.has_method("prepare_for_threads"):
+			_lod_terrain_generator.prepare_for_threads()
+		var direct_job := VoxelLodBuilderScript.LodRegionJob.new()
+		direct_job.region_key = region_key
+		direct_job.lod = lod
+		direct_job.step = step
+		direct_job.span_chunks = span
+		direct_job.generation = gen
+		direct_job.cell_size = _grid.cell_size
+		direct_job.direct_generator = _lod_terrain_generator
+		direct_job.region_origin_chunk = Vector2i(region_key.y * span, region_key.z * span)
+		direct_job.active_mask = mask
+		direct_job.item_colors = _item_lod_colors
+		direct_job.item_opaque = _item_lod_opaque
+		direct_job.palette_colors = PackedColorArray(ColorPaletteDBScript.colors())
+		return direct_job
 
-	var active_mips: Array[Dictionary] = []
-	var y_min: int = 1 << 30
-	var y_max: int = -(1 << 30)
-
+	var lod_chunks: Array[Vector2i] = []
 	for dx: int in span:
 		for dz: int in span:
 			var chunk := Vector2i(region_key.y * span + dx, region_key.z * span + dz)
@@ -2975,84 +3443,23 @@ func _prepare_lod_region_job(
 				continue
 			if not _has_chunk_for_lod(chunk):
 				continue
-			var mip: Dictionary = _ensure_chunk_mip(chunk, lod)
-			if mip.is_empty():
-				continue
 			_chunk_lod[chunk] = lod
-			active_mips.append(mip)
-			for cpos: Vector3i in mip:
-				y_min = mini(y_min, cpos.y)
-				y_max = maxi(y_max, cpos.y)
+			lod_chunks.append(chunk)
 
-	if active_mips.is_empty() or y_min > y_max:
+	if lod_chunks.is_empty():
 		return null
 
-	var origin := Vector3i(
-		region_key.y * interior_xz,
-		y_min,
-		region_key.z * interior_xz
-	)
-	var dims := Vector3i(interior_xz, y_max - y_min + 1, interior_xz)
-	var snap_origin: Vector3i = origin - Vector3i.ONE
-	var snap_dims: Vector3i = dims + Vector3i(2, 2, 2)
-	var snap_slice: int = snap_dims.x * snap_dims.z
-	var total: int = snap_dims.x * snap_dims.y * snap_dims.z
+	var needed_chunks: Dictionary = {}
+	for c: Vector2i in lod_chunks:
+		needed_chunks[c] = true
 
-	var snap_items := PackedInt32Array()
-	snap_items.resize(total)
-	snap_items.fill(-1)
-
-	for mip: Dictionary in active_mips:
-		for cpos: Vector3i in mip:
-			var lx: int = cpos.x - snap_origin.x
-			var ly: int = cpos.y - snap_origin.y
-			var lz: int = cpos.z - snap_origin.z
-			snap_items[lx + lz * snap_dims.x + ly * snap_slice] = int(mip[cpos])
-
-	# Stamp 1-coarse-voxel orthogonal X/Z borders from neighboring chunks so
-	# super-chunk seams cull shared internal walls cleanly.
-	var border_cache: Dictionary = {}
-	var end_x: int = origin.x + dims.x
-	var end_z: int = origin.z + dims.z
-	var x_borders: Array = [
-		[origin.x - 1, 0],
-		[end_x, snap_dims.x - 1],
-	]
-	for xb: Array in x_borders:
-		var bx: int = int(xb[0])
-		var slx: int = int(xb[1])
-		var ncx: int = floori(float(bx) / float(coarse_per_chunk))
-		for cz_off: int in span:
-			var ncz: int = region_key.z * span + cz_off
-			var nc := Vector2i(ncx, ncz)
-			var n_mip: Dictionary = _cached_neighbor_mip(nc, lod, border_cache)
-			for cpos: Vector3i in n_mip:
-				if cpos.x != bx:
-					continue
-				var ly: int = cpos.y - snap_origin.y
-				var lz: int = cpos.z - snap_origin.z
-				if ly > 0 and ly < snap_dims.y - 1 and lz > 0 and lz < snap_dims.z - 1:
-					snap_items[slx + lz * snap_dims.x + ly * snap_slice] = int(n_mip[cpos])
-
-	var z_borders: Array = [
-		[origin.z - 1, 0],
-		[end_z, snap_dims.z - 1],
-	]
-	for zb: Array in z_borders:
-		var bz: int = int(zb[0])
-		var slz: int = int(zb[1])
-		var ncz: int = floori(float(bz) / float(coarse_per_chunk))
-		for cx_off: int in span:
-			var ncx: int = region_key.y * span + cx_off
-			var nc := Vector2i(ncx, ncz)
-			var n_mip: Dictionary = _cached_neighbor_mip(nc, lod, border_cache)
-			for cpos: Vector3i in n_mip:
-				if cpos.z != bz:
-					continue
-				var ly: int = cpos.y - snap_origin.y
-				var lx: int = cpos.x - snap_origin.x
-				if ly > 0 and ly < snap_dims.y - 1 and lx > 0 and lx < snap_dims.x - 1:
-					snap_items[lx + slz * snap_dims.x + ly * snap_slice] = int(n_mip[cpos])
+	var base_cx: int = region_key.y * span
+	var base_cz: int = region_key.z * span
+	for off: int in span:
+		needed_chunks[Vector2i(base_cx - 1, base_cz + off)] = true
+		needed_chunks[Vector2i(base_cx + span, base_cz + off)] = true
+		needed_chunks[Vector2i(base_cx + off, base_cz - 1)] = true
+		needed_chunks[Vector2i(base_cx + off, base_cz + span)] = true
 
 	var job := VoxelLodBuilderScript.LodRegionJob.new()
 	job.region_key = region_key
@@ -3061,15 +3468,22 @@ func _prepare_lod_region_job(
 	job.span_chunks = span
 	job.generation = gen
 	job.cell_size = _grid.cell_size
-	job.origin = origin
-	job.dims = dims
-	job.snap_origin = snap_origin
-	job.snap_dims = snap_dims
-	job.snap_slice = snap_slice
-	job.snap_items = snap_items
+	job.lod_chunks = lod_chunks
+	job.lod_cache = _lod_cache
 	job.item_colors = _item_lod_colors
 	job.item_opaque = _item_lod_opaque
 	job.palette_colors = PackedColorArray(ColorPaletteDBScript.colors())
+
+	for c: Vector2i in needed_chunks:
+		if lod == 1 and _chunk_mip1.has(c):
+			job.precomputed_mips[c] = _chunk_mip1[c]
+		elif lod == 2 and _chunk_mip2.has(c):
+			job.precomputed_mips[c] = _chunk_mip2[c]
+		elif _grid.get_chunk_cell_count(c) > 0:
+			job.raw_chunk_sections[c] = _grid.clone_chunk_sections(c)
+		elif _cached_lod_chunks.has(c):
+			job.cached_lod_chunks[c] = true
+
 	return job
 
 
@@ -3089,6 +3503,13 @@ func _cached_neighbor_mip(
 
 
 func _commit_lod_region_job(job: VoxelLodBuilderScript.LodRegionJob) -> void:
+	for c: Vector2i in job.out_computed_mips1:
+		if not _chunk_mip1.has(c):
+			_chunk_mip1[c] = job.out_computed_mips1[c]
+	for c: Vector2i in job.out_computed_mips2:
+		if not _chunk_mip2.has(c):
+			_chunk_mip2[c] = job.out_computed_mips2[c]
+
 	if job.out_vertices.is_empty():
 		_remove_lod_region_node(job.region_key)
 		return
@@ -3106,7 +3527,10 @@ func _commit_lod_region_job(job: VoxelLodBuilderScript.LodRegionJob) -> void:
 		_root.add_child(node)
 		_lod_region_nodes[job.region_key] = node
 
-	var cast: bool = lod1_cast_shadows if job.lod == 1 else lod2_cast_shadows
+	var cast: bool = (
+		lod1_cast_shadows if job.lod == 1
+		else (lod2_cast_shadows if job.lod == 2 else false)
+	)
 	node.cast_shadow = (
 		GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		if cast
@@ -3134,6 +3558,7 @@ func _remove_lod_region_node(region_key: Vector3i) -> void:
 	var gen: int = int(_lod_region_generation.get(region_key, 0)) + 1
 	_lod_region_generation[region_key] = gen
 	_dirty_lod_regions.erase(region_key)
+	_lod_region_masks.erase(region_key)
 
 	var node: MeshInstance3D = _lod_region_nodes.get(region_key)
 	if node != null and is_instance_valid(node):
@@ -3142,9 +3567,32 @@ func _remove_lod_region_node(region_key: Vector3i) -> void:
 
 
 func _prune_lod_regions() -> void:
+	var max_r_sq: int = mesh_radius_chunks * mesh_radius_chunks
 	for region_key: Vector3i in _lod_region_nodes.keys():
 		var lod: int = region_key.x
 		var span: int = _lod_region_span(lod)
+		if lod >= 3:
+			if not _lod_enabled or _lod_terrain_generator == null:
+				_remove_lod_region_node(region_key)
+				continue
+			var min_cx: int = region_key.y * span
+			var max_cx: int = min_cx + span - 1
+			var min_cz: int = region_key.z * span
+			var max_cz: int = min_cz + span - 1
+			var near_dx: int = clampi(_view_center.x, min_cx, max_cx) - _view_center.x
+			var near_dz: int = clampi(_view_center.y, min_cz, max_cz) - _view_center.y
+			var far_dx: int = maxi(absi(min_cx - _view_center.x), absi(max_cx - _view_center.x))
+			var far_dz: int = maxi(absi(min_cz - _view_center.y), absi(max_cz - _view_center.y))
+			var inner_r: int = lod2_radius_chunks if lod == 3 else lod3_radius_chunks
+			var inner_r_sq: int = inner_r * inner_r
+			if near_dx * near_dx + near_dz * near_dz > max_r_sq or far_dx * far_dx + far_dz * far_dz <= inner_r_sq:
+				_remove_lod_region_node(region_key)
+				continue
+			if near_dx * near_dx + near_dz * near_dz > inner_r_sq and far_dx * far_dx + far_dz * far_dz <= max_r_sq:
+				continue
+			if _compute_direct_lod_mask(region_key).is_empty():
+				_remove_lod_region_node(region_key)
+			continue
 		var keep: bool = false
 		for dx: int in span:
 			for dz: int in span:
@@ -3237,6 +3685,7 @@ func set_lod_enabled(enabled: bool) -> void:
 			_remove_lod_region_node(region_key)
 		_dirty_lod_regions.clear()
 		_lod_region_generation.clear()
+		_lod_region_masks.clear()
 		_chunk_mip1.clear()
 		_chunk_mip2.clear()
 
@@ -3254,7 +3703,10 @@ func set_lod_shadow_casting(lod1_shadows: bool, lod2_shadows: bool) -> void:
 		var node: MeshInstance3D = _lod_region_nodes[region_key]
 		if node == null or not is_instance_valid(node):
 			continue
-		var cast: bool = lod1_shadows if region_key.x == 1 else lod2_shadows
+		var cast: bool = (
+			lod1_shadows if region_key.x == 1
+			else (lod2_shadows if region_key.x == 2 else false)
+		)
 		node.cast_shadow = (
 			GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			if cast
@@ -3330,6 +3782,7 @@ func clear_chunks() -> void:
 	_dirty_lod_regions.clear()
 	_chunk_generation.clear()
 	_lod_region_generation.clear()
+	_lod_region_masks.clear()
 	_chunk_mip1.clear()
 	_chunk_mip2.clear()
 
@@ -3338,6 +3791,8 @@ func get_lod_stats() -> Dictionary:
 	var lod0: int = 0
 	var lod1: int = 0
 	var lod2: int = 0
+	var lod3: int = 0
+	var lod4: int = 0
 
 	for chunk: Vector2i in _chunk_lod.keys():
 		var lod: int = int(_chunk_lod[chunk])
@@ -3348,15 +3803,39 @@ func get_lod_stats() -> Dictionary:
 			1:
 				if _lod_region_nodes.has(_chunk_to_lod_region(chunk, 1)):
 					lod1 += 1
-			_:
+			2:
 				if _lod_region_nodes.has(_chunk_to_lod_region(chunk, 2)):
 					lod2 += 1
+
+	for region_key: Vector3i in _lod_region_nodes.keys():
+		var r_lod: int = region_key.x
+		if r_lod < 3:
+			continue
+		var span: int = _lod_region_span(r_lod)
+		var step: int = _lod_region_step(r_lod)
+		var coarse_per_chunk: int = maxi(1, NavGridMap.CHUNK_SIZE / step)
+		var interior_xz: int = span * coarse_per_chunk
+		var mask_var: Variant = _lod_region_masks.get(region_key)
+		var active_chunks: int = span * span
+		if mask_var is PackedByteArray and (mask_var as PackedByteArray).size() == interior_xz * interior_xz:
+			var mask_bytes: PackedByteArray = mask_var
+			active_chunks = 0
+			for dx: int in span:
+				for dz: int in span:
+					if mask_bytes[(dx * coarse_per_chunk) + (dz * coarse_per_chunk) * interior_xz] != 0:
+						active_chunks += 1
+		if r_lod == 3:
+			lod3 += active_chunks
+		elif r_lod == 4:
+			lod4 += active_chunks
 
 	return {
 		"lod0": lod0,
 		"lod1": lod1,
 		"lod2": lod2,
-		"meshed": lod0 + lod1 + lod2,
+		"lod3": lod3,
+		"lod4": lod4,
+		"meshed": lod0 + lod1 + lod2 + lod3 + lod4,
 		"lod_regions": _lod_region_nodes.size(),
 		"mesh_nodes": _chunk_nodes.size() + _lod_region_nodes.size(),
 		"lod_cached_chunks": _cached_lod_chunks.size(),

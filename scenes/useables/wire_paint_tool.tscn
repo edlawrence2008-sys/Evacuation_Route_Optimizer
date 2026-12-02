@@ -1,0 +1,39 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://scripts/useables/wire_paint_component.gd" id="1_tool"]
+
+[sub_resource type="StandardMaterial3D" id="Mat_handle"]
+albedo_color = Color(0.22, 0.22, 0.25, 1)
+metallic = 0.2
+roughness = 0.45
+
+[sub_resource type="StandardMaterial3D" id="Mat_tip"]
+albedo_color = Color(0.92, 0.16, 0.12, 1)
+emission_enabled = true
+emission = Color(0.85, 0.14, 0.1, 1)
+emission_energy_multiplier = 0.85
+
+[sub_resource type="BoxMesh" id="Mesh_handle"]
+size = Vector3(0.08, 0.34, 0.08)
+material = SubResource("Mat_handle")
+
+[sub_resource type="BoxMesh" id="Mesh_tip"]
+size = Vector3(0.06, 0.08, 0.06)
+material = SubResource("Mat_tip")
+
+[node name="WirePaintTool" type="Node3D"]
+metadata/hand_size = 0.2
+
+[node name="Handle" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.02, -0.1)
+rotation = Vector3(0.45, 0, 0.15)
+mesh = SubResource("Mesh_handle")
+
+[node name="Tip" type="MeshInstance3D" parent="."]
+position = Vector3(0.03, 0.18, -0.18)
+rotation = Vector3(0.45, 0, 0.15)
+mesh = SubResource("Mesh_tip")
+
+[node name="WirePaintComponent" type="Node" parent="."]
+cooldown = 0.0
+script = ExtResource("1_tool")

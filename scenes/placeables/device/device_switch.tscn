@@ -1,0 +1,111 @@
+[gd_scene load_steps=14 format=3]
+
+[ext_resource type="Script" path="res://scripts/placeables/device_switch.gd" id="1_root"]
+[ext_resource type="Script" path="res://scripts/components/interactable_component.gd" id="2_interact"]
+[ext_resource type="Script" path="res://scripts/components/logic/logic_switch_component.gd" id="3_switch"]
+[ext_resource type="Script" path="res://scripts/components/logic/device_switch_visual.gd" id="4_vis"]
+[ext_resource type="Script" path="res://scripts/components/logic/wire_port.gd" id="5_port"]
+
+[sub_resource type="StandardMaterial3D" id="Mat_base"]
+albedo_color = Color(0.24, 0.25, 0.28, 1)
+roughness = 0.6
+
+[sub_resource type="StandardMaterial3D" id="Mat_lever"]
+albedo_color = Color(0.65, 0.68, 0.72, 1)
+metallic = 0.35
+roughness = 0.4
+
+[sub_resource type="StandardMaterial3D" id="Mat_in"]
+albedo_color = Color(0.2, 0.65, 1.0, 1)
+emission_enabled = true
+emission = Color(0.15, 0.5, 0.9, 1)
+emission_energy_multiplier = 0.5
+
+[sub_resource type="StandardMaterial3D" id="Mat_out"]
+albedo_color = Color(1.0, 0.25, 0.15, 1)
+emission_enabled = true
+emission = Color(0.9, 0.2, 0.1, 1)
+emission_energy_multiplier = 0.5
+
+[sub_resource type="BoxMesh" id="Mesh_base"]
+size = Vector3(0.38, 0.1, 0.38)
+material = SubResource("Mat_base")
+
+[sub_resource type="BoxMesh" id="Mesh_lever"]
+size = Vector3(0.08, 0.32, 0.08)
+material = SubResource("Mat_lever")
+
+[sub_resource type="BoxMesh" id="Mesh_indicator"]
+size = Vector3(0.12, 0.06, 0.12)
+
+[sub_resource type="BoxMesh" id="Mesh_peg_in"]
+size = Vector3(0.1, 0.07, 0.1)
+material = SubResource("Mat_in")
+
+[sub_resource type="BoxMesh" id="Mesh_peg_out"]
+size = Vector3(0.1, 0.07, 0.1)
+material = SubResource("Mat_out")
+
+[sub_resource type="BoxShape3D" id="Shape_select"]
+size = Vector3(0.58, 0.45, 0.5)
+
+[node name="DeviceSwitch" type="Node3D" groups=["device", "placeables"]]
+script = ExtResource("1_root")
+
+[node name="BasePlate" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.05, 0)
+mesh = SubResource("Mesh_base")
+
+[node name="LeverPivot" type="Node3D" parent="."]
+position = Vector3(0, 0.1, 0)
+rotation = Vector3(-0.5585, 0, 0)
+
+[node name="LeverArm" type="MeshInstance3D" parent="LeverPivot"]
+position = Vector3(0, 0.14, 0)
+mesh = SubResource("Mesh_lever")
+
+[node name="Indicator" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.11, 0.12)
+mesh = SubResource("Mesh_indicator")
+
+[node name="PortIn" type="Marker3D" parent="."]
+position = Vector3(-0.22, 0.04, 0)
+script = ExtResource("5_port")
+role = 0
+input_index = 0
+target_component_path = NodePath("../LogicSwitch")
+coupling_radius = 0.18
+
+[node name="PegIn" type="MeshInstance3D" parent="PortIn"]
+mesh = SubResource("Mesh_peg_in")
+
+[node name="PortOut" type="Marker3D" parent="."]
+position = Vector3(0.22, 0.04, 0)
+script = ExtResource("5_port")
+role = 1
+target_component_path = NodePath("../LogicSwitch")
+coupling_radius = 0.18
+
+[node name="PegOut" type="MeshInstance3D" parent="PortOut"]
+mesh = SubResource("Mesh_peg_out")
+
+[node name="SelectionArea" type="Area3D" parent="."]
+collision_layer = 7
+collision_mask = 3
+monitoring = false
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="SelectionArea"]
+position = Vector3(0, 0.22, 0)
+shape = SubResource("Shape_select")
+
+[node name="Interactable" type="Node" parent="."]
+script = ExtResource("2_interact")
+interact_prompt = "Toggle Switch"
+toggle_mode = true
+
+[node name="LogicSwitch" type="Node" parent="."]
+script = ExtResource("3_switch")
+
+[node name="SwitchVisual" type="Node" parent="."]
+script = ExtResource("4_vis")
+source_path = NodePath("../LogicSwitch")

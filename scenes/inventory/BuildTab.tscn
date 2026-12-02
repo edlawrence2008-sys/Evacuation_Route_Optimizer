@@ -268,3 +268,23 @@ theme_override_colors/font_color = Color(0.68, 0.68, 0.64, 1)
 theme_override_font_sizes/font_size = 11
 text = "Hold and drag to apply Tool, Placement and Pattern."
 autowrap_mode = 3
+
+[node name="PlaceableSeparator" type="HSeparator" parent="Content/Scroll/Column"]
+layout_mode = 2
+
+[node name="PlaceableBox" type="VBoxContainer" parent="Content/Scroll/Column"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 4
+
+[node name="PlaceableLabel" type="Label" parent="Content/Scroll/Column/PlaceableBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.92, 0.92, 0.88, 1)
+theme_override_font_sizes/font_size = 14
+text = "Placeable settings"
+
+[node name="PerpendicularToggle" type="CheckButton" parent="Content/Scroll/Column/PlaceableBox"]
+custom_minimum_size = Vector2(0, 28)
+layout_mode = 2
+tooltip_text = "Aligns placeables perpendicular to the aimed surface normal (walls, ceilings, floors)."
+text = "Perpendicular to face"

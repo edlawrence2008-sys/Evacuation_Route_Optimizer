@@ -100,6 +100,46 @@ func _describe(stage: Resource) -> Dictionary:
 	}
 
 
+## Warms generator caches on the main thread before worker threads build chunks.
+func prepare_for_threads() -> void:
+	if generator != null and generator.has_method("prepare_for_threads"):
+		generator.prepare_for_threads()
+	for overlay in overlays:
+		if overlay != null and overlay.has_method("prepare_for_threads"):
+			overlay.prepare_for_threads()
+	if scenario != null and scenario.has_method("prepare_for_threads"):
+		scenario.prepare_for_threads()
+
+
+## Builds one chunk into a fresh VoxelSectionStore and returns its raw section
+## map (`{sy: Section}`) + `min_y`, avoiding a ZSTD compress/decompress cycle
+## when ChunkStreamer loads procedurally generated chunks directly.
+func generate_chunk_sections(chunk: Vector2i) -> Dictionary:
+	var store = VoxelSectionStoreScript.new()
+	var context: Dictionary = {
+		"chunk_size": VoxelSectionStoreScript.SIZE,
+		"min_y": min_y,
+		"max_y": max_y,
+		"water_level": water_level,
+		"recipe": get_recipe_id(),
+	}
+
+	_apply_stage(generator, chunk, context, store)
+
+	for overlay in overlays:
+		_apply_stage(overlay, chunk, context, store)
+
+	_apply_stage(scenario, chunk, context, store)
+
+	if store.get_column_cell_count(chunk) == 0:
+		return {}
+
+	return {
+		"sections": store.extract_column_sections(chunk),
+		"min_y": store.get_column_min_y(chunk),
+	}
+
+
 ## Builds one chunk in the current on-disk format (version 2: compressed 3D
 ## sections). Returns an empty dictionary when the recipe produces nothing.
 func generate_chunk_data(chunk: Vector2i) -> Dictionary:
@@ -139,7 +179,9 @@ func _apply_stage(
 	if stage == null:
 		return
 
-	if stage.has_method("generate_column"):
+	if stage.has_method("generate_into_store"):
+		stage.generate_into_store(chunk, store, context)
+	elif stage.has_method("generate_column"):
 		for entry: Dictionary in stage.generate_column(chunk, context):
 			store.set_cell(
 				entry.get("position", Vector3i.ZERO),

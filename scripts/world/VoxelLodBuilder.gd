@@ -7,6 +7,8 @@ extends RefCounted
 ## All faces inside a super-chunk are 3D greedy-meshed into a single vertex-colored
 ## surface (1 MeshInstance3D / 1 draw call per region) on WorkerThreadPool.
 
+const VoxelSectionStoreScript = preload("res://scripts/world/VoxelSectionStore.gd")
+
 const FACE_NORMALS: Array[Vector3i] = [
 	Vector3i(-1, 0, 0),
 	Vector3i(1, 0, 0),
@@ -43,6 +45,16 @@ class LodRegionJob:
 	var item_colors: Dictionary = {}
 	var item_opaque: Dictionary = {}
 	var palette_colors: PackedColorArray = PackedColorArray()
+	var direct_generator: Resource = null
+	var region_origin_chunk: Vector2i = Vector2i.ZERO
+	var active_mask: PackedByteArray = PackedByteArray()
+	var lod_chunks: Array[Vector2i] = []
+	var precomputed_mips: Dictionary = {}
+	var raw_chunk_sections: Dictionary = {}
+	var lod_cache: RefCounted = null
+	var cached_lod_chunks: Dictionary = {}
+	var out_computed_mips1: Dictionary = {}
+	var out_computed_mips2: Dictionary = {}
 	var out_vertices: PackedVector3Array = PackedVector3Array()
 	var out_normals: PackedVector3Array = PackedVector3Array()
 	var out_colors: PackedColorArray = PackedColorArray()
@@ -242,8 +254,179 @@ static func _most_frequent_id(counts: Dictionary) -> int:
 	return best_id
 
 
+static func _resolve_job_chunk_mip(
+	job: LodRegionJob,
+	chunk: Vector2i,
+	local_cache: Dictionary
+) -> Dictionary:
+	if local_cache.has(chunk):
+		return local_cache[chunk] as Dictionary
+
+	if job.precomputed_mips.has(chunk):
+		var pre: Dictionary = job.precomputed_mips[chunk]
+		local_cache[chunk] = pre
+		return pre
+
+	var mip1: Dictionary = {}
+	var mip2: Dictionary = {}
+	var have_mip1: bool = false
+	var have_mip2: bool = false
+
+	if job.raw_chunk_sections.has(chunk):
+		var sections: Dictionary = job.raw_chunk_sections[chunk]
+		var cells: Array = []
+		var values: Array = []
+		var base_x: int = chunk.x * VoxelSectionStoreScript.SIZE
+		var base_z: int = chunk.y * VoxelSectionStoreScript.SIZE
+		for sy: int in sections:
+			sections[sy].append_cells_and_values(cells, values, base_x, sy * VoxelSectionStoreScript.SIZE, base_z)
+		if not cells.is_empty():
+			var items: Array = []
+			items.resize(cells.size())
+			var color_codes := PackedByteArray()
+			color_codes.resize(cells.size())
+			for i in cells.size():
+				var packed: int = int(values[i])
+				items[i] = VoxelSectionStoreScript.unpack_item(packed)
+				color_codes[i] = VoxelSectionStoreScript.unpack_color_code(packed)
+			mip1 = downsample_chunk_lod1(cells, items, job.item_opaque, color_codes)
+			have_mip1 = true
+			job.out_computed_mips1[chunk] = mip1
+			if job.lod == 2:
+				mip2 = downsample_lod1_to_lod2(mip1, job.item_opaque)
+				have_mip2 = true
+				job.out_computed_mips2[chunk] = mip2
+	elif job.lod_cache != null and job.cached_lod_chunks.has(chunk):
+		var loaded: Dictionary = job.lod_cache.load_chunk_mips(chunk)
+		mip1 = loaded.get("mip1", {})
+		mip2 = loaded.get("mip2", {})
+		have_mip1 = true
+		have_mip2 = true
+		job.out_computed_mips1[chunk] = mip1
+		job.out_computed_mips2[chunk] = mip2
+
+	var out: Dictionary = mip1 if job.lod == 1 else (mip2 if have_mip2 else (downsample_lod1_to_lod2(mip1, job.item_opaque) if have_mip1 else {}))
+	local_cache[chunk] = out
+	return out
+
+
+static func _assemble_lod_region_snapshot(job: LodRegionJob) -> void:
+	var lod: int = job.lod
+	var step: int = job.step
+	var span: int = job.span_chunks
+	var coarse_per_chunk: int = VoxelSectionStoreScript.SIZE / step
+	var interior_xz: int = span * coarse_per_chunk
+
+	var local_cache: Dictionary = {}
+	var active_mips: Array[Dictionary] = []
+	var y_min: int = 1 << 30
+	var y_max: int = -(1 << 30)
+
+	for chunk: Vector2i in job.lod_chunks:
+		var mip: Dictionary = _resolve_job_chunk_mip(job, chunk, local_cache)
+		if mip.is_empty():
+			continue
+		active_mips.append(mip)
+		for cpos: Vector3i in mip:
+			y_min = mini(y_min, cpos.y)
+			y_max = maxi(y_max, cpos.y)
+
+	if active_mips.is_empty() or y_min > y_max:
+		return
+
+	var origin := Vector3i(
+		job.region_key.y * interior_xz,
+		y_min,
+		job.region_key.z * interior_xz
+	)
+	var dims := Vector3i(interior_xz, y_max - y_min + 1, interior_xz)
+	var snap_origin: Vector3i = origin - Vector3i.ONE
+	var snap_dims: Vector3i = dims + Vector3i(2, 2, 2)
+	var snap_slice: int = snap_dims.x * snap_dims.z
+	var total: int = snap_dims.x * snap_dims.y * snap_dims.z
+
+	var snap_items := PackedInt32Array()
+	snap_items.resize(total)
+	snap_items.fill(-1)
+
+	for mip: Dictionary in active_mips:
+		for cpos: Vector3i in mip:
+			var lx: int = cpos.x - snap_origin.x
+			var ly: int = cpos.y - snap_origin.y
+			var lz: int = cpos.z - snap_origin.z
+			snap_items[lx + lz * snap_dims.x + ly * snap_slice] = int(mip[cpos])
+
+	var end_x: int = origin.x + dims.x
+	var end_z: int = origin.z + dims.z
+	var x_borders: Array = [
+		[origin.x - 1, 0],
+		[end_x, snap_dims.x - 1],
+	]
+	for xb: Array in x_borders:
+		var bx: int = int(xb[0])
+		var slx: int = int(xb[1])
+		var ncx: int = floori(float(bx) / float(coarse_per_chunk))
+		for cz_off: int in span:
+			var ncz: int = job.region_key.z * span + cz_off
+			var n_mip: Dictionary = _resolve_job_chunk_mip(job, Vector2i(ncx, ncz), local_cache)
+			for cpos: Vector3i in n_mip:
+				if cpos.x != bx:
+					continue
+				var ly: int = cpos.y - snap_origin.y
+				var lz: int = cpos.z - snap_origin.z
+				if ly > 0 and ly < snap_dims.y - 1 and lz > 0 and lz < snap_dims.z - 1:
+					snap_items[slx + lz * snap_dims.x + ly * snap_slice] = int(n_mip[cpos])
+
+	var z_borders: Array = [
+		[origin.z - 1, 0],
+		[end_z, snap_dims.z - 1],
+	]
+	for zb: Array in z_borders:
+		var bz: int = int(zb[0])
+		var slz: int = int(zb[1])
+		var ncz: int = floori(float(bz) / float(coarse_per_chunk))
+		for cx_off: int in span:
+			var ncx: int = job.region_key.y * span + cx_off
+			var n_mip: Dictionary = _resolve_job_chunk_mip(job, Vector2i(ncx, ncz), local_cache)
+			for cpos: Vector3i in n_mip:
+				if cpos.z != bz:
+					continue
+				var ly: int = cpos.y - snap_origin.y
+				var lx: int = cpos.x - snap_origin.x
+				if ly > 0 and ly < snap_dims.y - 1 and lx > 0 and lx < snap_dims.x - 1:
+					snap_items[lx + slz * snap_dims.x + ly * snap_slice] = int(n_mip[cpos])
+
+	job.origin = origin
+	job.dims = dims
+	job.snap_origin = snap_origin
+	job.snap_dims = snap_dims
+	job.snap_slice = snap_slice
+	job.snap_items = snap_items
+
+
 static func execute_region_job(job: LodRegionJob) -> void:
-	if job == null or job.dims.x <= 0 or job.dims.y <= 0 or job.dims.z <= 0:
+	if job == null:
+		return
+
+	if job.direct_generator != null and job.snap_items.is_empty():
+		var sampled: Dictionary = job.direct_generator.sample_lod_region_mip(
+			job.region_origin_chunk,
+			job.span_chunks,
+			job.step,
+			job.active_mask
+		)
+		if sampled.is_empty():
+			return
+		job.origin = sampled["origin"]
+		job.dims = sampled["dims"]
+		job.snap_origin = sampled["snap_origin"]
+		job.snap_dims = sampled["snap_dims"]
+		job.snap_slice = int(sampled["snap_slice"])
+		job.snap_items = sampled["snap_items"]
+	elif job.snap_items.is_empty() and not job.lod_chunks.is_empty():
+		_assemble_lod_region_snapshot(job)
+
+	if job.dims.x <= 0 or job.dims.y <= 0 or job.dims.z <= 0:
 		return
 
 	var snap_dx: int = job.snap_dims.x

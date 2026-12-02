@@ -373,6 +373,9 @@ func new_blank_map(map_name: String, world_options: Dictionary = {}) -> String:
 	for node in tree.get_nodes_in_group("placeables"):
 		if is_instance_valid(node):
 			node.queue_free()
+	var wire_net := get_node_or_null("/root/WireNetwork")
+	if wire_net != null and wire_net.has_method("clear_all"):
+		wire_net.call("clear_all")
 	await tree.process_frame
 	await tree.process_frame
 
@@ -626,8 +629,17 @@ func _build_manifest(display: String, world: Dictionary = {}) -> Dictionary:
 		"runtime_exports": _collect_runtime_exports(),
 		"sublevels": _collect_sublevels(),
 		"placeables": _collect_placeables(),
+		"wires": _collect_wires(),
 		"world": _normalise_world_metadata(world),
 	}
+
+
+func _collect_wires() -> Dictionary:
+	var wire_net := get_node_or_null("/root/WireNetwork")
+	if wire_net == null or not wire_net.has_method("collect_save_data"):
+		return {}
+	var result: Variant = wire_net.call("collect_save_data")
+	return result if result is Dictionary else {}
 
 
 func _collect_runtime_exports() -> Dictionary:
@@ -749,6 +761,92 @@ func _generator_params(world: Dictionary) -> Dictionary:
 			"bedrock_enabled": true,
 			"bedrock_block": "bedrock",
 		}
+	elif generator_id == "cubic_v1":
+		var size_name := String(world.get("size", "medium"))
+		var cube_diameter: int = 96
+		match size_name:
+			"tiny":
+				cube_diameter = 48
+			"small":
+				cube_diameter = 64
+			"medium":
+				cube_diameter = 96
+			"large":
+				cube_diameter = 128
+			"huge":
+				cube_diameter = 192
+		params = {
+			"noise_seed": int(world.get("seed", 0)),
+			"diameter": cube_diameter,
+			"center_y": 0,
+			"edge_rounding": 2,
+			"crust_thickness": 5,
+			"core_enabled": true,
+			"core_radius": 6,
+			"surface_block": "grass_normal",
+			"subsurface_block": "dirt_normal",
+			"elevation_materials": true,
+			"cube_gravity_enabled": false,
+			"space_altitude": 48.0,
+			"gravity_scale": 1.0,
+			"edge_camera_tilt": true,
+			"bedrock_enabled": true,
+			"bedrock_block": "bedrock",
+		}
+	elif generator_id == "wrap_world_v1":
+		var size_name := String(world.get("size", "medium"))
+		var span_blocks: int = 256
+		match size_name:
+			"small":
+				span_blocks = 128
+			"large":
+				span_blocks = 384
+			"huge":
+				span_blocks = 512
+			"massive":
+				span_blocks = 1024
+		params = {
+			"noise_seed": int(world.get("seed", 0)),
+			"width_blocks": span_blocks,
+			"depth_blocks": span_blocks,
+			"wrap_x": true,
+			"wrap_z": true,
+			"world_depth_enabled": true,
+			"world_depth_y": -16,
+			"column_depth": 3,
+			"surface_block": "grass_normal",
+			"subsurface_block": "dirt_normal",
+			"elevation_materials": true,
+			"step_slabs_enabled": true,
+			"bedrock_enabled": true,
+			"bedrock_block": "bedrock",
+		}
+	elif generator_id == "upright_cube_v1":
+		var size_name := String(world.get("size", "medium"))
+		var face_blocks: int = 128
+		match size_name:
+			"tiny":
+				face_blocks = 64
+			"small":
+				face_blocks = 96
+			"large":
+				face_blocks = 192
+			"huge":
+				face_blocks = 256
+		params = {
+			"noise_seed": int(world.get("seed", 0)),
+			"face_size": face_blocks,
+			"seam_padding": 64,
+			"world_depth_enabled": true,
+			"world_depth_y": -16,
+			"column_depth": 3,
+			"surface_block": "grass_normal",
+			"subsurface_block": "dirt_normal",
+			"elevation_materials": true,
+			"step_slabs_enabled": true,
+			"bedrock_enabled": true,
+			"bedrock_block": "bedrock",
+		}
 	elif generator_id == "flat_v1":
 		params = {
 			"noise_seed": int(world.get("seed", 0)),
@@ -788,18 +886,68 @@ func _apply_world_to_streamer(streamer, world: Dictionary) -> void:
 	if String(world.get("type", "")) != "procgen":
 		streamer.world_recipe = null
 		streamer.generate_flat_floor = false
+		_apply_cube_gravity_to_player(null)
+		_apply_world_wrap_controller(null)
 		return
 
 	var recipe := _make_world_recipe(world)
 
 	if recipe == null:
+		_apply_cube_gravity_to_player(null)
+		_apply_world_wrap_controller(null)
 		return
 
 	streamer.world_recipe = recipe
 	streamer.generate_flat_floor = true
+	_apply_cube_gravity_to_player(recipe)
+	_apply_world_wrap_controller(recipe)
 
 	if streamer.has_method("refresh_streaming"):
 		streamer.refresh_streaming()
+
+
+func _apply_cube_gravity_to_player(recipe: Resource) -> void:
+	var tree := get_tree()
+	if tree == null:
+		return
+	var player := tree.get_first_node_in_group("Player")
+	if player == null or not player.has_method("configure_cube_gravity"):
+		return
+	var gen: Variant = recipe.get("generator") if recipe != null else null
+	if gen != null and gen.has_method("get_cube_gravity_config"):
+		player.call("configure_cube_gravity", gen.get_cube_gravity_config())
+	else:
+		player.call("configure_cube_gravity", {})
+
+
+func _apply_world_wrap_controller(recipe: Resource) -> void:
+	var tree := get_tree()
+	if tree == null:
+		return
+	var existing := tree.get_first_node_in_group("world_wrap_controller")
+	var gen: Variant = recipe.get("generator") if recipe != null else null
+	var wrap_cfg: Dictionary = (
+		gen.get_wrap_config()
+		if gen != null and gen.has_method("get_wrap_config")
+		else {}
+	)
+	if wrap_cfg.is_empty():
+		if existing != null and is_instance_valid(existing):
+			existing.queue_free()
+		return
+	if existing == null or not is_instance_valid(existing):
+		var wrap_script := load("res://addons/cubic_worlds/WorldWrapController.gd")
+		if wrap_script == null:
+			return
+		existing = wrap_script.new()
+		existing.name = "WorldWrapController"
+		var scene_root := tree.current_scene
+		if scene_root != null:
+			scene_root.add_child(existing)
+		else:
+			tree.root.add_child(existing)
+	if existing.has_method("configure"):
+		existing.call("configure", wrap_cfg)
 
 
 ## World descriptor for one save slot, for UI display.
@@ -1072,6 +1220,10 @@ func _apply_manifest(manifest: Dictionary) -> void:
 				sublevel_manager.sublevels[index],
 				true
 			)
+
+	var wire_net := get_node_or_null("/root/WireNetwork")
+	if wire_net != null and wire_net.has_method("restore_save_data"):
+		wire_net.call("restore_save_data", manifest.get("wires", {}))
 
 	if player != null:
 		if is_instance_valid(player):

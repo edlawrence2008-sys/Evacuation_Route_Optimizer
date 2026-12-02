@@ -1,0 +1,128 @@
+[gd_scene load_steps=16 format=3]
+
+[ext_resource type="Script" path="res://scripts/placeables/device_logic_gate.gd" id="1_root"]
+[ext_resource type="Script" path="res://scripts/components/logic/logic_gate_component.gd" id="2_gate"]
+[ext_resource type="Script" path="res://scripts/components/interactable_component.gd" id="3_interact"]
+[ext_resource type="Script" path="res://scripts/components/logic/wire_port.gd" id="4_port"]
+
+[sub_resource type="StandardMaterial3D" id="Mat_body"]
+albedo_color = Color(0.18, 0.2, 0.24, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="Mat_top"]
+albedo_color = Color(0.28, 0.31, 0.36, 1)
+roughness = 0.45
+
+[sub_resource type="StandardMaterial3D" id="Mat_in0"]
+albedo_color = Color(0.2, 0.65, 1.0, 1)
+emission_enabled = true
+emission = Color(0.15, 0.5, 0.9, 1)
+emission_energy_multiplier = 0.5
+
+[sub_resource type="StandardMaterial3D" id="Mat_in1"]
+albedo_color = Color(0.2, 0.9, 0.85, 1)
+emission_enabled = true
+emission = Color(0.15, 0.75, 0.7, 1)
+emission_energy_multiplier = 0.5
+
+[sub_resource type="StandardMaterial3D" id="Mat_out"]
+albedo_color = Color(1.0, 0.25, 0.15, 1)
+emission_enabled = true
+emission = Color(0.9, 0.2, 0.1, 1)
+emission_energy_multiplier = 0.5
+
+[sub_resource type="BoxMesh" id="Mesh_body"]
+size = Vector3(0.44, 0.12, 0.52)
+material = SubResource("Mat_body")
+
+[sub_resource type="BoxMesh" id="Mesh_top"]
+size = Vector3(0.36, 0.04, 0.44)
+material = SubResource("Mat_top")
+
+[sub_resource type="BoxMesh" id="Mesh_peg_in0"]
+size = Vector3(0.1, 0.07, 0.1)
+material = SubResource("Mat_in0")
+
+[sub_resource type="BoxMesh" id="Mesh_peg_in1"]
+size = Vector3(0.1, 0.07, 0.1)
+material = SubResource("Mat_in1")
+
+[sub_resource type="BoxMesh" id="Mesh_peg_out"]
+size = Vector3(0.1, 0.07, 0.1)
+material = SubResource("Mat_out")
+
+[sub_resource type="BoxMesh" id="Mesh_led"]
+size = Vector3(0.1, 0.05, 0.1)
+
+[sub_resource type="BoxShape3D" id="Shape_select"]
+size = Vector3(0.64, 0.3, 0.62)
+
+[node name="DeviceLogicGate" type="Node3D" groups=["device", "placeables"]]
+script = ExtResource("1_root")
+
+[node name="Body" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.06, 0)
+mesh = SubResource("Mesh_body")
+
+[node name="TopCap" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.13, 0)
+mesh = SubResource("Mesh_top")
+
+[node name="OutputLed" type="MeshInstance3D" parent="."]
+position = Vector3(0.11, 0.15, 0)
+mesh = SubResource("Mesh_led")
+
+[node name="GateLabel" type="Label3D" parent="."]
+position = Vector3(-0.04, 0.16, 0)
+rotation_degrees = Vector3(-90, 0, 0)
+pixel_size = 0.004
+text = "AND"
+font_size = 36
+
+[node name="PortIn0" type="Marker3D" parent="."]
+position = Vector3(-0.26, 0.04, -0.18)
+script = ExtResource("4_port")
+role = 0
+input_index = 0
+target_component_path = NodePath("../LogicGate")
+coupling_radius = 0.17
+
+[node name="PegIn0" type="MeshInstance3D" parent="PortIn0"]
+mesh = SubResource("Mesh_peg_in0")
+
+[node name="PortIn1" type="Marker3D" parent="."]
+position = Vector3(-0.26, 0.04, 0.18)
+script = ExtResource("4_port")
+role = 0
+input_index = 1
+target_component_path = NodePath("../LogicGate")
+coupling_radius = 0.17
+
+[node name="PegIn1" type="MeshInstance3D" parent="PortIn1"]
+mesh = SubResource("Mesh_peg_in1")
+
+[node name="PortOut" type="Marker3D" parent="."]
+position = Vector3(0.26, 0.04, 0)
+script = ExtResource("4_port")
+role = 1
+target_component_path = NodePath("../LogicGate")
+coupling_radius = 0.17
+
+[node name="PegOut" type="MeshInstance3D" parent="PortOut"]
+mesh = SubResource("Mesh_peg_out")
+
+[node name="SelectionArea" type="Area3D" parent="."]
+collision_layer = 7
+collision_mask = 3
+monitoring = false
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="SelectionArea"]
+position = Vector3(0, 0.14, 0)
+shape = SubResource("Shape_select")
+
+[node name="Interactable" type="Node" parent="."]
+script = ExtResource("3_interact")
+interact_prompt = "Cycle Gate Type"
+
+[node name="LogicGate" type="Node" parent="."]
+script = ExtResource("2_gate")

@@ -1,0 +1,41 @@
+[gd_scene load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://scripts/placeables/device_outlet.gd" id="1_root"]
+[ext_resource type="PackedScene" path="res://models/Specialblocks/device_outlet_double_vertical.gltf" id="2_model"]
+[ext_resource type="Script" path="res://scripts/components/logic/logic_component.gd" id="3_logic"]
+[ext_resource type="Script" path="res://scripts/components/logic/wire_port.gd" id="4_port"]
+
+[sub_resource type="BoxMesh" id="Mesh_indicator"]
+size = Vector3(0.08, 0.04, 0.08)
+
+[sub_resource type="BoxShape3D" id="Shape_select"]
+size = Vector3(0.45, 0.25, 0.55)
+
+[node name="DeviceOutlet" type="Node3D" groups=["device", "placeables"]]
+script = ExtResource("1_root")
+
+[node name="Model" parent="." instance=ExtResource("2_model")]
+
+[node name="Indicator" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.07, 0.18)
+mesh = SubResource("Mesh_indicator")
+
+[node name="ThroughPort" type="Marker3D" parent="."]
+position = Vector3(0, 0.04, 0)
+script = ExtResource("4_port")
+role = 2
+target_component_path = NodePath("../LogicOutletSource")
+coupling_radius = 0.35
+
+[node name="SelectionArea" type="Area3D" parent="."]
+collision_layer = 7
+collision_mask = 3
+monitoring = false
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="SelectionArea"]
+position = Vector3(0, 0.08, 0)
+shape = SubResource("Shape_select")
+
+[node name="LogicOutletSource" type="Node" parent="."]
+script = ExtResource("3_logic")
+output_enabled = false

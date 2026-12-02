@@ -444,6 +444,91 @@ func sample_column(x: int, z: int) -> Dictionary:
 	}
 
 
+func prepare_for_threads() -> void:
+	super.prepare_for_threads()
+	_ensure_loaded()
+	_ensure_auto_palette()
+	_surface_item_id()
+	_subsurface_item_id()
+
+
+## Direct zero-dictionary column fill into a VoxelSectionStore.
+func generate_into_store(
+	chunk: Vector2i,
+	store,
+	context: Dictionary = {}
+) -> void:
+	_ensure_loaded()
+
+	if _image_size.x <= 0 or _image_size.y <= 0:
+		return
+
+	var chunk_size: int = int(context.get("chunk_size", 16))
+	var min_y: int = int(context.get("min_y", -256))
+	var max_y: int = int(context.get("max_y", 255))
+	var start := _effective_origin()
+	var map_size := get_map_size()
+	var chunk_origin: Vector2i = chunk * chunk_size
+	var depth: int = maxi(1, column_depth)
+	var subsurface: int = _subsurface_item_id()
+	var bedrock: int = resolved_bedrock_item()
+	var can_fill_range: bool = chunk_size == 16 and store.has_method("fill_column_range")
+
+	for local_x in chunk_size:
+		var world_x: int = chunk_origin.x + local_x
+
+		if world_x < start.x or world_x >= start.x + map_size.x:
+			continue
+
+		for local_z in chunk_size:
+			var world_z: int = chunk_origin.y + local_z
+
+			if world_z < start.y or world_z >= start.y + map_size.y:
+				continue
+
+			var index := _pixel_index(world_x, world_z)
+
+			if _pixel_empty[index] != 0:
+				continue
+
+			var top: int = _pixel_height[index]
+			var surface: int = _pixel_item[index]
+			var bottom_y: int = top - depth + 1
+			var bedrock_y: int = top - depth
+			if world_depth_enabled:
+				var bedrock_plane_y: int = clampi(world_depth_y, min_y, max_y)
+				bedrock_y = mini(bedrock_plane_y, top - 1)
+				bottom_y = bedrock_y + 1
+
+			if can_fill_range:
+				var sub_from: int = maxi(bottom_y, min_y)
+				var sub_to: int = mini(top - 1, max_y)
+				if sub_from <= sub_to:
+					store.fill_column_range(
+						chunk,
+						local_x,
+						local_z,
+						sub_from,
+						sub_to,
+						subsurface,
+						0
+					)
+				if top >= min_y and top <= max_y:
+					store.set_cell(Vector3i(world_x, top, world_z), surface, 0)
+			else:
+				for y: int in range(top, bottom_y - 1, -1):
+					if y < min_y or y > max_y:
+						continue
+					store.set_cell(
+						Vector3i(world_x, y, world_z),
+						surface if y == top else subsurface,
+						0
+					)
+
+			if bedrock >= 0 and bedrock_y >= min_y and bedrock_y <= max_y:
+				store.set_cell(Vector3i(world_x, bedrock_y, world_z), bedrock, 0)
+
+
 func generate_column(
 	chunk: Vector2i,
 	context: Dictionary = {}

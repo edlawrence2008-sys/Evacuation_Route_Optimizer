@@ -42,7 +42,9 @@ $tests = @(
     @{ Name = "sublevel";             Mode = "script"; Path = "res://tests/sublevel_test.gd" },
     @{ Name = "useables";             Mode = "script"; Path = "res://tests/useables_test.gd" },
     @{ Name = "optimizer_benchmark";  Mode = "script"; Path = "res://tests/optimizer_benchmark.gd" },
-    @{ Name = "water_pipe_benchmark"; Mode = "script"; Path = "res://tests/water_pipe_benchmark.gd" }
+    @{ Name = "water_pipe_benchmark"; Mode = "script"; Path = "res://tests/water_pipe_benchmark.gd" },
+    @{ Name = "large_world_perf";     Mode = "script"; Path = "res://tests/large_world_perf_test.gd" },
+    @{ Name = "cubic_world";          Mode = "script"; Path = "res://tests/cubic_world_test.gd" }
 )
 
 $results = @()

@@ -32,6 +32,7 @@ GlobalData="*res://scripts/GlobalData.gd"
 CrowdManager="*res://scripts/CrowdManager.gd"
 EvacuationManager="*res://evacuation_manager.gd"
 LogicNetwork="*res://scripts/logic/logic_network.gd"
+WireNetwork="*res://scripts/logic/wire_network.gd"
 PerformanceSettings="*res://scripts/performance_settings.gd"
 MusicManager="*res://scripts/music_manager.gd"
 SaveManager="*res://scripts/save_manager.gd"
@@ -59,7 +60,7 @@ mouse_cursor/custom_image="uid://q4uijdgfug2i"
 
 [editor_plugins]
 
-enabled=PackedStringArray("res://addons/crt/plugin.cfg", "res://addons/day_and_night_cycle/plugin.cfg", "res://addons/content_generators/plugin.cfg")
+enabled=PackedStringArray("res://addons/crt/plugin.cfg", "res://addons/day_and_night_cycle/plugin.cfg", "res://addons/content_generators/plugin.cfg", "res://addons/acoustic_raytracer/plugin.cfg")
 
 [global_group]
 

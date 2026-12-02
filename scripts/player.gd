@@ -7,6 +7,8 @@ extends CharacterBody3D
 # post-slide snap-down follow SimpleFPSController by MajikayoGames (CC0). See
 # docs/PLAYER_MOVEMENT.md for what was taken and how it is tuned here.
 
+const ACOUSTIC_BUS_POOL = preload("res://addons/acoustic_raytracer/acoustic_bus_pool.gd")
+
 # --- Node References ---
 @onready var head = $head
 @onready var camera = $head/CameraSmooth/Camera3D
@@ -125,8 +127,46 @@ var t_bob = 0.0
 var last_bob_y = 0.0
 
 # --- State Variables ---
+const CUBE_GRAVITY = preload("res://addons/cubic_worlds/CubeGravity.gd")
 var is_dead: bool = false
 var movement_enabled: bool = true
+var cube_gravity_enabled: bool = false
+var cube_gravity_config: Dictionary = {}
+var _cube_gravity_strength: float = 1.0
+var _cube_in_space: bool = false
+
+
+func configure_cube_gravity(config: Dictionary) -> void:
+	var enabled: bool = bool(config.get("enabled", false))
+	cube_gravity_enabled = enabled
+	cube_gravity_config = config.duplicate(true) if enabled else {}
+	_cube_gravity_strength = float(config.get("gravity_scale", 1.0)) if enabled else 1.0
+	_cube_in_space = false
+	if not enabled:
+		up_direction = Vector3.UP
+		if is_inside_tree():
+			global_transform.basis = CUBE_GRAVITY.align_basis_up(
+				global_transform.basis, Vector3.UP, 1.0
+			)
+
+
+func _update_cube_gravity(delta: float) -> void:
+	var sample: Dictionary = CUBE_GRAVITY.sample(global_position, cube_gravity_config)
+	_cube_gravity_strength = float(sample.get("strength", 1.0))
+	_cube_in_space = bool(sample.get("in_space", false))
+	var tilt_enabled: bool = bool(cube_gravity_config.get("edge_camera_tilt", true))
+	var target_up: Vector3 = (
+		sample["up"]
+		if (tilt_enabled or not is_on_floor())
+		else sample["face_up"]
+	)
+	var rate: float = 10.0 if tilt_enabled else 16.0
+	global_transform.basis = CUBE_GRAVITY.align_basis_up(
+		global_transform.basis,
+		target_up,
+		clampf(delta * rate, 0.0, 1.0)
+	)
+	up_direction = global_transform.basis.y.normalized()
 
 func _ready():
 	if parameters == null:
@@ -157,6 +197,17 @@ func _ready():
 	_apply_start_view()
 	_setup_movement_debug()
 	_setup_step_voices()
+	_setup_acoustic_buses()
+
+
+func _setup_acoustic_buses() -> void:
+	var reverb_bus: StringName = ACOUSTIC_BUS_POOL.get_reverb_bus()
+	for voice in _step_voices:
+		if is_instance_valid(voice):
+			voice.bus = reverb_bus
+	for sfx in [sfx_slide_loop, sfx_slide_start, sfx_jump, sfx_wall_jump, sfx_wall_run_start, sfx_land]:
+		if is_instance_valid(sfx):
+			sfx.bus = reverb_bus
 
 
 func _process(_delta: float) -> void:
@@ -238,9 +289,9 @@ func _input(event):
 			get_tree().root.get_final_transform()
 		).relative
 		var current_sensitivity = parameters.sensitivity * (0.5 if is_zooming else 1.0)
-		# Yaw turns the whole CharacterBody3D so the body (and anything that
-		# reads its basis) follows the camera. Pitch stays on the camera.
-		rotate_y(-mouse_motion.x * current_sensitivity)
+		# Yaw turns around the body's local up axis so side-to-side look works
+		# identically on all 6 faces of a cubic world (including side & bottom faces).
+		rotate_object_local(Vector3.UP, -mouse_motion.x * current_sensitivity)
 		camera_x_rotation -= mouse_motion.y * current_sensitivity
 		camera_x_rotation = clamp(camera_x_rotation, deg_to_rad(-89), deg_to_rad(89))
 
@@ -284,6 +335,9 @@ func _physics_process(delta):
 
 	_jumped_this_frame = false
 
+	if cube_gravity_enabled:
+		_update_cube_gravity(delta)
+
 	var input_dir = Input.get_vector("left", "right", "up", "down")
 	var direction = (global_transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
 	cam_aligned_wish_dir = (camera.global_transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
@@ -293,11 +347,36 @@ func _physics_process(delta):
 
 	handle_noclip(delta)
 	if noclip: return
+
+	if cube_gravity_enabled and _cube_in_space:
+		var thrust_up: float = 0.0
+		if Input.is_action_pressed("jump"):
+			thrust_up += 1.0
+		if Input.is_action_pressed("crouch"):
+			thrust_up -= 1.0
+		var space_speed: float = parameters.sprint_speed * 1.4
+		var desired_vel: Vector3 = (
+			cam_aligned_wish_dir * space_speed
+			+ up_direction * thrust_up * space_speed
+		)
+		var drag: float = 4.5 if desired_vel.length_squared() > 0.01 else 1.5
+		velocity = velocity.lerp(desired_vel, clampf(delta * drag, 0.0, 1.0))
+		move_and_slide()
+		_handle_visuals(delta)
+		return
+
 	_update_stamina(delta)
 
-	handle_wall_run_logic(delta, direction)
-	handle_slide_logic(delta, direction)
-	handle_ledge_logic()
+	var is_standard_up: bool = (not cube_gravity_enabled) or up_direction.dot(Vector3.UP) > 0.99
+	if is_standard_up:
+		handle_wall_run_logic(delta, direction)
+		handle_slide_logic(delta, direction)
+		handle_ledge_logic()
+	else:
+		is_wall_running = false
+		is_on_ledge = false
+		if is_sliding:
+			_exit_slide()
 	handle_zoom_logic()
 
 	# Landing is handled before a fresh jump press so holding jump through a
@@ -322,25 +401,32 @@ func _physics_process(delta):
 	collision_shape.shape.height = lerp(collision_shape.shape.height, target_h, delta * 10.0)
 
 	if not is_on_floor() and not is_wall_running and not is_on_ledge:
-		velocity.y -= gravity * delta
+		if cube_gravity_enabled:
+			velocity -= up_direction * (gravity * _cube_gravity_strength * delta)
+		else:
+			velocity.y -= gravity * delta
 		
 	if mantle_timer > 0:
 		mantle_timer -= delta
 
 	# Step-up replaces this tick's move when the capsule can stand on the next
 	# half-block; skipping move_and_slide avoids moving twice in one frame.
-	if _try_step_up(delta):
+	if is_standard_up and _try_step_up(delta):
 		velocity.y = 0.0
 		_snapped_down_last_frame = false
 	else:
 		move_and_slide()
-		_try_step_down()
+		if is_standard_up:
+			_try_step_down()
 
 	# Jolt jitters on slopes if stop-on-slope stays on while wall-strafing, so
 	# only stop when there is no horizontal movement left to preserve.
-	floor_stop_on_slope = (
-		Vector3(velocity.x, 0.0, velocity.z).length_squared() < 0.000001
+	var horiz_vel: Vector3 = (
+		velocity - up_direction * velocity.dot(up_direction)
+		if cube_gravity_enabled
+		else Vector3(velocity.x, 0.0, velocity.z)
 	)
+	floor_stop_on_slope = horiz_vel.length_squared() < 0.000001
 
 	_handle_visuals(delta)
 
@@ -474,6 +560,23 @@ func set_movement_enabled(enabled: bool) -> void:
 
 func _apply_movement_velocity(delta, direction, input_dir):
 	if _jumped_this_frame:
+		return
+
+	if cube_gravity_enabled and up_direction.dot(Vector3.UP) < 0.99:
+		var target_speed: float = parameters.walk_speed
+		if Input.is_action_pressed("sprint"):
+			target_speed = parameters.sprint_speed
+		elif Input.is_action_pressed("crouch"):
+			target_speed = parameters.crouch_speed
+
+		var v_up: float = velocity.dot(up_direction)
+		var v_horiz: Vector3 = velocity - up_direction * v_up
+		if direction.length_squared() > 0.0001:
+			var tangent_dir: Vector3 = (direction - up_direction * direction.dot(up_direction)).normalized()
+			v_horiz = v_horiz.lerp(tangent_dir * target_speed, clampf(parameters.acceleration * delta, 0.0, 1.0))
+		else:
+			v_horiz = v_horiz.lerp(Vector3.ZERO, clampf(parameters.friction * delta, 0.0, 1.0))
+		velocity = v_horiz + up_direction * v_up
 		return
 
 	if is_sliding:
@@ -746,7 +849,11 @@ func _check_wall(dir: Vector3) -> Trace:
 # --- Visual Effects ---
 func _on_jump():
 	_jumped_this_frame = true
-	velocity.y = jump_velocity
+	if cube_gravity_enabled:
+		var v_horiz: Vector3 = velocity - up_direction * velocity.dot(up_direction)
+		velocity = v_horiz + up_direction * jump_velocity
+	else:
+		velocity.y = jump_velocity
 	if camera_tween: camera_tween.kill()
 	camera_tween = create_tween().set_parallel(true)
 	camera_tween.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)

@@ -53,6 +53,8 @@ const USEABLE_SCENE_PATHS := [
 	"res://scenes/useables/static_bodifier.tscn",
 	"res://scenes/useables/nav_bodifier.tscn",
 	"res://scenes/useables/dupe_gun.tscn",
+	"res://scenes/useables/wire_paint_tool.tscn",
+	"res://scenes/useables/hanging_wire_tool.tscn",
 ]
 
 ## Property-tab row labels -> canonical BlockMaterials keys.
@@ -2804,20 +2806,31 @@ func _get_placeable_properties(scene: PackedScene) -> Array:
 				script = child.get_script()
 				break
 
+	var has_dynamic_choices := false
 	if script:
+		has_dynamic_choices = script_node.has_method("get_property_choices")
 		for prop in script.get_script_property_list():
 			if prop.usage & PROPERTY_USAGE_EDITOR == 0:
 				continue
 			if not _is_editable_property_type(prop.type):
 				continue
-			props.append({
-				"name": String(prop.name),
+			var prop_name := String(prop.name)
+			var entry: Dictionary = {
+				"name": prop_name,
 				"type": int(prop.type),
 				"default": script_node.get(prop.name),
-			})
+				"hint": int(prop.hint),
+				"hint_string": String(prop.hint_string),
+			}
+			if has_dynamic_choices:
+				var choices: Variant = script_node.call("get_property_choices", prop_name)
+				if choices is Array and not (choices as Array).is_empty():
+					entry["choices"] = choices
+			props.append(entry)
 
 	temp.free()
-	_placeable_property_cache[key] = props
+	if not has_dynamic_choices:
+		_placeable_property_cache[key] = props
 	return props
 
 
@@ -3109,20 +3122,42 @@ func _show_adjustable_vars(
 		if label:
 			label.text = prop_name.capitalize()
 		if line_edit:
-			if prop_type == TYPE_BOOL:
+			var choices: Array = prop.get("choices", [])
+			if choices.is_empty() and int(prop.get("hint", 0)) == PROPERTY_HINT_ENUM:
+				for raw_opt in String(prop.get("hint_string", "")).split(",", false):
+					var label_part := raw_opt.split(":")[0].strip_edges()
+					if not label_part.is_empty():
+						choices.append(label_part)
+
+			var current_val: Variant = overrides.get(prop_name, prop.get("default"))
+			if not choices.is_empty():
+				line_edit.visible = false
+				var option := OptionButton.new()
+				option.name = "EnumValue"
+				option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				for choice in choices:
+					option.add_item(str(choice))
+				if prop_type == TYPE_INT:
+					option.selected = clampi(int(current_val), 0, maxi(0, option.item_count - 1))
+				else:
+					var target_str := str(current_val)
+					var matched_idx := 0
+					for idx in range(option.item_count):
+						if option.get_item_text(idx) == target_str:
+							matched_idx = idx
+							break
+					option.selected = matched_idx
+				row.get_node("HBoxContainer").add_child(option)
+			elif prop_type == TYPE_BOOL:
 				line_edit.visible = false
 				var toggle := CheckBox.new()
 				toggle.name = "BoolValue"
 				toggle.text = "On"
 				toggle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				toggle.button_pressed = bool(
-					overrides.get(prop_name, prop.get("default"))
-				)
+				toggle.button_pressed = bool(current_val)
 				row.get_node("HBoxContainer").add_child(toggle)
 			else:
-				line_edit.text = _value_to_text(
-					overrides.get(prop_name, prop.get("default"))
-				)
+				line_edit.text = _value_to_text(current_val)
 
 		row.set_meta("var_name", prop_name)
 		row.set_meta("var_type", prop_type)
@@ -3212,6 +3247,13 @@ func get_placeable_overrides() -> Dictionary:
 			continue
 		var var_name: String = row.get_meta("var_name")
 		var var_type: int = row.get_meta("var_type")
+		var enum_btn := row.get_node_or_null("HBoxContainer/EnumValue") as OptionButton
+		if enum_btn != null:
+			if var_type == TYPE_INT:
+				overrides[var_name] = enum_btn.selected
+			else:
+				overrides[var_name] = enum_btn.get_item_text(enum_btn.selected) if enum_btn.selected >= 0 else ""
+			continue
 		var toggle := row.get_node_or_null("HBoxContainer/BoolValue") as CheckBox
 		if toggle != null:
 			overrides[var_name] = toggle.button_pressed
