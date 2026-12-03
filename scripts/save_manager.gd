@@ -1028,8 +1028,60 @@ func _collect_placeables() -> Array:
 			],
 			"props": _collect_simple_properties(node),
 			"node_props": _collect_child_script_properties(node),
+			"state": _collect_placeable_runtime_state(node),
 		})
 	return entries
+
+
+func _collect_placeable_runtime_state(root: Node) -> Dictionary:
+	if root.has_method("collect_save_state"):
+		var custom: Variant = root.call("collect_save_state")
+		if custom is Dictionary:
+			return custom
+
+	var state: Dictionary = {}
+	for child: Node in root.find_children("*", "", true, false):
+		var cpath := String(root.get_path_to(child))
+		var cstate: Dictionary = {}
+		if "is_on" in child:
+			cstate["is_on"] = bool(child.get("is_on"))
+		if "is_closed" in child:
+			cstate["is_closed"] = bool(child.get("is_closed"))
+		if "powered" in child:
+			cstate["powered"] = bool(child.get("powered"))
+		if child.has_method("get_output"):
+			cstate["output"] = bool(child.call("get_output"))
+		if not cstate.is_empty():
+			state[cpath] = cstate
+	return state
+
+
+func _restore_placeable_runtime_state(root: Node, state_var: Variant) -> void:
+	if not (state_var is Dictionary):
+		return
+	var state: Dictionary = state_var as Dictionary
+	if state.is_empty():
+		return
+	if root.has_method("restore_save_state"):
+		root.call("restore_save_state", state)
+		return
+
+	for cpath: String in state:
+		var cstate_var: Variant = state[cpath]
+		if not (cstate_var is Dictionary):
+			continue
+		var target := root.get_node_or_null(NodePath(cpath))
+		if target == null:
+			continue
+		var cstate: Dictionary = cstate_var as Dictionary
+		if cstate.has("is_on") and "is_on" in target:
+			target.set("is_on", bool(cstate["is_on"]))
+		if cstate.has("is_closed") and target.has_method("set_closed"):
+			target.call("set_closed", bool(cstate["is_closed"]))
+		if cstate.has("powered") and target.has_method("set_powered"):
+			target.call("set_powered", bool(cstate["powered"]))
+		elif cstate.has("output") and target.has_method("set_output"):
+			target.call("set_output", bool(cstate["output"]))
 
 
 ## Some placeable scenes put their script on a child (EvacPoint's script lives
@@ -1165,6 +1217,7 @@ func _apply_manifest(manifest: Dictionary) -> void:
 				"node": instance,
 				"sublevel": int(entry.get("sublevel", -1)),
 			})
+			_restore_placeable_runtime_state(instance, entry.get("state", {}))
 
 	var player_data: Dictionary = manifest.get("player", {})
 	if player != null and not player_data.is_empty():

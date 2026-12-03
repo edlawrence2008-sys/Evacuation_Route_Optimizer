@@ -42,9 +42,10 @@ const SUSTAINED_FLAMMABILITY: float = 0.15
 ## Chance per neighbour per tick = flammability * this.
 const SPREAD_CHANCE_SCALE: float = 0.65
 const MAX_BURNING_CELLS: int = 96
+const MAX_FLAME_INSTANCES: int = MAX_BURNING_CELLS * 4
 const ASH_PANEL_NAME: String = "Auto_Panel_Bottom_ash"
 const ASH_SCAN_LIMIT: int = 32
-const SMOKE_SAMPLES_PER_TICK: int = 8
+const SMOKE_SAMPLES_PER_TICK: int = 3
 
 var grid: NavGridMap = null
 var burning_cells: Dictionary = {}
@@ -54,16 +55,19 @@ var _visual: MultiMeshInstance3D = null
 var _multimesh: MultiMesh = null
 var _material: ShaderMaterial = null
 var _light: OmniLight3D = null
+var _base_light_energy: float = 1.5
 
 ## item id -> flammability; avoids re-parsing material names every spread roll.
 var _flammability_cache: Dictionary = {}
 var _ash_item: int = -2
+var _pending_spread: Dictionary = {}
 
 
 func setup(grid_ref: NavGridMap) -> void:
 	grid = grid_ref
 	add_to_group("world_fire")
 	set_physics_process(true)
+	set_process(false)
 
 
 func ignite_at_world(world_position: Vector3) -> bool:
@@ -114,6 +118,7 @@ func ignite_cell(cell: Vector3i) -> bool:
 	burning_cells[cell] = (
 		BURN_FUEL if flammability >= SUSTAINED_FLAMMABILITY else SURFACE_FUEL
 	)
+	_notify_hazard_fire_changed()
 	_refresh_visual()
 	return true
 
@@ -128,6 +133,7 @@ func extinguish_at_world(world_position: Vector3, radius: float) -> int:
 		burning_cells.erase(cell)
 		removed += 1
 	if removed > 0:
+		_notify_hazard_fire_changed()
 		_refresh_visual()
 	return removed
 
@@ -169,16 +175,18 @@ func _physics_process(delta: float) -> void:
 	_accum = 0.0
 
 	var burning: Array = burning_cells.keys()
+	var count_before := burning_cells.size()
 	var damage_centers: Array = []
 	var consumed: Array[Vector3i] = []
 	var expired: Array[Vector3i] = []
+	_pending_spread.clear()
 
 	for cell_value: Variant in burning:
 		var cell: Vector3i = cell_value
 		burning_cells[cell] = float(burning_cells[cell]) - step
 		damage_centers.append(_cell_world(cell))
 
-		if burning_cells.size() < MAX_BURNING_CELLS:
+		if burning_cells.size() + _pending_spread.size() < MAX_BURNING_CELLS:
 			_try_spread(cell)
 
 		if float(burning_cells[cell]) <= 0.0:
@@ -186,6 +194,14 @@ func _physics_process(delta: float) -> void:
 				consumed.append(cell)
 			else:
 				expired.append(cell)
+
+	if not _pending_spread.is_empty():
+		for next_cell: Vector3i in _pending_spread:
+			if burning_cells.size() >= MAX_BURNING_CELLS:
+				break
+			if not burning_cells.has(next_cell):
+				burning_cells[next_cell] = _pending_spread[next_cell]
+		_pending_spread.clear()
 
 	if not damage_centers.is_empty():
 		Explosion.damage_area_clustered(
@@ -204,23 +220,37 @@ func _physics_process(delta: float) -> void:
 		_consume_cells(consumed)
 
 	_inject_smoke(burning)
-	_refresh_visual()
+
+	var topology_changed := (
+		burning_cells.size() != count_before
+		or not expired.is_empty()
+		or not consumed.is_empty()
+	)
+	if topology_changed:
+		_notify_hazard_fire_changed()
+		_refresh_visual()
 
 
 func _try_spread(cell: Vector3i) -> void:
 	if _cell_flammability(cell) < SUSTAINED_FLAMMABILITY:
 		return
+	var heat := float(burning_cells.get(cell, 0.0))
+	if heat <= 0.6:
+		return
 	for offset: Vector3i in NEIGHBOURS_6:
 		var neighbour: Vector3i = cell + offset
-		if burning_cells.has(neighbour) or not grid.has_block(neighbour):
+		if burning_cells.has(neighbour) or _pending_spread.has(neighbour) or not grid.has_block(neighbour):
 			continue
 		var flammability := _cell_flammability(neighbour)
 		if flammability <= MIN_FLAMMABILITY:
 			continue
 		var chance := clampf(flammability * SPREAD_CHANCE_SCALE, 0.0, 0.85)
 		if randf() < chance:
-			burning_cells[neighbour] = BURN_FUEL
-			if burning_cells.size() >= MAX_BURNING_CELLS:
+			var child_fuel := clampf(heat * 0.55, 1.5, BURN_FUEL * 0.85)
+			_pending_spread[neighbour] = child_fuel
+			heat = maxf(0.2, heat - 0.35)
+			burning_cells[cell] = heat
+			if burning_cells.size() + _pending_spread.size() >= MAX_BURNING_CELLS:
 				return
 
 
@@ -241,42 +271,61 @@ func _cell_flammability(cell: Vector3i) -> float:
 	return value
 
 
-## Removes the burned blocks, then lets their ash fall to the nearest surface
-## below and places a real ash panel block there.
+## Removes burned blocks and places ash panels in a single grid pass, then
+## lets falling embers ignite flammable surfaces underneath.
 func _consume_cells(cells: Array[Vector3i]) -> void:
 	if grid == null or not is_instance_valid(grid) or cells.is_empty():
 		return
 
-	grid.remove_blocks(cells)
 	var ash_item := _ash_panel_item()
 	if ash_item < 0:
+		grid.remove_blocks(cells)
 		return
+
+	var removing_set: Dictionary = {}
+	for cell: Vector3i in cells:
+		removing_set[cell] = true
 
 	var landing: Dictionary = {}
 	for cell: Vector3i in cells:
-		var target: Variant = _ash_landing_cell(cell)
+		var target: Variant = _ash_landing_cell(cell, removing_set)
 		if target != null:
 			landing[target] = true
 
-	if landing.is_empty():
-		return
-
 	var ash_cells: Array[Vector3i] = []
-	ash_cells.assign(landing.keys())
-	grid.place_blocks(ash_cells, ash_item, 0)
+	if not landing.is_empty():
+		ash_cells.assign(landing.keys())
+
+	if grid.has_method("replace_blocks"):
+		grid.replace_blocks(cells, ash_cells, ash_item, 0)
+	else:
+		grid.remove_blocks(cells)
+		if not ash_cells.is_empty():
+			grid.place_blocks(ash_cells, ash_item, 0)
+
+	# Ember gravity: falling ash/embers can ignite flammable surfaces below.
 	for cell: Vector3i in ash_cells:
-		grid.settle_ash_cell(cell)
+		if burning_cells.size() >= MAX_BURNING_CELLS:
+			break
+		var support := cell + Vector3i.DOWN
+		if burning_cells.has(support) or not grid.has_block(support):
+			continue
+		var flammability := _cell_flammability(support)
+		if flammability > MIN_FLAMMABILITY:
+			burning_cells[support] = (
+				BURN_FUEL * 0.6 if flammability >= SUSTAINED_FLAMMABILITY else SURFACE_FUEL
+			)
 
 
 ## First empty cell above a solid block in this column, or null when the column
 ## has no floor within ASH_SCAN_LIMIT cells.
-func _ash_landing_cell(start: Vector3i) -> Variant:
+func _ash_landing_cell(start: Vector3i, removing_set: Dictionary = {}) -> Variant:
 	var cell := start
 	for _index in ASH_SCAN_LIMIT:
-		if grid.has_block(cell):
+		if grid.has_block(cell) and not removing_set.has(cell):
 			return null
 		var below := cell + Vector3i.DOWN
-		if grid.has_block(below):
+		if grid.has_block(below) and not removing_set.has(below):
 			return cell
 		cell = below
 	return null
@@ -301,28 +350,40 @@ func _ash_panel_item() -> int:
 
 
 ## Feed the same block smoke CA used by the gas/smoke tool, sampling a handful of
-## burning cells per tick instead of adding one emitter per cell.
+## burning cells per tick in one batch instead of adding one emitter per cell.
 func _inject_smoke(cells: Array) -> void:
 	if cells.is_empty():
 		return
 	var hazard := get_tree().get_first_node_in_group("hazard_world")
-	if hazard == null or not hazard.has_method("add_smoke"):
+	if hazard == null:
 		return
 	var stride := maxi(
 		1,
 		int(ceil(float(cells.size()) / float(SMOKE_SAMPLES_PER_TICK)))
 	)
+	var positions: Array = []
 	var index := 0
 	for cell_value: Variant in cells:
 		if index % stride == 0:
 			var cell: Vector3i = cell_value
-			hazard.call(
-				"add_smoke",
-				_cell_world(cell) + Vector3.UP * 0.8,
-				0.32,
-				1.3
-			)
+			positions.append(_cell_world(cell) + Vector3.UP * 0.8)
 		index += 1
+	if positions.is_empty():
+		return
+	if hazard.has_method("add_smoke_batch"):
+		hazard.call("add_smoke_batch", positions, 0.35, 0.9)
+	elif hazard.has_method("add_smoke"):
+		for pos: Vector3 in positions:
+			hazard.call("add_smoke", pos, 0.35, 0.9)
+
+
+func _notify_hazard_fire_changed() -> void:
+	var tree := get_tree()
+	if tree == null:
+		return
+	var hazard := tree.get_first_node_in_group("hazard_world")
+	if hazard != null and hazard.has_method("mark_fire_dirty"):
+		hazard.call("mark_fire_dirty")
 
 
 func _cell_world(cell: Vector3i) -> Vector3:
@@ -331,100 +392,104 @@ func _cell_world(cell: Vector3i) -> Vector3:
 	return grid.to_global(grid.map_to_local(cell))
 
 
+func _process(_delta: float) -> void:
+	if not is_instance_valid(_light) or not _light.visible:
+		set_process(false)
+		return
+	var t := Time.get_ticks_msec() * 0.008
+	_light.light_energy = _base_light_energy * (
+		0.88 + 0.12 * sin(t) + 0.06 * sin(t * 2.7 + 1.4)
+	)
+
+
 func _refresh_visual() -> void:
 	if burning_cells.is_empty():
 		if is_instance_valid(_visual):
 			_visual.visible = false
 		if is_instance_valid(_light):
 			_light.visible = false
+		set_process(false)
 		return
 
 	_ensure_fire_visual()
-	var transforms: Array[Transform3D] = []
-	var phases: Array[float] = []
-	var first := Vector3.ZERO
-	var has_first := false
-	var t := Time.get_ticks_msec() * 0.01
-	var camera_pos := Vector3.ZERO
-	var has_camera := false
-	var viewport := get_viewport()
-	if viewport != null:
-		var camera := viewport.get_camera_3d()
-		if camera != null:
-			camera_pos = camera.global_position
-			has_camera = true
+	var instance_idx := 0
+	var centroid := Vector3.ZERO
+	var count := 0
+	var minimum := Vector3.INF
+	var maximum := -Vector3.INF
 
 	for cell_value: Variant in burning_cells:
 		var cell: Vector3i = cell_value
 		var world_pos := _cell_world(cell)
-		if not has_first:
-			first = world_pos
-			has_first = true
-		var flame_position: Variant = _flame_world_position(
-			cell,
-			camera_pos,
-			has_camera
+		minimum = minimum.min(world_pos)
+		maximum = maximum.max(world_pos)
+		centroid += world_pos
+		count += 1
+		var phase := fposmod(
+			float(cell.x * 37 + cell.y * 61 + cell.z * 19) * 0.017,
+			1.0
 		)
-		if flame_position == null:
-			continue
-		var scale := 1.0 + sin(t + float(cell.x + cell.z)) * 0.08
-		transforms.append(Transform3D(
-			Basis.from_scale(Vector3(scale, scale, scale)),
-			flame_position
-		))
-		phases.append(
-			fposmod(float(cell.x * 37 + cell.y * 61 + cell.z * 19) * 0.017, 1.0)
-		)
+		instance_idx = _append_flame_instances(cell, world_pos, phase, instance_idx)
+		if instance_idx >= MAX_FLAME_INSTANCES:
+			break
 
-	_multimesh.instance_count = transforms.size()
-	for index in transforms.size():
-		_multimesh.set_instance_transform(index, transforms[index])
-		_multimesh.set_instance_custom_data(
-			index,
-			Color(phases[index], 0.0, 0.0, 0.0)
+	_multimesh.visible_instance_count = instance_idx
+	_visual.visible = instance_idx > 0
+	if _visual.visible:
+		_visual.custom_aabb = AABB(
+			minimum - Vector3(2.0, 1.0, 2.0),
+			(maximum - minimum) + Vector3(4.0, 4.0, 4.0)
 		)
-
-	_visual.visible = not transforms.is_empty()
 	if is_instance_valid(_light):
-		_light.visible = not transforms.is_empty()
-		_light.global_position = first + Vector3.UP * 0.8
+		_light.visible = instance_idx > 0
+		if _light.visible and count > 0:
+			_light.global_position = (centroid / float(count)) + Vector3.UP * 0.85
+			_base_light_energy = clampf(1.35 + sqrt(float(count)) * 0.25, 1.35, 2.8)
+			_light.omni_range = clampf(4.5 + sqrt(float(count)) * 0.85, 4.5, 11.0)
+			set_process(true)
+		else:
+			set_process(false)
 
 
-## Pick an exposed face for the flame: top when the cell is exposed upward,
-## otherwise the side face that most directly faces the camera. Fully enclosed
-## cells return null and draw nothing.
-func _flame_world_position(
+## Places an upright flame on the top face when exposed upward, or on exposed
+## side faces when covered. Returns the updated MultiMesh instance index.
+func _append_flame_instances(
 	cell: Vector3i,
-	camera_pos: Vector3,
-	has_camera: bool
-) -> Variant:
-	if grid == null or not is_instance_valid(grid):
-		return null
+	center: Vector3,
+	phase: float,
+	start_idx: int
+) -> int:
+	if grid == null or not is_instance_valid(grid) or start_idx >= MAX_FLAME_INSTANCES:
+		return start_idx
 	var size: Vector3 = grid.cell_size
-	var center := _cell_world(cell)
 	if not grid.has_block(cell + Vector3i(0, 1, 0)):
-		return center + Vector3.UP * (size.y * 0.5 + 0.15)
+		var top_pos := center + Vector3.UP * (size.y * 0.48)
+		_multimesh.set_instance_transform(
+			start_idx,
+			Transform3D(Basis.IDENTITY, top_pos)
+		)
+		_multimesh.set_instance_custom_data(start_idx, Color(phase, 0.0, 0.0, 0.0))
+		return start_idx + 1
 
-	var best_dir := Vector3i.ZERO
-	var best_score := -2.0
+	var idx := start_idx
+	var side_basis := Basis.from_scale(Vector3(0.75, 0.8, 0.75))
 	for dir: Vector3i in SIDE_DIRS:
+		if idx >= MAX_FLAME_INSTANCES:
+			break
 		if grid.has_block(cell + dir):
 			continue
-		var face := center + Vector3(dir) * size * 0.5
-		var score := 0.0
-		if has_camera:
-			score = Vector3(dir).dot((camera_pos - face).normalized())
-		if score > best_score:
-			best_score = score
-			best_dir = dir
-
-	if best_dir == Vector3i.ZERO:
-		return null
-	return (
-		center
-		+ Vector3(best_dir) * size * 0.5
-		+ Vector3(best_dir) * 0.15
-	)
+		var side_pos := (
+			center
+			+ Vector3(dir) * (size * 0.52)
+			- Vector3.UP * (size.y * 0.35)
+		)
+		_multimesh.set_instance_transform(idx, Transform3D(side_basis, side_pos))
+		_multimesh.set_instance_custom_data(
+			idx,
+			Color(fposmod(phase + float(idx) * 0.13, 1.0), 0.0, 0.0, 0.0)
+		)
+		idx += 1
+	return idx
 
 
 func _ensure_fire_visual() -> void:
@@ -439,20 +504,23 @@ func _ensure_fire_visual() -> void:
 	_multimesh.transform_format = MultiMesh.TRANSFORM_3D
 	_multimesh.use_custom_data = true
 	var quad := QuadMesh.new()
-	quad.size = Vector2(0.7, 0.7)
+	quad.size = Vector2(0.92, 1.05)
+	quad.center_offset = Vector3(0.0, 0.48, 0.0)
 	_multimesh.mesh = quad
+	_multimesh.instance_count = MAX_FLAME_INSTANCES
+	_multimesh.visible_instance_count = 0
 	_visual.multimesh = _multimesh
 	_material = ShaderMaterial.new()
 	_material.shader = FIRE_SHADER
 	_material.set_shader_parameter("fire_texture", FIRE_TEXTURE)
 	_material.set_shader_parameter("frame_count", fire_frame_count())
-	_material.set_shader_parameter("frames_per_second", 12.5)
+	_material.set_shader_parameter("frames_per_second", 14.0)
 	_visual.material_override = _material
 	_add_to_scene(_visual)
 
 	_light = OmniLight3D.new()
-	_light.light_color = Color(1.0, 0.42, 0.08, 1.0)
-	_light.light_energy = 1.5
+	_light.light_color = Color(1.0, 0.46, 0.12, 1.0)
+	_light.light_energy = _base_light_energy
 	_light.omni_range = 4.5
 	_light.shadow_enabled = false
 	_add_to_scene(_light)

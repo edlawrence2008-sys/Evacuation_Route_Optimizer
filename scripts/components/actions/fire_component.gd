@@ -33,6 +33,7 @@ func ignite() -> void:
 	_tick = 0.0
 	set_process(true)
 	state_changed.emit(true)
+	_notify_hazard_fire_changed()
 
 	if fire_effect_scene != null:
 		_effect = fire_effect_scene.instantiate() as Node3D
@@ -56,10 +57,22 @@ func _stop() -> void:
 	burning = false
 	set_process(false)
 	state_changed.emit(false)
+	_notify_hazard_fire_changed()
 
 	if _effect != null and is_instance_valid(_effect):
 		_effect.queue_free()
 	_effect = null
+
+
+func _notify_hazard_fire_changed() -> void:
+	if not is_inside_tree():
+		return
+	var tree := get_tree()
+	if tree == null:
+		return
+	var hazard := tree.get_first_node_in_group("hazard_world")
+	if hazard != null and hazard.has_method("mark_fire_dirty"):
+		hazard.call("mark_fire_dirty")
 
 
 func _process(delta: float) -> void:

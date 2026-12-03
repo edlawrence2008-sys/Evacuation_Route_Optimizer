@@ -7,6 +7,9 @@ extends RefCounted
 
 const MAX_TERRAIN_CELLS: int = 4096
 
+static var _damage_sphere: SphereShape3D = null
+static var _damage_query: PhysicsShapeQueryParameters3D = null
+
 
 static func explode(
 	source: Node,
@@ -32,16 +35,20 @@ static func damage_area(
 	if world == null or radius <= 0.0 or damage <= 0.0:
 		return
 
-	var sphere := SphereShape3D.new()
-	sphere.radius = maxf(radius, 0.1)
+	if _damage_sphere == null:
+		_damage_sphere = SphereShape3D.new()
+	_damage_sphere.radius = maxf(radius, 0.1)
 
-	var query := PhysicsShapeQueryParameters3D.new()
-	query.shape = sphere
-	query.transform = Transform3D(Basis.IDENTITY, center)
-	query.collide_with_areas = false
-	query.collide_with_bodies = true
+	if _damage_query == null:
+		_damage_query = PhysicsShapeQueryParameters3D.new()
+		_damage_query.shape = _damage_sphere
+		_damage_query.collide_with_areas = false
+		_damage_query.collide_with_bodies = true
+		# Skip static terrain chunks on layer 1; damageable entities use layer 2+.
+		_damage_query.collision_mask = 0x7FFFFFFE
+	_damage_query.transform = Transform3D(Basis.IDENTITY, center)
 
-	for hit in world.direct_space_state.intersect_shape(query, 64):
+	for hit in world.direct_space_state.intersect_shape(_damage_query, 64):
 		var collider: Object = hit.get("collider")
 		if collider is Node:
 			_damage_node(collider as Node, damage)

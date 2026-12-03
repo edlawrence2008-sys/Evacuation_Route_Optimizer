@@ -386,6 +386,8 @@ func _physics_process(delta):
 
 	if Input.is_action_just_pressed("jump"):
 		_handle_jump()
+	elif Input.is_action_pressed("jump") and _is_in_water():
+		velocity.y = move_toward(velocity.y, 4.2, 16.0 * delta)
 
 	was_on_floor = is_on_floor()
 
@@ -544,6 +546,20 @@ func _handle_jump():
 		_on_ledge_jump()
 	elif is_wall_running and can_wall_jump and wall_stamina >= parameters.new_wall_jump_cost:
 		_on_wall_jump()
+	elif _is_in_water():
+		if is_sliding: _exit_slide()
+		_on_jump()
+
+
+func _is_in_water() -> bool:
+	var tree := get_tree()
+	if tree == null:
+		return false
+	var water := tree.get_first_node_in_group("water_world")
+	if water == null or not water.has_method("sample_water"):
+		return false
+	var sample: Variant = water.call("sample_water", global_position + Vector3.UP * 0.25)
+	return sample is Dictionary and not (sample as Dictionary).is_empty()
 
 func set_movement_enabled(enabled: bool) -> void:
 	movement_enabled = enabled

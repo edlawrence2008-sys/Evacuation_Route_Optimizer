@@ -39,6 +39,21 @@ func _ready() -> void:
 	_apply_gate_config()
 
 
+func collect_save_state() -> Dictionary:
+	return {
+		"gate_type": gate_type,
+		"invert_output": invert_output,
+	}
+
+
+func restore_save_state(state: Dictionary) -> void:
+	if state.has("gate_type"):
+		gate_type = String(state["gate_type"])
+	if state.has("invert_output"):
+		invert_output = bool(state["invert_output"])
+	_apply_gate_config()
+
+
 func _on_interacted(_actor: Node) -> void:
 	var idx: int = GATE_TYPES.find(gate_type)
 	idx = (idx + 1) % GATE_TYPES.size()

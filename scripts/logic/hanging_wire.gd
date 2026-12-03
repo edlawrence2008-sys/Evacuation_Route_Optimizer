@@ -11,10 +11,18 @@ const SOLVER_ITERATIONS: int = 6
 const SLEEP_EPSILON_SQ: float = 0.0000003
 const SLEEP_TICKS_REQUIRED: int = 12
 const HANGING_SHADER := preload("res://shaders/hanging_wire.gdshader")
+const PERCH_SCRIPT := preload("res://scripts/world/wire_boid_perch.gd")
 
 var wire_id: int = 0
+var is_conductive: bool = true
+var enable_boid_perch: bool = true
 var anchor_a: Vector3 = Vector3.ZERO
 var anchor_b: Vector3 = Vector3.ZERO
+
+var body_a: RigidBody3D = null
+var local_a: Vector3 = Vector3.ZERO
+var body_b: RigidBody3D = null
+var local_b: Vector3 = Vector3.ZERO
 
 var has_cell_a: bool = false
 var cell_a: Vector3i = Vector3i.ZERO
@@ -29,6 +37,7 @@ var u_b: int = 0
 var v_b: int = 0
 
 var slack: float = 1.12
+var rope_length: float = 0.5
 var segment_count: int = 12
 var powered: bool = false
 
@@ -37,6 +46,7 @@ var _points: PackedVector3Array = PackedVector3Array()
 var _prev_points: PackedVector3Array = PackedVector3Array()
 var _asleep: bool = false
 var _still_ticks: int = 0
+var _wake_probe_tick: int = 0
 
 var _mesh_instance: MeshInstance3D = null
 var _mesh: ArrayMesh = null
@@ -45,6 +55,7 @@ var _image: Image = null
 var _texture: ImageTexture = null
 var _tex_w: int = 0
 var _tex_h: int = 0
+var _perch_node: Node3D = null
 
 
 func setup(a: Vector3, b: Vector3, slack_ratio: float = 1.12, segs: int = 12) -> void:
@@ -54,13 +65,13 @@ func setup(a: Vector3, b: Vector3, slack_ratio: float = 1.12, segs: int = 12) ->
 	segment_count = clampi(segs, 4, 32)
 
 	var chord_len: float = maxf(anchor_a.distance_to(anchor_b), 0.1)
-	var total_len: float = maxf(chord_len * slack, 0.15)
-	_segment_len = total_len / float(segment_count)
+	rope_length = maxf(chord_len * slack, 0.15)
+	_segment_len = rope_length / float(segment_count)
 
 	_points.resize(segment_count + 1)
 	_prev_points.resize(segment_count + 1)
 
-	var sag_seed: float = maxf(total_len - chord_len, 0.05) * 0.65
+	var sag_seed: float = maxf(rope_length - chord_len, 0.05) * 0.65
 	for i in range(segment_count + 1):
 		var t: float = float(i) / float(segment_count)
 		var p: Vector3 = anchor_a.lerp(anchor_b, t)
@@ -70,6 +81,7 @@ func setup(a: Vector3, b: Vector3, slack_ratio: float = 1.12, segs: int = 12) ->
 		_prev_points[i] = p
 
 	_ensure_visual_nodes()
+	_ensure_perch_node(chord_len)
 	set_powered(powered)
 	wake()
 
@@ -79,6 +91,19 @@ func setup(a: Vector3, b: Vector3, slack_ratio: float = 1.12, segs: int = 12) ->
 	_asleep = false
 	_still_ticks = 0
 	_rebuild_plane_and_rasterize()
+
+
+func set_body_attachments(
+	a_body: RigidBody3D,
+	a_local: Vector3,
+	b_body: RigidBody3D,
+	b_local: Vector3
+) -> void:
+	body_a = a_body
+	local_a = a_local
+	body_b = b_body
+	local_b = b_local
+	wake()
 
 
 func set_anchors_metadata(meta_a: Dictionary, meta_b: Dictionary) -> void:
@@ -125,10 +150,31 @@ func get_image() -> Image:
 
 
 func step_physics(delta: float) -> void:
-	if _asleep or _points.size() < 2:
+	var dt: float = clampf(delta, 0.001, 0.05)
+
+	if body_a != null and is_instance_valid(body_a):
+		var new_a: Vector3 = body_a.to_global(local_a)
+		if new_a.distance_squared_to(anchor_a) > 0.000001:
+			anchor_a = new_a
+			wake()
+	if body_b != null and is_instance_valid(body_b):
+		var new_b: Vector3 = body_b.to_global(local_b)
+		if new_b.distance_squared_to(anchor_b) > 0.000001:
+			anchor_b = new_b
+			wake()
+
+	_solve_rigid_body_constraint(dt)
+
+	if _asleep:
+		_wake_probe_tick = (_wake_probe_tick + 1) & 7
+		if _wake_probe_tick == 0 and _probe_dynamic_collision():
+			wake()
+		else:
+			return
+
+	if _points.size() < 2:
 		return
 
-	var dt: float = clampf(delta, 0.001, 0.05)
 	var max_disp_sq: float = _solve_step(dt)
 
 	if max_disp_sq < SLEEP_EPSILON_SQ:
@@ -139,6 +185,43 @@ func step_physics(delta: float) -> void:
 		_still_ticks = 0
 
 	_rebuild_plane_and_rasterize()
+
+
+func _solve_rigid_body_constraint(dt: float) -> void:
+	var has_a: bool = body_a != null and is_instance_valid(body_a) and not body_a.freeze
+	var has_b: bool = body_b != null and is_instance_valid(body_b) and not body_b.freeze
+	if not has_a and not has_b:
+		return
+
+	var diff: Vector3 = anchor_b - anchor_a
+	var dist: float = diff.length()
+	if dist <= rope_length or dist < 0.001:
+		return
+
+	var dir: Vector3 = diff / dist
+	var stretch: float = dist - rope_length
+
+	var r_a: Vector3 = (anchor_a - body_a.global_position) if has_a else Vector3.ZERO
+	var r_b: Vector3 = (anchor_b - body_b.global_position) if has_b else Vector3.ZERO
+	var v_a: Vector3 = (body_a.linear_velocity + body_a.angular_velocity.cross(r_a)) if has_a else Vector3.ZERO
+	var v_b: Vector3 = (body_b.linear_velocity + body_b.angular_velocity.cross(r_b)) if has_b else Vector3.ZERO
+
+	var rel_vel: float = (v_b - v_a).dot(dir)
+	var inv_mass_a: float = (1.0 / maxf(body_a.mass, 0.1)) if has_a else 0.0
+	var inv_mass_b: float = (1.0 / maxf(body_b.mass, 0.1)) if has_b else 0.0
+	var inv_mass_sum: float = inv_mass_a + inv_mass_b
+	if inv_mass_sum <= 0.0001:
+		return
+
+	var bias: float = (stretch / dt) * 0.28
+	var impulse_mag: float = (rel_vel + bias) / inv_mass_sum
+	if impulse_mag <= 0.0:
+		return
+
+	if has_a:
+		body_a.apply_impulse(dir * impulse_mag, r_a)
+	if has_b:
+		body_b.apply_impulse(-dir * impulse_mag, r_b)
 
 
 func _solve_step(dt: float) -> float:
@@ -175,6 +258,8 @@ func _solve_step(dt: float) -> float:
 				_points[i] = p1 + half_corr
 				_points[i + 1] = p2 - half_corr
 
+	_collide_points_with_world(old_positions)
+
 	var max_disp_sq: float = 0.0
 	for i in range(1, n - 1):
 		var d_sq: float = _points[i].distance_squared_to(old_positions[i])
@@ -183,13 +268,84 @@ func _solve_step(dt: float) -> float:
 	return max_disp_sq
 
 
+func _collide_points_with_world(old_positions: PackedVector3Array) -> void:
+	if not is_inside_tree():
+		return
+	var world := get_world_3d()
+	if world == null:
+		return
+	var space_state := world.direct_space_state
+	if space_state == null:
+		return
+
+	var n: int = _points.size()
+	var rope_radius: float = 0.04
+	var query := PhysicsRayQueryParameters3D.new()
+	query.collision_mask = 1
+	query.collide_with_bodies = true
+	query.collide_with_areas = false
+	query.hit_from_inside = false
+
+	for i in range(1, n - 1):
+		var cur: Vector3 = _points[i]
+		var prev: Vector3 = old_positions[i]
+		var delta_p: Vector3 = cur - prev
+		var from_pt: Vector3 = prev + Vector3(0.0, rope_radius, 0.0)
+		var to_pt: Vector3 = cur - Vector3(0.0, rope_radius, 0.0)
+		if delta_p.length_squared() > 0.00001:
+			from_pt = prev
+			to_pt = cur + delta_p.normalized() * rope_radius
+		if from_pt.distance_squared_to(to_pt) < 0.00001:
+			continue
+
+		var excl: Array[RID] = []
+		if i == 1 and body_a != null and is_instance_valid(body_a):
+			excl.append(body_a.get_rid())
+		elif i == n - 2 and body_b != null and is_instance_valid(body_b):
+			excl.append(body_b.get_rid())
+		query.exclude = excl
+		query.from = from_pt
+		query.to = to_pt
+
+		var hit: Dictionary = space_state.intersect_ray(query)
+		if not hit.is_empty():
+			var hit_pos: Vector3 = hit["position"]
+			var hit_normal: Vector3 = (hit["normal"] as Vector3).normalized()
+			var resolved: Vector3 = hit_pos + hit_normal * rope_radius
+			_points[i] = resolved
+			_prev_points[i] = resolved.lerp(_prev_points[i], 0.35)
+
+
+func _probe_dynamic_collision() -> bool:
+	if not is_inside_tree() or _points.size() < 3:
+		return false
+	var world := get_world_3d()
+	if world == null or world.direct_space_state == null:
+		return false
+	var mid: Vector3 = _points[_points.size() >> 1]
+	var query := PhysicsRayQueryParameters3D.create(
+		mid + Vector3(0.0, 0.15, 0.0),
+		mid - Vector3(0.0, 0.15, 0.0),
+		1
+	)
+	var hit: Dictionary = world.direct_space_state.intersect_ray(query)
+	if not hit.is_empty() and hit.get("collider") is RigidBody3D:
+		return true
+	return false
+
+
 func _ensure_visual_nodes() -> void:
 	if _mesh_instance != null and is_instance_valid(_mesh_instance):
 		return
 	_mesh = ArrayMesh.new()
 	_material = ShaderMaterial.new()
 	_material.shader = HANGING_SHADER
-	_material.set_shader_parameter("powered", 1.0 if powered else 0.0)
+	if not is_conductive:
+		_material.set_shader_parameter("off_color", Color(0.54, 0.41, 0.27))
+		_material.set_shader_parameter("on_color", Color(0.54, 0.41, 0.27))
+		_material.set_shader_parameter("powered", 0.0)
+	else:
+		_material.set_shader_parameter("powered", 1.0 if powered else 0.0)
 
 	_mesh_instance = MeshInstance3D.new()
 	_mesh_instance.name = "WirePlane"
@@ -301,6 +457,19 @@ func _rebuild_plane_and_rasterize() -> void:
 
 	_mesh.clear_surfaces()
 	_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	if _perch_node != null and is_instance_valid(_perch_node) and _points.size() >= 2:
+		_perch_node.global_position = _points[_points.size() >> 1]
+
+
+func _ensure_perch_node(chord_len: float) -> void:
+	if not enable_boid_perch:
+		return
+	if _perch_node != null and is_instance_valid(_perch_node):
+		return
+	_perch_node = PERCH_SCRIPT.new()
+	_perch_node.name = "WireBoidPerch"
+	_perch_node.call("set_capacity", clampi(int(floor(chord_len * 1.5)), 2, 10))
+	add_child(_perch_node)
 
 
 func _rasterize_bresenham(x0: int, y0: int, x1: int, y1: int) -> void:
@@ -385,6 +554,8 @@ func to_dict() -> Dictionary:
 		"b": [anchor_b.x, anchor_b.y, anchor_b.z],
 		"slack": slack,
 		"segments": segment_count,
+		"is_conductive": is_conductive,
+		"enable_boid_perch": enable_boid_perch,
 		"has_cell_a": has_cell_a,
 		"cell_a": [cell_a.x, cell_a.y, cell_a.z],
 		"face_a": face_a,
@@ -407,6 +578,8 @@ static func from_dict(d: Dictionary) -> Node3D:
 	var b := Vector3(float(b_arr[0]), float(b_arr[1]), float(b_arr[2]))
 	var slack_val: float = float(d.get("slack", 1.12))
 	var segs: int = int(d.get("segments", 12))
+	hw.is_conductive = bool(d.get("is_conductive", true))
+	hw.enable_boid_perch = bool(d.get("enable_boid_perch", hw.is_conductive))
 
 	hw.has_cell_a = bool(d.get("has_cell_a", false))
 	if hw.has_cell_a:

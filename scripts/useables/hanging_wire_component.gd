@@ -7,18 +7,21 @@ extends UseComponent
 ## Left-click sets endpoint A then endpoint B; right-click cancels or removes
 ## the nearest hanging wire; Q cycles slack (tight / medium / loose).
 
-const SLACK_PRESETS: PackedFloat32Array = [1.03, 1.12, 1.28]
+const SLACK_PRESETS: PackedFloat32Array = [1.03, 1.12, 1.28, 1.45]
 
 @export var description: String = (
 	"Strings a hanging pixel-spline cable between two points. Left-click A then B "
-	+ "to connect, right-click to cancel or cut a cable, Q to cycle slack."
+	+ "to connect, right-click to cancel or cut a cable, Q or scroll to adjust slack."
 )
 @export_range(2.0, 64.0, 1.0) var reach: float = 28.0
+@export_range(1.01, 2.0, 0.01) var slack: float = 1.12
+var hide_face_indicator: bool = true
 
 var _has_anchor_a: bool = false
 var _anchor_a: Vector3 = Vector3.ZERO
 var _meta_a: Dictionary = {}
-var _slack_index: int = 1
+var _body_a: RigidBody3D = null
+var _local_a: Vector3 = Vector3.ZERO
 
 
 func use(actor: Node, origin: Vector3, direction: Vector3) -> void:
@@ -35,18 +38,24 @@ func use(actor: Node, origin: Vector3, direction: Vector3) -> void:
 	begin_cooldown()
 	var pos: Vector3 = hit["pos"]
 	var meta: Dictionary = hit["meta"]
+	var body: RigidBody3D = hit.get("body") as RigidBody3D
+	var local_pt: Vector3 = body.to_local(pos) if body != null else Vector3.ZERO
 
 	if not _has_anchor_a:
 		_has_anchor_a = true
 		_anchor_a = pos
 		_meta_a = meta
+		_body_a = body
+		_local_a = local_pt
 		return
 
 	if _anchor_a.distance_to(pos) >= 0.15:
-		wn.call("add_hanging_wire", _anchor_a, pos, _current_slack(), _meta_a, meta)
+		wn.call("add_hanging_wire", _anchor_a, pos, _current_slack(), _meta_a, meta, _body_a, _local_a, body, local_pt)
 
 	_has_anchor_a = false
 	_meta_a = {}
+	_body_a = null
+	_local_a = Vector3.ZERO
 	wn.call("hide_preview")
 
 
@@ -57,6 +66,8 @@ func alt_use(actor: Node, origin: Vector3, direction: Vector3) -> void:
 	if _has_anchor_a:
 		_has_anchor_a = false
 		_meta_a = {}
+		_body_a = null
+		_local_a = Vector3.ZERO
 		wn.call("hide_preview")
 		return
 	if not can_use(actor):
@@ -69,13 +80,34 @@ func tool_preview(actor: Node, origin: Vector3, direction: Vector3) -> void:
 	var wn := _wire_network(actor)
 	if wn == null:
 		return
+
+	var near_power: int = int(wn.call("get_hanging_wire_power_near", origin, direction, 0.75))
+	var status_text: String = ""
+	var col := Color(1.0, 0.55, 0.15, 0.95)
+	if near_power == 1:
+		status_text = "HANGING WIRE: POWERED (ON)"
+		col = Color(0.25, 1.0, 0.35, 0.95)
+	elif near_power == 0:
+		status_text = "HANGING WIRE: UNPOWERED (OFF)"
+		col = Color(0.85, 0.25, 0.2, 0.95)
+
 	var hit: Dictionary = _aim_anchor(actor, wn, origin, direction)
 	if _has_anchor_a:
+		var a_pos: Vector3 = _body_a.to_global(_local_a) if (_body_a != null and is_instance_valid(_body_a)) else _anchor_a
 		var end_pos: Vector3 = hit["pos"] if not hit.is_empty() else (origin + direction.normalized() * 6.0)
-		wn.call("show_hanging_preview", _anchor_a, end_pos, _current_slack())
+		var slack_label: String = status_text if not status_text.is_empty() else ("HANGING WIRE  |  Slack: %.2fx (Q / Scroll)" % _current_slack())
+		wn.call("show_hanging_preview", a_pos, end_pos, _current_slack(), slack_label, col)
 	elif not hit.is_empty() and bool((hit["meta"] as Dictionary).get("valid", false)):
 		var m: Dictionary = hit["meta"]
-		wn.call("show_texel_preview", m["cell"], int(m["face"]), int(m["u"]), int(m["v"]), 0)
+		var cell: Vector3i = m["cell"]
+		var face: int = int(m["face"])
+		var u: int = int(m["u"])
+		var v: int = int(m["v"])
+		if status_text.is_empty() and bool(wn.call("has_wire_texel", cell, face, u, v)):
+			var is_on: bool = bool(wn.call("is_texel_powered", cell, face, u, v))
+			status_text = "WIRE: POWERED (ON)" if is_on else "WIRE: UNPOWERED (OFF)"
+			col = Color(0.25, 1.0, 0.35, 0.95) if is_on else Color(0.85, 0.25, 0.2, 0.95)
+		wn.call("show_texel_preview", cell, face, u, v, 0, status_text, col)
 	else:
 		wn.call("hide_preview")
 
@@ -83,30 +115,36 @@ func tool_preview(actor: Node, origin: Vector3, direction: Vector3) -> void:
 func tool_preview_hidden() -> void:
 	_has_anchor_a = false
 	_meta_a = {}
+	_body_a = null
+	_local_a = Vector3.ZERO
 	var wn := _wire_network(null)
 	if wn != null:
 		wn.call("hide_preview")
 
 
 func rotate_held(_actor: Node, _step_degrees: float) -> bool:
-	_slack_index = (_slack_index + 1) % SLACK_PRESETS.size()
+	var best_idx: int = 0
+	var best_err: float = INF
+	for i in range(SLACK_PRESETS.size()):
+		var err: float = absf(SLACK_PRESETS[i] - slack)
+		if err < best_err:
+			best_err = err
+			best_idx = i
+	slack = SLACK_PRESETS[(best_idx + 1) % SLACK_PRESETS.size()]
+	return true
+
+
+func adjust_scroll(direction_sign: float) -> bool:
+	slack = clampf(snappedf(slack + direction_sign * 0.03, 0.01), 1.01, 2.0)
 	return true
 
 
 func _current_slack() -> float:
-	return SLACK_PRESETS[_slack_index]
+	return clampf(slack, 1.01, 2.0)
 
 
 func _aim_anchor(actor: Node, wn: Node, origin: Vector3, direction: Vector3) -> Dictionary:
-	# First try snapping to a voxel texel on NavGridMap.
-	var surf: Dictionary = wn.call("raycast_surface", actor, origin, direction, reach)
-	if bool(surf.get("valid", false)):
-		return {
-			"pos": surf["world_pos"],
-			"meta": surf,
-		}
-
-	# Fallback: allow anchoring onto placeable devices/poles (Area3D or PhysicsBody3D).
+	# Check physics hit first so RigidBody3D targets (sub-levels/props) can attach cleanly.
 	if actor is Node3D:
 		var world: World3D = (actor as Node3D).get_world_3d()
 		if world != null:
@@ -118,9 +156,39 @@ func _aim_anchor(actor: Node, wn: Node, origin: Vector3, direction: Vector3) -> 
 				query.exclude = [(actor as CollisionObject3D).get_rid()]
 			var hit: Dictionary = world.direct_space_state.intersect_ray(query)
 			if not hit.is_empty():
+				var collider: Variant = hit.get("collider")
+				if collider is RigidBody3D:
+					return {
+						"pos": hit["position"],
+						"meta": {"valid": false},
+						"body": collider,
+					}
+
+	# Snap to a voxel texel on NavGridMap.
+	var surf: Dictionary = wn.call("raycast_surface", actor, origin, direction, reach)
+	if bool(surf.get("valid", false)):
+		return {
+			"pos": surf["world_pos"],
+			"meta": surf,
+			"body": null,
+		}
+
+	# Fallback: Area3D / static collider.
+	if actor is Node3D:
+		var world2: World3D = (actor as Node3D).get_world_3d()
+		if world2 != null:
+			var end2: Vector3 = origin + direction.normalized() * reach
+			var query2 := PhysicsRayQueryParameters3D.create(origin, end2)
+			query2.collide_with_bodies = true
+			query2.collide_with_areas = true
+			if actor is CollisionObject3D:
+				query2.exclude = [(actor as CollisionObject3D).get_rid()]
+			var hit2: Dictionary = world2.direct_space_state.intersect_ray(query2)
+			if not hit2.is_empty():
 				return {
-					"pos": hit["position"],
+					"pos": hit2["position"],
 					"meta": {"valid": false},
+					"body": null,
 				}
 
 	return {}

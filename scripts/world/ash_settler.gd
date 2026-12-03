@@ -99,8 +99,6 @@ static func compact_world_column(grid: NavGridMap, bottom: Vector3i) -> void:
 	if normal < 0:
 		return
 
-	grid.remove_blocks(ash_cells)
-
 	var output_items: Array[int] = []
 	var output_orientations: Array[int] = []
 	var index := 0
@@ -119,6 +117,23 @@ static func compact_world_column(grid: NavGridMap, bottom: Vector3i) -> void:
 			output_items.append(items[index])
 			output_orientations.append(orientations[index])
 			index += 1
+
+	# Skip grid mutations and nav/chunk rebuilds if the column is already compact.
+	var unchanged := output_items.size() == ash_cells.size()
+	if unchanged:
+		for offset in output_items.size():
+			var expected_cell := Vector3i(bottom.x, bottom.y + offset, bottom.z)
+			if (
+				ash_cells[offset] != expected_cell
+				or items[offset] != output_items[offset]
+				or orientations[offset] != output_orientations[offset]
+			):
+				unchanged = false
+				break
+	if unchanged:
+		return
+
+	grid.remove_blocks(ash_cells)
 
 	for offset in output_items.size():
 		var cell := Vector3i(bottom.x, bottom.y + offset, bottom.z)

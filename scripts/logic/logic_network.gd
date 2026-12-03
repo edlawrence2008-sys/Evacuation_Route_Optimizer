@@ -40,9 +40,9 @@ func _process(delta: float) -> void:
 	var steps := 0
 	while not _pending.is_empty() and steps < MAX_STEPS_PER_FRAME:
 		var entry: Dictionary = _pending.pop_front()
-		var target: Node = entry["target"]
-		if is_instance_valid(target):
-			target.receive_input(
+		var target: Variant = entry.get("target")
+		if target is Node and is_instance_valid(target):
+			(target as Node).receive_input(
 				int(entry["input"]),
 				bool(entry["value"])
 			)

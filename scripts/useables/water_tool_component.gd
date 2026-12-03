@@ -25,8 +25,11 @@ func use(actor: Node, origin: Vector3, direction: Vector3) -> void:
 	if water == null:
 		return
 	water.call("add_water_height", point, radius, height_per_shot)
-	if splash_on_use and water.has_method("spawn_splash"):
-		water.call("spawn_splash", point, 1.0)
+	if splash_on_use:
+		if water.has_method("add_impulse"):
+			water.call("add_impulse", point, maxf(0.4, radius * 0.35), 0.28)
+		elif water.has_method("spawn_splash"):
+			water.call("spawn_splash", point, 1.0)
 
 
 func alt_use(actor: Node, origin: Vector3, direction: Vector3) -> void:

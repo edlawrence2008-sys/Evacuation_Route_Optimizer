@@ -18,7 +18,7 @@ const CHUNK_SIZE: int = 16
 const SURFACE_LIFT: float = 0.004
 const DEVICE_SCAN_INTERVAL: float = 0.5
 
-const COLOR_OFF := Color(0.45, 0.08, 0.06, 0.0)
+const COLOR_OFF := Color(0.42, 0.08, 0.06, 0.0)
 const COLOR_ON := Color(1.0, 0.25, 0.12, 1.0)
 
 ## Orthonormal right-handed basis per face (0..5: +X, -X, +Y, -Y, +Z, -Z).
@@ -62,8 +62,9 @@ var _chunk_faces: Dictionary = {}
 var _chunk_meshes: Dictionary = {}
 var _dirty_chunks: Dictionary = {}
 
-## Hanging wires in the active world.
+## Hanging wires (conductive) and normal physical rope constraints in the active world.
 var _hanging_wires: Array = []
+var _ropes: Array = []
 var _next_hanging_id: int = 1
 
 ## Circuit net caches.
@@ -86,6 +87,8 @@ var _visual_root: Node3D = null
 var _wire_material: ShaderMaterial = null
 var _preview_mesh_instance: MeshInstance3D = null
 var _preview_mesh: ImmediateMesh = null
+var _status_layer: CanvasLayer = null
+var _status_label: Label = null
 
 var _grid: GridMap = null
 var _connected_grid: GridMap = null
@@ -129,6 +132,9 @@ func _physics_process(delta: float) -> void:
 	for hw in _hanging_wires:
 		if is_instance_valid(hw):
 			hw.step_physics(delta)
+	for rope in _ropes:
+		if is_instance_valid(rope):
+			rope.step_physics(delta)
 
 
 # ==============================================================================
@@ -215,6 +221,15 @@ func _strip_cell_wires(cell: Vector3i) -> void:
 			hw.queue_free()
 			_hanging_wires.remove_at(i)
 			changed = true
+
+	for i in range(_ropes.size() - 1, -1, -1):
+		var rp = _ropes[i]
+		if not is_instance_valid(rp):
+			_ropes.remove_at(i)
+			continue
+		if (rp.has_cell_a and rp.cell_a == cell) or (rp.has_cell_b and rp.cell_b == cell):
+			rp.queue_free()
+			_ropes.remove_at(i)
 
 	if changed:
 		_topology_dirty = true
@@ -326,6 +341,37 @@ func paint_texel(cell: Vector3i, face: int, u: int, v: int, radius: int = 0) -> 
 		_mark_chunk_dirty(_cell_to_chunk(cell))
 		_topology_dirty = true
 	return changed
+
+
+func paint_texels_batch(texels: Array, radius: int = 0) -> bool:
+	var any_changed: bool = false
+	var dirty_chunks: Dictionary = {}
+	for tkey in texels:
+		if not (tkey is Array) or (tkey as Array).size() < 4:
+			continue
+		var cell: Vector3i = tkey[0]
+		var face: int = int(tkey[1])
+		var u: int = int(tkey[2])
+		var v: int = int(tkey[3])
+		if face < 0 or face > 5:
+			continue
+		if _grid != null and is_instance_valid(_grid) and not _is_solid_cell(cell):
+			continue
+		for dv in range(-radius, radius + 1):
+			for du in range(-radius, radius + 1):
+				var nu: int = u + du
+				var nv: int = v + dv
+				if nu < 0 or nu >= TEXELS_PER_BLOCK or nv < 0 or nv >= TEXELS_PER_BLOCK:
+					continue
+				if _set_texel_raw(cell, face, nu, nv, 1):
+					any_changed = true
+					dirty_chunks[_cell_to_chunk(cell)] = true
+
+	if any_changed:
+		for c: Vector2i in dirty_chunks:
+			_mark_chunk_dirty(c)
+		_topology_dirty = true
+	return any_changed
 
 
 func paint_line_on_face(cell: Vector3i, face: int, u0: int, v0: int, u1: int, v1: int, radius: int = 0) -> bool:
@@ -454,14 +500,21 @@ func add_hanging_wire(
 	b: Vector3,
 	slack: float = 1.12,
 	meta_a: Dictionary = {},
-	meta_b: Dictionary = {}
+	meta_b: Dictionary = {},
+	body_a: RigidBody3D = null,
+	local_a: Vector3 = Vector3.ZERO,
+	body_b: RigidBody3D = null,
+	local_b: Vector3 = Vector3.ZERO
 ) -> Node:
 	_ensure_visual_root()
 	var hw := HANGING_WIRE_SCRIPT.new()
 	hw.wire_id = _next_hanging_id
 	_next_hanging_id += 1
 	hw.name = "HangingWire_%d" % hw.wire_id
+	hw.is_conductive = true
+	hw.enable_boid_perch = true
 	hw.set_anchors_metadata(meta_a, meta_b)
+	hw.set_body_attachments(body_a, local_a, body_b, local_b)
 	_visual_root.add_child(hw)
 	hw.setup(a, b, slack, 12)
 	_hanging_wires.append(hw)
@@ -469,8 +522,35 @@ func add_hanging_wire(
 	return hw
 
 
+func add_rope_constraint(
+	a: Vector3,
+	b: Vector3,
+	slack: float = 1.08,
+	meta_a: Dictionary = {},
+	meta_b: Dictionary = {},
+	body_a: RigidBody3D = null,
+	local_a: Vector3 = Vector3.ZERO,
+	body_b: RigidBody3D = null,
+	local_b: Vector3 = Vector3.ZERO
+) -> Node:
+	_ensure_visual_root()
+	var rp := HANGING_WIRE_SCRIPT.new()
+	rp.wire_id = _next_hanging_id
+	_next_hanging_id += 1
+	rp.name = "RopeConstraint_%d" % rp.wire_id
+	rp.is_conductive = false
+	rp.enable_boid_perch = false
+	rp.set_anchors_metadata(meta_a, meta_b)
+	rp.set_body_attachments(body_a, local_a, body_b, local_b)
+	_visual_root.add_child(rp)
+	rp.setup(a, b, slack, 12)
+	_ropes.append(rp)
+	return rp
+
+
 func remove_nearest_hanging_wire(origin: Vector3, direction: Vector3, max_dist: float = 0.7) -> bool:
 	var best_idx: int = -1
+	var best_is_rope: bool = false
 	var best_dist: float = max_dist
 	for i in range(_hanging_wires.size()):
 		var hw = _hanging_wires[i]
@@ -480,15 +560,48 @@ func remove_nearest_hanging_wire(origin: Vector3, direction: Vector3, max_dist: 
 		if d < best_dist:
 			best_dist = d
 			best_idx = i
+			best_is_rope = false
+
+	for i in range(_ropes.size()):
+		var rp = _ropes[i]
+		if not is_instance_valid(rp):
+			continue
+		var d: float = rp.distance_to_ray(origin, direction)
+		if d < best_dist:
+			best_dist = d
+			best_idx = i
+			best_is_rope = true
 
 	if best_idx < 0:
 		return false
+	if best_is_rope:
+		var r_target = _ropes[best_idx]
+		_ropes.remove_at(best_idx)
+		if is_instance_valid(r_target):
+			r_target.queue_free()
+		return true
 	var target = _hanging_wires[best_idx]
 	_hanging_wires.remove_at(best_idx)
 	if is_instance_valid(target):
 		target.queue_free()
 	_topology_dirty = true
 	return true
+
+
+## Returns -1 if no hanging wire is near the ray, 0 if unpowered, 1 if powered.
+func get_hanging_wire_power_near(origin: Vector3, direction: Vector3, max_dist: float = 0.75) -> int:
+	var best_hw = null
+	var best_dist: float = max_dist
+	for hw in _hanging_wires:
+		if not is_instance_valid(hw):
+			continue
+		var d: float = hw.distance_to_ray(origin, direction)
+		if d < best_dist:
+			best_dist = d
+			best_hw = hw
+	if best_hw == null:
+		return -1
+	return 1 if bool(best_hw.powered) else 0
 
 
 func get_hanging_wires() -> Array:
@@ -503,6 +616,10 @@ func get_hanging_wires() -> Array:
 ## wrapping seamlessly across inner 90-degree corners (floor -> wall),
 ## flat block seams, and outer 90-degree corners (around ledges/pillars).
 func get_wire_neighbors(cell: Vector3i, face: int, u: int, v: int) -> Array:
+	return _get_surface_neighbors(cell, face, u, v, true)
+
+
+func _get_surface_neighbors(cell: Vector3i, face: int, u: int, v: int, require_wire: bool) -> Array:
 	var result: Array = []
 	var n_i: Vector3i = FACE_NORMALS[face]
 	var u_i: Vector3i = FACE_U_AXES[face]
@@ -524,7 +641,7 @@ func get_wire_neighbors(cell: Vector3i, face: int, u: int, v: int) -> Array:
 		var nu: int = u + step.x
 		var nv: int = v + step.y
 		if nu >= 0 and nu < TEXELS_PER_BLOCK and nv >= 0 and nv < TEXELS_PER_BLOCK:
-			if has_wire_texel(cell, face, nu, nv):
+			if not require_wire or has_wire_texel(cell, face, nu, nv):
 				result.append([cell, face, nu, nv])
 			continue
 
@@ -537,7 +654,7 @@ func get_wire_neighbors(cell: Vector3i, face: int, u: int, v: int) -> Array:
 			var inner_face: int = _normal_to_face(-step_f)
 			var rel_inner: Vector3 = p_unit + n_f * (0.5 * step_texel) - Vector3(inner_cell)
 			var uv_inner: Vector2i = _project_rel_to_uv(rel_inner, inner_face)
-			if has_wire_texel(inner_cell, inner_face, uv_inner.x, uv_inner.y):
+			if not require_wire or has_wire_texel(inner_cell, inner_face, uv_inner.x, uv_inner.y):
 				result.append([inner_cell, inner_face, uv_inner.x, uv_inner.y])
 			continue
 
@@ -546,7 +663,7 @@ func get_wire_neighbors(cell: Vector3i, face: int, u: int, v: int) -> Array:
 		if _is_solid_cell(flat_cell) and not _is_solid_cell(flat_cell + n_i):
 			var rel_flat: Vector3 = p_unit + step_f * step_texel - Vector3(flat_cell)
 			var uv_flat: Vector2i = _project_rel_to_uv(rel_flat, face)
-			if has_wire_texel(flat_cell, face, uv_flat.x, uv_flat.y):
+			if not require_wire or has_wire_texel(flat_cell, face, uv_flat.x, uv_flat.y):
 				result.append([flat_cell, face, uv_flat.x, uv_flat.y])
 			continue
 
@@ -555,10 +672,130 @@ func get_wire_neighbors(cell: Vector3i, face: int, u: int, v: int) -> Array:
 			var outer_face: int = _normal_to_face(step_f)
 			var rel_outer: Vector3 = p_unit - n_f * (0.5 * step_texel) - Vector3(cell)
 			var uv_outer: Vector2i = _project_rel_to_uv(rel_outer, outer_face)
-			if has_wire_texel(cell, outer_face, uv_outer.x, uv_outer.y):
+			if not require_wire or has_wire_texel(cell, outer_face, uv_outer.x, uv_outer.y):
 				result.append([cell, outer_face, uv_outer.x, uv_outer.y])
 
 	return result
+
+
+## Finds a shortest 3D surface texel path between two block-face texels,
+## wrapping around inner/outer corners across floors, walls, and ceilings.
+func trace_surface_path(
+	start_cell: Vector3i,
+	start_face: int,
+	start_u: int,
+	start_v: int,
+	end_cell: Vector3i,
+	end_face: int,
+	end_u: int,
+	end_v: int,
+	max_expansions: int = 3500
+) -> Array:
+	var start_key: Array = [start_cell, start_face, start_u, start_v]
+	var goal_key: Array = [end_cell, end_face, end_u, end_v]
+	if start_key == goal_key:
+		return [start_key]
+
+	# Fast-path for same cell & face: crisp L-shaped Manhattan route.
+	if start_cell == end_cell and start_face == end_face:
+		var pts: Array = []
+		var cu: int = start_u
+		var cv: int = start_v
+		pts.append([start_cell, start_face, cu, cv])
+		while cu != end_u:
+			cu += 1 if end_u > cu else -1
+			pts.append([start_cell, start_face, cu, cv])
+		while cv != end_v:
+			cv += 1 if end_v > cv else -1
+			pts.append([start_cell, start_face, cu, cv])
+		return pts
+
+	var goal_world: Vector3 = texel_to_world(end_cell, end_face, end_u, end_v)
+	var texel_scale: float = float(TEXELS_PER_BLOCK)
+
+	var heap: Array = [] # [f_score, key, prev_dir]
+	var came_from: Dictionary = {}
+	var g_score: Dictionary = {start_key: 0.0}
+	var closed: Dictionary = {}
+
+	var h0: float = texel_to_world(start_cell, start_face, start_u, start_v).distance_to(goal_world) * texel_scale
+	_path_heap_push(heap, h0 * 1.15, start_key, Vector3.ZERO)
+
+	var expansions: int = 0
+	while not heap.is_empty() and expansions < max_expansions:
+		var top: Array = _path_heap_pop(heap)
+		var cur: Array = top[1]
+		var prev_dir: Vector3 = top[2]
+		if closed.has(cur):
+			continue
+		closed[cur] = true
+		expansions += 1
+
+		if cur == goal_key:
+			var rev: Array = [cur]
+			var c: Array = cur
+			while came_from.has(c):
+				c = came_from[c]
+				rev.append(c)
+			rev.reverse()
+			return rev
+
+		var cur_g: float = float(g_score[cur])
+		var cur_w: Vector3 = texel_to_world(cur[0], int(cur[1]), int(cur[2]), int(cur[3]))
+		var neighbors: Array = _get_surface_neighbors(cur[0], int(cur[1]), int(cur[2]), int(cur[3]), false)
+		for nb: Array in neighbors:
+			if closed.has(nb):
+				continue
+			var nb_w: Vector3 = texel_to_world(nb[0], int(nb[1]), int(nb[2]), int(nb[3]))
+			var step_dir: Vector3 = (nb_w - cur_w).normalized()
+			var turn_penalty: float = 0.08 if (prev_dir != Vector3.ZERO and prev_dir.dot(step_dir) < 0.9) else 0.0
+			var tentative_g: float = cur_g + 1.0 + turn_penalty
+			if tentative_g < float(g_score.get(nb, INF)):
+				came_from[nb] = cur
+				g_score[nb] = tentative_g
+				var h: float = nb_w.distance_to(goal_world) * texel_scale
+				_path_heap_push(heap, tentative_g + h * 1.15, nb, step_dir)
+
+	return []
+
+
+static func _path_heap_push(heap: Array, priority: float, key: Array, dir: Vector3) -> void:
+	heap.append([priority, key, dir])
+	var idx: int = heap.size() - 1
+	while idx > 0:
+		var parent: int = (idx - 1) >> 1
+		if float(heap[idx][0]) < float(heap[parent][0]):
+			var tmp: Variant = heap[idx]
+			heap[idx] = heap[parent]
+			heap[parent] = tmp
+			idx = parent
+		else:
+			break
+
+
+static func _path_heap_pop(heap: Array) -> Array:
+	var top: Array = heap[0]
+	var last: Variant = heap.pop_back()
+	if not heap.is_empty():
+		heap[0] = last
+		var n: int = heap.size()
+		var idx: int = 0
+		while true:
+			var left: int = (idx << 1) + 1
+			var right: int = left + 1
+			var smallest: int = idx
+			if left < n and float(heap[left][0]) < float(heap[smallest][0]):
+				smallest = left
+			if right < n and float(heap[right][0]) < float(heap[smallest][0]):
+				smallest = right
+			if smallest != idx:
+				var tmp: Variant = heap[idx]
+				heap[idx] = heap[smallest]
+				heap[smallest] = tmp
+				idx = smallest
+			else:
+				break
+	return top
 
 
 func force_rebuild_and_evaluate() -> void:
@@ -1333,10 +1570,19 @@ func _rebuild_chunk_mesh(chunk: Vector2i) -> void:
 # LIVE TOOL PREVIEW OVERLAY
 # ==============================================================================
 
-func show_texel_preview(cell: Vector3i, face: int, u: int, v: int, radius: int = 0) -> void:
+func show_texel_preview(
+	cell: Vector3i,
+	face: int,
+	u: int,
+	v: int,
+	radius: int = 0,
+	status_text: String = "",
+	preview_color: Color = Color(1.0, 0.45, 0.2, 0.95)
+) -> void:
 	_ensure_preview_mesh()
 	_preview_mesh_instance.visible = true
 	_preview_mesh.clear_surfaces()
+	_update_status_badge(status_text, preview_color)
 
 	var cs: Vector3 = _grid.cell_size if (_grid != null and is_instance_valid(_grid)) else Vector3.ONE
 	var center_world: Vector3 = _grid.to_global(_grid.map_to_local(cell)) if (_grid != null and is_instance_valid(_grid)) else Vector3(cell) + Vector3(0.5, 0.5, 0.5)
@@ -1367,24 +1613,57 @@ func show_texel_preview(cell: Vector3i, face: int, u: int, v: int, radius: int =
 	var p01: Vector3 = face_origin + u_vec * (float(u_min) * texel_u) + v_vec * (float(v_max + 1) * texel_v)
 
 	_preview_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
-	_preview_mesh.surface_set_color(Color(1.0, 0.45, 0.2, 0.95))
+	_preview_mesh.surface_set_color(preview_color)
 	for pair in [[p00, p10], [p10, p11], [p11, p01], [p01, p00]]:
 		_preview_mesh.surface_add_vertex(pair[0])
 		_preview_mesh.surface_add_vertex(pair[1])
 	_preview_mesh.surface_end()
 
 
-func show_hanging_preview(a: Vector3, b: Vector3, slack: float) -> void:
+func show_path_preview(
+	texels: Array,
+	status_text: String = "",
+	preview_color: Color = Color(1.0, 0.45, 0.2, 0.95)
+) -> void:
+	_ensure_preview_mesh()
+	if texels.size() < 2:
+		if texels.size() == 1:
+			var t0: Array = texels[0]
+			show_texel_preview(t0[0], int(t0[1]), int(t0[2]), int(t0[3]), 0, status_text, preview_color)
+		else:
+			hide_preview()
+		return
+	_preview_mesh_instance.visible = true
+	_preview_mesh.clear_surfaces()
+	_update_status_badge(status_text, preview_color)
+
+	_preview_mesh.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
+	_preview_mesh.surface_set_color(preview_color)
+	for tkey in texels:
+		var wpos: Vector3 = texel_to_world(tkey[0], int(tkey[1]), int(tkey[2]), int(tkey[3]))
+		var n_vec := Vector3(FACE_NORMALS[int(tkey[1])])
+		_preview_mesh.surface_add_vertex(wpos + n_vec * SURFACE_LIFT)
+	_preview_mesh.surface_end()
+
+
+func show_hanging_preview(
+	a: Vector3,
+	b: Vector3,
+	slack: float,
+	status_text: String = "",
+	preview_color: Color = Color(1.0, 0.55, 0.15, 0.95)
+) -> void:
 	_ensure_preview_mesh()
 	_preview_mesh_instance.visible = true
 	_preview_mesh.clear_surfaces()
+	_update_status_badge(status_text, preview_color)
 
 	var dist: float = a.distance_to(b)
 	var sag: float = maxf(dist * (slack - 1.0) * 1.8, 0.08)
 	var steps: int = 16
 
 	_preview_mesh.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
-	_preview_mesh.surface_set_color(Color(1.0, 0.55, 0.15, 0.95))
+	_preview_mesh.surface_set_color(preview_color)
 	for i in range(steps + 1):
 		var t: float = float(i) / float(steps)
 		var pt: Vector3 = a.lerp(b, t)
@@ -1398,6 +1677,33 @@ func hide_preview() -> void:
 		_preview_mesh_instance.visible = false
 	if _preview_mesh != null:
 		_preview_mesh.clear_surfaces()
+	_update_status_badge("", Color.WHITE)
+
+
+func _update_status_badge(status_text: String, color: Color) -> void:
+	if status_text.is_empty():
+		if _status_layer != null and is_instance_valid(_status_layer):
+			_status_layer.visible = false
+		return
+	if _status_layer == null or not is_instance_valid(_status_layer):
+		_status_layer = CanvasLayer.new()
+		_status_layer.layer = 40
+		var center_box := CenterContainer.new()
+		center_box.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+		center_box.offset_top = -125.0
+		center_box.offset_bottom = -95.0
+		center_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var panel := PanelContainer.new()
+		panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_status_label = Label.new()
+		_status_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		panel.add_child(_status_label)
+		center_box.add_child(panel)
+		_status_layer.add_child(center_box)
+		add_child(_status_layer)
+	_status_layer.visible = true
+	_status_label.text = status_text
+	_status_label.add_theme_color_override("font_color", color)
 
 
 # ==============================================================================
@@ -1428,6 +1734,10 @@ func clear_all() -> void:
 		if is_instance_valid(hw):
 			hw.queue_free()
 	_hanging_wires.clear()
+	for rp in _ropes:
+		if is_instance_valid(rp):
+			rp.queue_free()
+	_ropes.clear()
 	hide_preview()
 
 
@@ -1453,10 +1763,16 @@ func collect_save_data() -> Dictionary:
 		if is_instance_valid(hw):
 			hanging_list.append(hw.to_dict())
 
+	var rope_list: Array = []
+	for rp in _ropes:
+		if is_instance_valid(rp):
+			rope_list.append(rp.to_dict())
+
 	return {
 		"version": 1,
 		"faces": faces_list,
 		"hanging": hanging_list,
+		"ropes": rope_list,
 	}
 
 
@@ -1494,9 +1810,25 @@ func restore_save_data(data: Variant) -> void:
 		_next_hanging_id += 1
 		hw.name = "HangingWire_%d" % hw.wire_id
 		_visual_root.add_child(hw)
-		_hanging_wires.append(hw)
+		if bool(hw.get("is_conductive")):
+			_hanging_wires.append(hw)
+		else:
+			_ropes.append(hw)
 
-	_topology_dirty = true
+	for rentry in dict.get("ropes", []):
+		if not (rentry is Dictionary):
+			continue
+		var rp := HANGING_WIRE_SCRIPT.from_dict(rentry as Dictionary)
+		rp.wire_id = _next_hanging_id
+		_next_hanging_id += 1
+		rp.name = "RopeConstraint_%d" % rp.wire_id
+		rp.set("is_conductive", false)
+		rp.set("enable_boid_perch", false)
+		_visual_root.add_child(rp)
+		_ropes.append(rp)
+
+	force_rebuild_and_evaluate()
+	force_rebuild_dirty_meshes()
 
 
 # ==============================================================================

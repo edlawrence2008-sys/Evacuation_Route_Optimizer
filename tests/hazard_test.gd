@@ -143,15 +143,21 @@ func _test_buoyancy() -> void:
 func _test_water() -> void:
 	_begin()
 
-	# Floor channel with a full-height wall across it.
+	# Floor channel with a full-height wall across it and basin rims so 3D water
+	# does not pour off the open platform edges.
 	for x in 6:
 		for z in range(-2, 3):
 			_grid.place_block(Vector3i(x, 0, z), SOLID, 0)
+	for x in 2:
+		_grid.place_block(Vector3i(x, 1, -3), SOLID, 0)
+		_grid.place_block(Vector3i(x, 1, 3), SOLID, 0)
+	for z in range(-2, 3):
+		_grid.place_block(Vector3i(-1, 1, z), SOLID, 0)
 	for y in range(1, 5):
 		for z in range(-2, 3):
 			_grid.place_block(Vector3i(2, y, z), SOLID, 0)
 
-	_water.add_water_height(Vector3(0.5, 1.5, 0.5), 0.9, 1.0)
+	_water.add_water_height(Vector3(0.5, 1.5, 0.5), 1.6, 1.0)
 	for _step in 40:
 		_water.call("_step_all", 0.1)
 
@@ -170,6 +176,16 @@ func _test_water() -> void:
 	_expect(
 		"water: wall metadata reports solid",
 		_water.is_wall_at(Vector3(2.5, 1.2, 0.5))
+	)
+
+	# Poke a hole underneath the pool and verify it drains completely.
+	_grid.remove_block(Vector3i(0, 0, 0))
+	for _step in 80:
+		_water.call("_step_all", 0.08)
+	_expect(
+		"water: pool drains when hole poked underneath",
+		_water.sample_water(Vector3(0.5, 1.1, 0.5)).is_empty()
+		and _water.sample_water(Vector3(1.5, 1.1, 0.5)).is_empty()
 	)
 
 	_free_all()

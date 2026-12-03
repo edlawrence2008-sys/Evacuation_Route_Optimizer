@@ -19,8 +19,10 @@ signal hazard_changed(version: int)
 
 const DEFAULT_CELL := 1.0
 const DEFAULT_STEP := 0.2
-const DEFAULT_MAX_CELLS := 4096
-const DEFAULT_MAX_VISUAL := 2048
+const DEFAULT_MAX_CELLS := 1024
+const DEFAULT_MAX_VISUAL := 768
+const FIRE_BUCKET_SIZE := 4.0
+const DIFFUSION_VERSION_INTERVAL := 2.0
 ## Propane/butane vapour and hot smoke, relative to air.
 const LPG_BUOYANCY := -0.55
 const METHANE_BUOYANCY := 0.45
@@ -59,6 +61,20 @@ var _grid: NavGridMap = null
 var _air_cache: Dictionary = {}
 var _hazard_version: int = 0
 var _last_fire_signature: String = ""
+var _diffusion_version_accum: float = 0.0
+
+## Cached fire sources & spatial hash so per-agent sample_heat() is O(1).
+var _fire_sources_cache: Array[Dictionary] = []
+var _fire_spatial_hash: Dictionary = {}
+var _fire_cache_dirty: bool = true
+var _fire_cache_frame: int = -1
+
+## Single-frame breakdown cache so get_nav_hazard_map + get_hazard_entries
+## don't recompute the entire grid twice in a row.
+var _breakdown_cache: Dictionary = {}
+var _breakdown_cache_grid_id: int = 0
+var _breakdown_cache_version: int = -1
+var _breakdown_cache_frame: int = -1
 
 
 func _ready() -> void:
@@ -71,7 +87,25 @@ func _resolve_grid() -> void:
 	var tree := get_tree()
 	if tree == null:
 		return
-	_grid = tree.get_first_node_in_group("grid_map") as NavGridMap
+	var found := tree.get_first_node_in_group("grid_map") as NavGridMap
+	if found == _grid:
+		return
+	_grid = found
+	_air_cache.clear()
+	if _grid != null and is_instance_valid(_grid):
+		if _grid.has_signal("block_placed") and not _grid.is_connected("block_placed", _on_grid_block_changed):
+			_grid.connect("block_placed", _on_grid_block_changed)
+		if _grid.has_signal("block_removed") and not _grid.is_connected("block_removed", _on_grid_block_changed):
+			_grid.connect("block_removed", _on_grid_block_changed)
+
+
+func _on_grid_block_changed(cell: Vector3i, _item: int = 0) -> void:
+	if _air_cache.is_empty():
+		return
+	if is_equal_approx(gas_cell_size, 1.0):
+		_air_cache.erase(cell)
+	else:
+		_air_cache.clear()
 
 
 func get_hazard_version() -> int:
@@ -93,8 +127,14 @@ func _process(delta: float) -> void:
 		_step_smoke(field_step_interval)
 		var has_fields := not _gas.is_empty() or not _smoke.is_empty()
 		var fire_sig := _fire_signature()
-		if had_fields or has_fields or fire_sig != _last_fire_signature:
+		_diffusion_version_accum += field_step_interval
+		if (
+			had_fields != has_fields
+			or fire_sig != _last_fire_signature
+			or (has_fields and _diffusion_version_accum >= DIFFUSION_VERSION_INTERVAL)
+		):
 			_last_fire_signature = fire_sig
+			_diffusion_version_accum = 0.0
 			_bump_hazard_version()
 	_visual_accum += delta
 	if _visual_accum >= visual_interval:
@@ -115,6 +155,26 @@ func add_smoke(world_pos: Vector3, amount: float, radius: float = 2.0) -> void:
 	if _add_field(_smoke, world_pos, amount, radius):
 		_trim_cells(_smoke)
 		_bump_hazard_version()
+
+
+## Batched smoke injection so multiple fire cells only trim and emit once.
+func add_smoke_batch(
+	positions: Array,
+	amount: float,
+	radius: float = 2.0
+) -> void:
+	var added := false
+	for pos_value: Variant in positions:
+		if pos_value is Vector3:
+			if _add_field(_smoke, pos_value as Vector3, amount, radius):
+				added = true
+	if added:
+		_trim_cells(_smoke)
+		_bump_hazard_version()
+
+
+func mark_fire_dirty() -> void:
+	_fire_cache_dirty = true
 
 
 ## Experiment-facing buoyancy controls. Negative sinks, positive rises, zero is
@@ -190,13 +250,25 @@ func sample_water(world_pos: Vector3) -> Dictionary:
 
 
 func sample_heat(world_pos: Vector3) -> float:
+	_ensure_fire_cache()
+	if _fire_sources_cache.is_empty():
+		return 0.0
+	var bucket := Vector3i(
+		floori(world_pos.x / FIRE_BUCKET_SIZE),
+		floori(world_pos.y / FIRE_BUCKET_SIZE),
+		floori(world_pos.z / FIRE_BUCKET_SIZE)
+	)
+	var list: Variant = _fire_spatial_hash.get(bucket, null)
+	if list == null:
+		return 0.0
 	var heat := 0.0
-	for source: Dictionary in _collect_fire_sources():
+	for source: Dictionary in (list as Array):
 		var pos: Vector3 = source["position"]
 		var radius: float = float(source["radius"])
-		var distance := pos.distance_to(world_pos)
-		if distance > radius:
+		var dist_sq := pos.distance_squared_to(world_pos)
+		if dist_sq > radius * radius:
 			continue
+		var distance := sqrt(dist_sq)
 		heat = maxf(heat, clampf(1.0 - distance / radius, 0.0, 1.0))
 	return heat
 
@@ -326,13 +398,43 @@ func _collect_fire_sources() -> Array[Dictionary]:
 	return sources
 
 
+func _ensure_fire_cache() -> void:
+	var frame := Engine.get_physics_frames()
+	if not _fire_cache_dirty and _fire_cache_frame == frame:
+		return
+	_fire_cache_dirty = false
+	_fire_cache_frame = frame
+	_fire_sources_cache = _collect_fire_sources()
+	_fire_spatial_hash.clear()
+	for source: Dictionary in _fire_sources_cache:
+		var pos: Vector3 = source["position"]
+		var r := Vector3.ONE * float(source["radius"])
+		var min_b := Vector3i(
+			floori((pos.x - r.x) / FIRE_BUCKET_SIZE),
+			floori((pos.y - r.y) / FIRE_BUCKET_SIZE),
+			floori((pos.z - r.z) / FIRE_BUCKET_SIZE)
+		)
+		var max_b := Vector3i(
+			floori((pos.x + r.x) / FIRE_BUCKET_SIZE),
+			floori((pos.y + r.y) / FIRE_BUCKET_SIZE),
+			floori((pos.z + r.z) / FIRE_BUCKET_SIZE)
+		)
+		for bz in range(min_b.z, max_b.z + 1):
+			for by in range(min_b.y, max_b.y + 1):
+				for bx in range(min_b.x, max_b.x + 1):
+					var key := Vector3i(bx, by, bz)
+					var bucket: Array = _fire_spatial_hash.get(key, [])
+					bucket.append(source)
+					_fire_spatial_hash[key] = bucket
+
+
 func _fire_signature() -> String:
-	var sources := _collect_fire_sources()
-	if sources.is_empty():
+	_ensure_fire_cache()
+	if _fire_sources_cache.is_empty():
 		return ""
-	var count := sources.size()
-	var first: Vector3 = sources[0]["position"]
-	var last: Vector3 = sources[count - 1]["position"]
+	var count := _fire_sources_cache.size()
+	var first: Vector3 = _fire_sources_cache[0]["position"]
+	var last: Vector3 = _fire_sources_cache[count - 1]["position"]
 	return "%d|%d,%d,%d|%d,%d,%d" % [
 		count,
 		roundi(first.x), roundi(first.y), roundi(first.z),
@@ -344,7 +446,17 @@ func _collect_hazard_breakdown(grid: NavGridMap) -> Dictionary:
 	if grid == null or not is_instance_valid(grid):
 		return {}
 
-	var fire_sources := _collect_fire_sources()
+	var grid_id := grid.get_instance_id()
+	var frame := Engine.get_physics_frames()
+	if (
+		_breakdown_cache_grid_id == grid_id
+		and _breakdown_cache_version == _hazard_version
+		and _breakdown_cache_frame == frame
+	):
+		return _breakdown_cache
+
+	_ensure_fire_cache()
+	var fire_sources := _fire_sources_cache
 	var water_cells: Array[Dictionary] = []
 	var tree := get_tree()
 	if tree != null:
@@ -438,6 +550,10 @@ func _collect_hazard_breakdown(grid: NavGridMap) -> Dictionary:
 		else:
 			entry["level"] = combined
 
+	_breakdown_cache = breakdown
+	_breakdown_cache_grid_id = grid_id
+	_breakdown_cache_version = _hazard_version
+	_breakdown_cache_frame = frame
 	return breakdown
 
 
@@ -486,13 +602,15 @@ func _add_field(field: Dictionary, world_pos: Vector3, amount: float, radius: fl
 
 
 func _step_gas(delta: float) -> void:
-	_air_cache.clear()
+	if _gas.is_empty():
+		return
 	_gas = _step_field(_gas, delta, gas_diffusion, gas_buoyancy, gas_decay)
 	_prune(_gas)
 
 
 func _step_smoke(delta: float) -> void:
-	_air_cache.clear()
+	if _smoke.is_empty():
+		return
 	_smoke = _step_field(_smoke, delta, smoke_diffusion, smoke_buoyancy, smoke_decay)
 	_prune(_smoke)
 
@@ -568,6 +686,7 @@ func _add_air(field: Dictionary, key: Vector3i, amount: float) -> void:
 
 
 func _inject_fire_smoke() -> void:
+	var positions: Array = []
 	for node in get_tree().get_nodes_in_group("fire"):
 		if not is_instance_valid(node):
 			continue
@@ -576,11 +695,9 @@ func _inject_fire_smoke() -> void:
 			continue
 		var owner_node := node.get_parent()
 		if owner_node is Node3D:
-			add_smoke(
-				(owner_node as Node3D).global_position + Vector3.UP * 1.0,
-				0.35,
-				1.2
-			)
+			positions.append((owner_node as Node3D).global_position + Vector3.UP * 1.0)
+	if not positions.is_empty():
+		add_smoke_batch(positions, 0.35, 1.2)
 
 
 func _add(field: Dictionary, key: Vector3i, amount: float) -> void:
@@ -648,7 +765,6 @@ func _make_multimesh(color: Color) -> MultiMesh:
 	var material := StandardMaterial3D.new()
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	material.vertex_color_use_as_albedo = true
 	material.albedo_color = color
 	box.material = material
@@ -656,17 +772,20 @@ func _make_multimesh(color: Color) -> MultiMesh:
 	multimesh.transform_format = MultiMesh.TRANSFORM_3D
 	multimesh.use_colors = true
 	multimesh.mesh = box
-	multimesh.instance_count = 0
+	multimesh.instance_count = max_visual_cells
+	multimesh.visible_instance_count = 0
 	return multimesh
 
 
 func _refresh_visuals() -> void:
 	_refresh_field_visual(
+		_gas_instance,
 		_gas_multimesh,
 		_gas,
 		Color(0.95, 0.78, 0.24, 0.28)
 	)
 	_refresh_field_visual(
+		_smoke_instance,
 		_smoke_multimesh,
 		_smoke,
 		Color(0.48, 0.48, 0.52, 0.24)
@@ -674,24 +793,39 @@ func _refresh_visuals() -> void:
 
 
 func _refresh_field_visual(
+	instance: MultiMeshInstance3D,
 	multimesh: MultiMesh,
 	field: Dictionary,
 	base_color: Color
 ) -> void:
 	if multimesh == null:
 		return
+	if field.is_empty():
+		multimesh.visible_instance_count = 0
+		if is_instance_valid(instance):
+			instance.visible = false
+		return
 	var keys: Array = []
 	for key: Vector3i in field.keys():
 		if float(field[key]) > 0.02:
 			keys.append(key)
-	if keys.size() > max_visual_cells:
-		keys.resize(max_visual_cells)
-	multimesh.instance_count = keys.size()
-	multimesh.visible_instance_count = keys.size()
-	for index in keys.size():
+	var cap := maxi(max_visual_cells, 0)
+	if multimesh.instance_count < cap:
+		multimesh.instance_count = cap
+	var count := mini(keys.size(), cap)
+	multimesh.visible_instance_count = count
+	if count == 0:
+		if is_instance_valid(instance):
+			instance.visible = false
+		return
+	var minimum := Vector3.INF
+	var maximum := -Vector3.INF
+	for index in count:
 		var key: Vector3i = keys[index]
 		var value := clampf(float(field[key]), 0.0, 1.0)
 		var center := (Vector3(key) + Vector3.ONE * 0.5) * gas_cell_size
+		minimum = minimum.min(center)
+		maximum = maximum.max(center)
 		multimesh.set_instance_transform(
 			index,
 			Transform3D(Basis.IDENTITY, center)
@@ -699,3 +833,10 @@ func _refresh_field_visual(
 		var color := base_color
 		color.a = clampf(base_color.a * (0.45 + value * 0.9), 0.03, 0.65)
 		multimesh.set_instance_color(index, color)
+	if is_instance_valid(instance):
+		instance.visible = true
+		var pad := Vector3.ONE * maxf(gas_cell_size, 1.0)
+		instance.custom_aabb = AABB(
+			minimum - pad,
+			(maximum - minimum) + pad * 2.0
+		)

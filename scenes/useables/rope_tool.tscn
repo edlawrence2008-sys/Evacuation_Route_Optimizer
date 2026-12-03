@@ -1,0 +1,42 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://scripts/useables/rope_tool_component.gd" id="1_tool"]
+
+[sub_resource type="StandardMaterial3D" id="Mat_spool"]
+albedo_color = Color(0.24, 0.21, 0.18, 1)
+roughness = 0.6
+
+[sub_resource type="StandardMaterial3D" id="Mat_rope"]
+albedo_color = Color(0.58, 0.44, 0.29, 1)
+roughness = 0.85
+
+[sub_resource type="CylinderMesh" id="Mesh_spool"]
+top_radius = 0.09
+bottom_radius = 0.09
+height = 0.22
+radial_segments = 10
+material = SubResource("Mat_spool")
+
+[sub_resource type="CylinderMesh" id="Mesh_rope"]
+top_radius = 0.075
+bottom_radius = 0.075
+height = 0.14
+radial_segments = 10
+material = SubResource("Mat_rope")
+
+[node name="RopeTool" type="Node3D"]
+metadata/hand_size = 0.2
+
+[node name="Spool" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.04, -0.14)
+rotation = Vector3(0.35, 0.2, 1.5708)
+mesh = SubResource("Mesh_spool")
+
+[node name="Coil" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.04, -0.14)
+rotation = Vector3(0.35, 0.2, 1.5708)
+mesh = SubResource("Mesh_rope")
+
+[node name="RopeToolComponent" type="Node" parent="."]
+cooldown = 0.08
+script = ExtResource("1_tool")

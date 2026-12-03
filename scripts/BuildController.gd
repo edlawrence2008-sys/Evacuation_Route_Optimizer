@@ -360,6 +360,12 @@ func _input(event: InputEvent) -> void:
 		if (_gun_body != null or _gun_character != null or _gun_ragdoll != null) and event.is_action_pressed("scroll_down"):
 			_gun_distance = clampf(_gun_distance - 0.5, 2.5, 11.0)
 			return
+		if event.is_action_pressed("scroll_up") and _held_use_component.has_method("adjust_scroll"):
+			if bool(_held_use_component.call("adjust_scroll", 1.0)):
+				return
+		if event.is_action_pressed("scroll_down") and _held_use_component.has_method("adjust_scroll"):
+			if bool(_held_use_component.call("adjust_scroll", -1.0)):
+				return
 		if event.is_action_pressed("primary_use"):
 			_primary_use_held = true
 			_use_held_tool(false)
@@ -1068,6 +1074,10 @@ func _scene_grid_offset(instance: Node) -> Vector2:
 ## the face's outside.
 func _update_face_indicator() -> void:
 	if _face_indicator == null:
+		return
+
+	if _held_use_component != null and _held_use_component.get("hide_face_indicator") == true:
+		_hide_face_indicator()
 		return
 
 	if not grid_map:
@@ -4540,6 +4550,11 @@ func _update_build_ui() -> void:
 ## is never added to the tree; it is only used to find a UseComponent.
 func _refresh_held_use_component() -> void:
 	if _held_use_scene == _selected_placeable_scene:
+		if not inventory_open and is_instance_valid(_held_use_component) and hud_manager != null:
+			var live_overrides := hud_manager.get_placeable_overrides()
+			for key in live_overrides:
+				if key in _held_use_component:
+					_held_use_component.set(key, live_overrides[key])
 		return
 
 	_primary_use_held = false

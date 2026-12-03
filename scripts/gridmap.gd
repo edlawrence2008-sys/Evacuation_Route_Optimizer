@@ -3125,6 +3125,60 @@ func remove_blocks(cells: Array[Vector3i]) -> int:
 	return removed.size()
 
 
+## Atomically removes `remove_cells` and places `place_item` into `place_cells`
+## with a single chunk-dirty, nav-refresh, and structural-stability pass.
+func replace_blocks(
+	remove_cells: Array[Vector3i],
+	place_cells: Array[Vector3i],
+	place_item: int,
+	orientation: int = 0,
+	color_index: int = -1
+) -> Dictionary:
+	var before: Dictionary = {}
+	if stability_enabled and collapse_enabled and not _structural_busy and not remove_cells.is_empty():
+		before = _structural_snapshot(remove_cells)
+
+	var removed: Array[Vector3i] = []
+	for cell: Vector3i in remove_cells:
+		if not has_block(cell):
+			continue
+		_untrack_cell(cell)
+		removed.append(cell)
+
+	var placed: Array[Vector3i] = []
+	if place_item >= 0 and mesh_library != null and mesh_library.get_item_list().has(place_item):
+		for cell: Vector3i in place_cells:
+			if cell.y < min_block_y or cell.y > max_block_y:
+				continue
+			if has_block(cell):
+				continue
+			_track_cell_values(cell, place_item, orientation, color_index)
+			placed.append(cell)
+
+	if removed.is_empty() and placed.is_empty():
+		return {"removed": 0, "placed": 0}
+
+	var all_edited: Array[Vector3i] = []
+	all_edited.append_array(removed)
+	all_edited.append_array(placed)
+
+	_mark_chunks_dirty(all_edited)
+	var affected: Array[Vector3i] = _refresh_nav_region(all_edited)
+
+	for cell: Vector3i in removed:
+		block_removed.emit(cell)
+	for cell: Vector3i in placed:
+		block_placed.emit(cell, place_item)
+
+	navigation_changed.emit(affected)
+	_apply_structure_after_edit(all_edited, before, removed.is_empty())
+
+	for cell: Vector3i in placed:
+		settle_ash_cell(cell)
+
+	return {"removed": removed.size(), "placed": placed.size()}
+
+
 func _mark_chunks_dirty(cells: Array[Vector3i]) -> void:
 	var seen: Dictionary = {}
 

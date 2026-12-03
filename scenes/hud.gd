@@ -55,6 +55,7 @@ const USEABLE_SCENE_PATHS := [
 	"res://scenes/useables/dupe_gun.tscn",
 	"res://scenes/useables/wire_paint_tool.tscn",
 	"res://scenes/useables/hanging_wire_tool.tscn",
+	"res://scenes/useables/rope_tool.tscn",
 ]
 
 ## Property-tab row labels -> canonical BlockMaterials keys.
