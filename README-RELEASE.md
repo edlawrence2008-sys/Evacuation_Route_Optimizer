@@ -46,7 +46,11 @@ package, not inside the game folder. The experiment harness is in
 
 ## Licences
 
-- Project code: MIT (`LICENSE`).
+- Project code: MIT-0 (`LICENSE`) - no credit required.
+- Original art, models, textures and audio: CC BY 4.0 (`ASSETS-LICENSE.md`) -
+  credit required.
+- Realistic NPC sprites: all rights reserved, not licensed for reuse
+  (`textures/NPC/ALL-RIGHTS-RESERVED.md`).
 - Third-party addons, fonts and engine: `THIRD_PARTY_NOTICES.md`,
   `font/LICENSES.md`, `font/OFL.txt`.
 

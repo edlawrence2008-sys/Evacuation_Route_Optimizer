@@ -8,7 +8,10 @@ extends Node3D
 	"Security camera that sweeps while powered. Press E to view its live feed; "
 	+ "press E or Esc to exit."
 )
+@export var camera_name: String = "CAM"
+@export var channel: String = "CH-1"
 @export var starts_powered: bool = true
+@export var controllable_from_tablet: bool = true
 @export var sweep_enabled: bool = true
 @export_range(0.0, 120.0, 5.0) var sweep_angle_deg: float = 45.0
 @export_range(0.1, 3.0, 0.1) var sweep_speed: float = 0.6
@@ -22,6 +25,8 @@ var _led_mat: StandardMaterial3D = null
 
 var _powered: bool = true
 var _sweep_time: float = 0.0
+var _manual_pan_offset: float = 0.0
+var _tablet_controlling: bool = false
 var _is_viewing: bool = false
 var _viewer_actor: Node = null
 var _prev_camera: Camera3D = null
@@ -55,15 +60,57 @@ func _ready() -> void:
 			_interactable.connect("interacted", _on_interacted)
 
 	_apply_power_state(starts_powered)
+	var cn := get_node_or_null("/root/ChannelNetwork")
+	if cn != null and cn.has_method("register_camera"):
+		cn.call("register_camera", self)
 
 
 func _exit_tree() -> void:
+	var cn := get_node_or_null("/root/ChannelNetwork")
+	if cn != null and cn.has_method("unregister_camera"):
+		cn.call("unregister_camera", self)
 	if _is_viewing:
 		_exit_camera_view()
 
 
+func is_camera_powered() -> bool:
+	return _powered
+
+
+func get_camera_node() -> Camera3D:
+	return _sec_cam
+
+
+func get_camera_label() -> String:
+	return camera_name if not camera_name.strip_edges().is_empty() else "CAM"
+
+
+func get_channel() -> String:
+	return channel.strip_edges()
+
+
+func is_controllable_from_tablet() -> bool:
+	return controllable_from_tablet
+
+
+func set_tablet_controlling(active: bool) -> void:
+	if _tablet_controlling == active:
+		return
+	_tablet_controlling = active
+	if active and _head_pivot != null:
+		_manual_pan_offset = _head_pivot.rotation.y
+
+
+func pan_from_tablet(delta_yaw_rad: float) -> void:
+	if not _powered or not controllable_from_tablet or _head_pivot == null:
+		return
+	var max_rad: float = deg_to_rad(sweep_angle_deg if sweep_angle_deg > 1.0 else 85.0)
+	_manual_pan_offset = clampf(_manual_pan_offset + delta_yaw_rad, -max_rad, max_rad)
+	_head_pivot.rotation.y = _manual_pan_offset
+
+
 func _process(delta: float) -> void:
-	if _powered and sweep_enabled and _head_pivot != null:
+	if _powered and sweep_enabled and not _tablet_controlling and _head_pivot != null:
 		_sweep_time += delta
 		_head_pivot.rotation.y = sin(_sweep_time * sweep_speed) * deg_to_rad(sweep_angle_deg)
 

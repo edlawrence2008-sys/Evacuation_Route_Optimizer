@@ -151,18 +151,28 @@ commands and expected counts.
 ## Credits and licences
 
 Original project art, models, textures and code are by **Ed Lawrence Zenarosa**.
-Third-party components keep their own licences:
+The project is split-licensed:
 
-- [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) - engine, addons, audio and
-  asset notices.
+- [`LICENSE`](LICENSE) - original source code and project-authored data under
+  **MIT-0** (use it freely, no credit required).
+- [`ASSETS-LICENSE.md`](ASSETS-LICENSE.md) - original art, models, textures and
+  audio under **CC BY 4.0** (free to use, credit required).
+- [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) - engine, addons, referenced
+  code and audio notices. Third-party components keep their own licences and are
+  not relicensed by the project.
+- [`textures/NPC/ALL-RIGHTS-RESERVED.md`](textures/NPC/ALL-RIGHTS-RESERVED.md) -
+  the realistic NPC sprites depict real people and are **all rights reserved, not
+  licensed for reuse**.
 - [`font/LICENSES.md`](font/LICENSES.md) and [`font/OFL.txt`](font/OFL.txt) -
   Dogica / Dogica Pixel (SIL OFL 1.1) and 7:12 Serif (CC BY-SA 3.0).
 - In-game **Extras -> Credits** (data in
   `resources/credits/credits.json`) - the same credits and research/method
   references.
 
-The root [`LICENSE`](LICENSE) covers the project's own code under MIT. It does
-not relicense third-party assets.
+The CC BY 4.0 asset grant does **not** cover third-party addons, fonts or the
+realistic NPC sprites. Some bundled addons (notably `EmacEArtStylizedGrass` and
+`stylized_toon_lite`) may not be redistributed as source; see
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
 ## Repository layout
 
@@ -172,7 +182,7 @@ not relicense third-party assets.
 | `scripts/` | World, NPC, building, UI logic, components, autoloads |
 | `resources/` | MeshLibrary, block materials, palettes, icons, credits, dialogue |
 | `textures/`, `models/`, `shaders/`, `sounds/` | Art and audio |
-| `addons/` | Day/night cycle, CRT |
+| `addons/` | Day/night cycle, CRT, toon shading, acoustic raytracer, world generators (see `THIRD_PARTY_NOTICES.md`) |
 | `tests/` | Headless checks: optimizer analysis layer, nav API, bridge/recording/UI, 600-agent scale (see [`tests/README.md`](tests/README.md)) |
 | `docs/` | Documentation (see above) |
 

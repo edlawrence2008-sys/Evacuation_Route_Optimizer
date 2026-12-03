@@ -5159,8 +5159,12 @@ func _spawn_placeables_in_cells(
 		var spin := _manual_rotation * PI * 0.5
 		if randomize_foliage_yaw and instance.is_in_group("foliage"):
 			spin += randf() * TAU
-		if not is_zero_approx(spin):
-			instance.rotate_y(spin)
+		if instance is Node3D:
+			var node3d := instance as Node3D
+			node3d.global_transform = Transform3D(
+				_placeable_basis_for_hit(area_hit, spin, node3d.basis),
+				node3d.global_position
+			)
 
 		instance.add_to_group("placeables")
 
@@ -5186,6 +5190,16 @@ func _placeable_cell_position(
 		return Vector3.ZERO
 
 	var center: Vector3 = grid_map.to_global(grid_map.map_to_local(cell))
+	if placeable_align_to_normal:
+		var n: Vector3 = normal.normalized()
+		var half: Vector3 = grid_map.cell_size * 0.5
+		var face_center: Vector3 = center - Vector3(n.x * half.x, n.y * half.y, n.z * half.z)
+		return face_center + Vector3(
+			placeable_xz_offset.x + scene_offset.x,
+			0.0,
+			placeable_xz_offset.y + scene_offset.y
+		)
+
 	var xz := Vector2(center.x, center.z)
 	if wall_mounted:
 		var flat := Vector2(normal.x, normal.z)

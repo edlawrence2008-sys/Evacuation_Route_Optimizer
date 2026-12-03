@@ -49,8 +49,17 @@ func use(actor: Node, origin: Vector3, direction: Vector3) -> void:
 		_local_a = local_pt
 		return
 
-	if _anchor_a.distance_to(pos) >= 0.15:
-		wn.call("add_hanging_wire", _anchor_a, pos, _current_slack(), _meta_a, meta, _body_a, _local_a, body, local_pt)
+	if _body_a != null and not is_instance_valid(_body_a):
+		_has_anchor_a = false
+		_meta_a = {}
+		_body_a = null
+		_local_a = Vector3.ZERO
+		wn.call("hide_preview")
+		return
+
+	var a_pos: Vector3 = _body_a.to_global(_local_a) if _body_a != null else _anchor_a
+	if a_pos.distance_to(pos) >= 0.15:
+		wn.call("add_hanging_wire", a_pos, pos, _current_slack(), _meta_a, meta, _body_a, _local_a, body, local_pt)
 
 	_has_anchor_a = false
 	_meta_a = {}

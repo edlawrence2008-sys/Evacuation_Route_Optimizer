@@ -1,0 +1,97 @@
+[gd_scene load_steps=13 format=3]
+
+[ext_resource type="Script" path="res://scripts/placeables/device_channel_relay.gd" id="1_root"]
+[ext_resource type="Script" path="res://scripts/components/logic/powered_component.gd" id="2_powered"]
+[ext_resource type="Script" path="res://scripts/components/logic/logic_component.gd" id="3_logic"]
+[ext_resource type="Script" path="res://scripts/components/interactable_component.gd" id="4_interact"]
+[ext_resource type="Script" path="res://scripts/components/logic/wire_port.gd" id="5_port"]
+
+[sub_resource type="StandardMaterial3D" id="Mat_base"]
+albedo_color = Color(0.2, 0.23, 0.28, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="Mat_ant"]
+albedo_color = Color(0.55, 0.6, 0.66, 1)
+metallic = 0.45
+roughness = 0.35
+
+[sub_resource type="StandardMaterial3D" id="Mat_peg"]
+albedo_color = Color(0.25, 0.85, 1.0, 1)
+emission_enabled = true
+emission = Color(0.2, 0.75, 0.95, 1)
+emission_energy_multiplier = 0.5
+
+[sub_resource type="BoxMesh" id="Mesh_base"]
+size = Vector3(0.36, 0.12, 0.36)
+material = SubResource("Mat_base")
+
+[sub_resource type="CylinderMesh" id="Mesh_ant"]
+top_radius = 0.02
+bottom_radius = 0.035
+height = 0.28
+radial_segments = 8
+material = SubResource("Mat_ant")
+
+[sub_resource type="BoxMesh" id="Mesh_led"]
+size = Vector3(0.09, 0.05, 0.09)
+
+[sub_resource type="BoxMesh" id="Mesh_peg"]
+size = Vector3(0.1, 0.07, 0.1)
+material = SubResource("Mat_peg")
+
+[sub_resource type="BoxShape3D" id="Shape_select"]
+size = Vector3(0.48, 0.42, 0.48)
+
+[node name="DeviceChannelRelay" type="Node3D" groups=["device", "placeables"]]
+script = ExtResource("1_root")
+
+[node name="Body" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.06, 0)
+mesh = SubResource("Mesh_base")
+
+[node name="Antenna" type="MeshInstance3D" parent="."]
+position = Vector3(-0.1, 0.24, -0.1)
+mesh = SubResource("Mesh_ant")
+
+[node name="StatusLed" type="MeshInstance3D" parent="."]
+position = Vector3(0.08, 0.13, -0.08)
+mesh = SubResource("Mesh_led")
+
+[node name="ChannelLabel" type="Label3D" parent="."]
+position = Vector3(0, 0.14, 0.06)
+rotation_degrees = Vector3(-90, 0, 0)
+pixel_size = 0.0032
+text = "TX: CH-1"
+font_size = 30
+
+[node name="WirePort" type="Marker3D" parent="."]
+position = Vector3(0.2, 0.04, 0)
+script = ExtResource("5_port")
+role = 0
+input_index = 0
+target_component_path = NodePath("../Powered")
+coupling_radius = 0.28
+
+[node name="Peg" type="MeshInstance3D" parent="WirePort"]
+mesh = SubResource("Mesh_peg")
+
+[node name="SelectionArea" type="Area3D" parent="."]
+collision_layer = 7
+collision_mask = 3
+monitoring = false
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="SelectionArea"]
+position = Vector3(0, 0.18, 0)
+shape = SubResource("Shape_select")
+
+[node name="Interactable" type="Node" parent="."]
+script = ExtResource("4_interact")
+interact_prompt = "Toggle TX / RX"
+
+[node name="Powered" type="Node" parent="."]
+script = ExtResource("2_powered")
+starts_powered = false
+
+[node name="LogicOutput" type="Node" parent="."]
+script = ExtResource("3_logic")
+output_enabled = true
