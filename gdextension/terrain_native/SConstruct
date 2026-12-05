@@ -1,0 +1,27 @@
+#!/usr/bin/env python
+import os
+import sys
+
+# Minimal SConstruct for terrain_native GDExtension.
+# Assumes godot-cpp is cloned at ./godot-cpp (e.g. git clone -b 4.4 https://github.com/godotengine/godot-cpp.git)
+env = SConscript("godot-cpp/SConstruct")
+
+env.Append(CPPPATH=["src/"])
+sources = Glob("src/*.cpp")
+
+target_name = "libterrain_native.{}.{}.{}".format(
+    env["platform"], env["target"], env["arch"]
+)
+
+if env["platform"] == "macos":
+    library = env.SharedLibrary(
+        "../../addons/terrain_native/bin/{}.framework/{}".format(target_name, target_name),
+        source=sources,
+    )
+else:
+    library = env.SharedLibrary(
+        "../../addons/terrain_native/bin/{}{}".format(target_name, env["SHLIBSUFFIX"]),
+        source=sources,
+    )
+
+Default(library)

@@ -62,6 +62,8 @@ var _coarse: PackedFloat32Array = PackedFloat32Array()
 var _coarse_nx: int = 0
 var _coarse_nz: int = 0
 var _coarse_ready: bool = false
+var _native_gen: Variant = null
+var _native_checked: bool = false
 
 
 func get_id() -> String:
@@ -306,16 +308,108 @@ func generate_into_store(
 
 	var span: int = chunk_size + 2
 	var heights := PackedInt32Array()
-	heights.resize(span * span)
-	heights.fill(-1000000)
+	if _use_continuous_sampling():
+		if not _native_checked:
+			_native_checked = true
+			if ClassDB.class_exists(&"TerrainNative"):
+				_native_gen = ClassDB.instantiate(&"TerrainNative")
+		if _native_gen != null:
+			heights = _native_gen.generate_span_heights(
+				origin.x - 1,
+				origin.y - 1,
+				span,
+				noise_seed,
+				base_height,
+				amplitude,
+				scale,
+				octaves,
+				persistence,
+				lacunarity,
+				ridge_amount,
+				warp_strength,
+				mountain_boost,
+				terrace_steps,
+				enforce_walkable_slope
+			)
+			if not _is_unbounded():
+				for gx in span:
+					for gz in span:
+						if not covers(origin.x + gx - 1, origin.y + gz - 1):
+							heights[gx + gz * span] = -1000000
 
-	for gx in span:
-		for gz in span:
-			var sample_x: int = origin.x + gx - 1
-			var sample_z: int = origin.y + gz - 1
+	if heights.size() != span * span:
+		heights.resize(span * span)
+		heights.fill(-1000000)
 
-			if covers(sample_x, sample_z):
-				heights[gx + gz * span] = _height_at(sample_x, sample_z)
+		for gx in span:
+			for gz in span:
+				var sample_x: int = origin.x + gx - 1
+				var sample_z: int = origin.y + gz - 1
+
+				if covers(sample_x, sample_z):
+					heights[gx + gz * span] = _height_at(sample_x, sample_z)
+
+	if _native_gen != null and not elevation_materials and chunk_size == 16 and store.has_method("set_dense_section_raw") and heights.size() == 18 * 18:
+		var surface_packed: int = VoxelSectionStore.pack_cell(surface, 0) if surface >= 0 else -1
+		var sub_packed: int = VoxelSectionStore.pack_cell(subsurface, 0) if subsurface >= 0 else -1
+		var bedrock_packed: int = VoxelSectionStore.pack_cell(bedrock, 0) if bedrock >= 0 else -1
+		var slab_packed: int = VoxelSectionStore.pack_cell(step_slab_item, 0) if (step_slabs_enabled and step_slab_item >= 0) else -1
+		var sections: Array = _native_gen.build_chunk_sections(
+			heights,
+			min_y,
+			max_y,
+			depth,
+			world_depth_enabled,
+			world_depth_y,
+			surface_packed,
+			sub_packed,
+			bedrock_packed,
+			slab_packed
+		)
+		for entry: Array in sections:
+			store.set_dense_section_raw(
+				chunk,
+				int(entry[0]),
+				int(entry[1]),
+				int(entry[2]),
+				entry[3],
+				entry[4]
+			)
+		return
+
+	var can_uniform_sec: bool = (
+		can_fill_range
+		and world_depth_enabled
+		and not elevation_materials
+		and store.has_method("fill_section_uniform")
+	)
+	var uniform_sub_end_y: int = -2147483648
+	if can_uniform_sec:
+		var min_top: int = 2147483647
+		var all_covered: bool = true
+		for lx in 16:
+			for lz in 16:
+				if not covers(origin.x + lx, origin.y + lz):
+					all_covered = false
+					break
+				var h_val: int = heights[(lx + 1) + (lz + 1) * span]
+				if h_val < min_top:
+					min_top = h_val
+			if not all_covered:
+				break
+		if all_covered and min_top < 2147483647:
+			var bedrock_plane_y: int = clampi(world_depth_y, min_y, max_y)
+			var u_from: int = bedrock_plane_y + 1
+			var u_to: int = mini(min_top - 1, max_y)
+			if u_from <= u_to:
+				var sy_u_start: int = int(floor(float(u_from) / 16.0))
+				var sy_u_end: int = int(floor(float(u_to) / 16.0))
+				for sy_u in range(sy_u_start, sy_u_end + 1):
+					var sec_lo: int = sy_u * 16
+					var sec_hi: int = sec_lo + 15
+					if sec_lo >= u_from and sec_hi <= u_to:
+						store.fill_section_uniform(chunk, sy_u, subsurface, 0)
+						uniform_sub_end_y = maxi(uniform_sub_end_y, sec_hi)
 
 	for local_x in chunk_size:
 		for local_z in chunk_size:
@@ -368,6 +462,8 @@ func generate_into_store(
 
 			if can_fill_range:
 				var sub_from: int = maxi(bottom_y, min_y)
+				if uniform_sub_end_y >= sub_from:
+					sub_from = uniform_sub_end_y + 1
 				var sub_to: int = mini(top - 1, max_y)
 				if sub_from <= sub_to:
 					store.fill_column_range(
@@ -438,16 +534,46 @@ func generate_column(
 	# classification do not re-evaluate the height field per neighbor.
 	var span: int = chunk_size + 2
 	var heights := PackedInt32Array()
-	heights.resize(span * span)
-	heights.fill(-1000000)
+	if _use_continuous_sampling():
+		if not _native_checked:
+			_native_checked = true
+			if ClassDB.class_exists(&"TerrainNative"):
+				_native_gen = ClassDB.instantiate(&"TerrainNative")
+		if _native_gen != null:
+			heights = _native_gen.generate_span_heights(
+				origin.x - 1,
+				origin.y - 1,
+				span,
+				noise_seed,
+				base_height,
+				amplitude,
+				scale,
+				octaves,
+				persistence,
+				lacunarity,
+				ridge_amount,
+				warp_strength,
+				mountain_boost,
+				terrace_steps,
+				enforce_walkable_slope
+			)
+			if not _is_unbounded():
+				for gx in span:
+					for gz in span:
+						if not covers(origin.x + gx - 1, origin.y + gz - 1):
+							heights[gx + gz * span] = -1000000
 
-	for gx in span:
-		for gz in span:
-			var sample_x: int = origin.x + gx - 1
-			var sample_z: int = origin.y + gz - 1
+	if heights.size() != span * span:
+		heights.resize(span * span)
+		heights.fill(-1000000)
 
-			if covers(sample_x, sample_z):
-				heights[gx + gz * span] = _height_at(sample_x, sample_z)
+		for gx in span:
+			for gz in span:
+				var sample_x: int = origin.x + gx - 1
+				var sample_z: int = origin.y + gz - 1
+
+				if covers(sample_x, sample_z):
+					heights[gx + gz * span] = _height_at(sample_x, sample_z)
 
 	for local_x in chunk_size:
 		for local_z in chunk_size:

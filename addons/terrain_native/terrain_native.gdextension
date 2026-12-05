@@ -1,0 +1,10 @@
+[configuration]
+entry_symbol = "terrain_native_library_init"
+compatibility_minimum = "4.3"
+reloadable = true
+
+[libraries]
+windows.debug.x86_64 = "res://addons/terrain_native/bin/libterrain_native.windows.template_debug.x86_64.dll"
+windows.release.x86_64 = "res://addons/terrain_native/bin/libterrain_native.windows.template_release.x86_64.dll"
+linux.debug.x86_64 = "res://addons/terrain_native/bin/libterrain_native.linux.template_debug.x86_64.so"
+linux.release.x86_64 = "res://addons/terrain_native/bin/libterrain_native.linux.template_release.x86_64.so"

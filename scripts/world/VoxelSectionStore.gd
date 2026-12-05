@@ -167,7 +167,16 @@ class Section:
 			return
 		var ly: int = ly_from
 		if mode == MODE_EMPTY:
-			_begin_sparse()
+			if (ly_to - ly_from + 1) >= 4 and not dense_disabled:
+				mode = MODE_DENSE
+				count = 0
+				bits = 1
+				palette = PackedInt32Array([INVALID])
+				palette_lookup = {INVALID: 0}
+				indices.resize(512)
+				indices.fill(0)
+			else:
+				_begin_sparse()
 		if mode == MODE_SPARSE:
 			while ly <= ly_to and mode == MODE_SPARSE:
 				_sparse_set(base_xz + (ly << 8), value)
@@ -790,6 +799,62 @@ func fill_column_range(
 			_cache_valid = false
 			_cached_sy = -2147483648
 			_cached_section = null
+
+
+func fill_section_uniform(
+	column: Vector2i,
+	sy: int,
+	item: int,
+	orientation: int = 0,
+	color_index: int = -1
+) -> void:
+	var packed: int = pack_cell(item, orientation, color_index)
+	if not _cache_valid or column != _cached_column:
+		_cached_sections = _columns.get(column, {})
+		_cached_column = column
+		_cached_sy = -2147483648
+		_cached_section = null
+		_cache_valid = true
+	var section: Section = _cached_sections.get(sy)
+	if section == null:
+		if packed < 0:
+			return
+		section = Section.new()
+		_cached_sections[sy] = section
+		_columns[column] = _cached_sections
+	section.fill_uniform(packed)
+	_cached_sy = sy
+	_cached_section = section
+
+
+func set_dense_section_raw(
+	column: Vector2i,
+	sy: int,
+	bits: int,
+	count: int,
+	palette: PackedInt32Array,
+	indices: PackedByteArray
+) -> void:
+	if count <= 0:
+		return
+	var section := Section.new()
+	section.mode = Section.MODE_DENSE
+	section.bits = bits
+	section.count = count
+	section.dense_disabled = false
+	section.palette = palette
+	section.palette_lookup = {}
+	for i in palette.size():
+		section.palette_lookup[palette[i]] = i
+	section.indices = indices
+	if not _cache_valid or column != _cached_column:
+		_cached_sections = _columns.get(column, {})
+		_cached_column = column
+		_cache_valid = true
+	_cached_sections[sy] = section
+	_columns[column] = _cached_sections
+	_cached_sy = sy
+	_cached_section = section
 
 
 func remove_cell(cell: Vector3i) -> void:

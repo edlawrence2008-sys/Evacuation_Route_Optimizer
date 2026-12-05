@@ -7,3 +7,6 @@ build/
 dist/
 __pycache__/
 *.pyc
+
+# Reference shaderpack (not a Godot addon)
+addons/BSL shaders/
