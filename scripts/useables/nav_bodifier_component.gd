@@ -51,7 +51,8 @@ func _apply(
 	if hit.is_empty():
 		return
 
-	var sublevel := _find_sublevel(hit.get("collider"))
+	var collider: Object = hit.get("collider")
+	var sublevel := VoxelCellHost.find_sublevel(collider as Node) if collider is Node else null
 	if sublevel == null:
 		return
 
@@ -73,12 +74,3 @@ func _apply(
 	else:
 		var removed: int = int(manager.call("unbake_nav", sublevel))
 		print("Nav Bodifier: removed %d nav cell(s)." % removed)
-
-
-func _find_sublevel(node: Variant) -> SubLevel:
-	var current := node as Node
-	while current != null:
-		if current is SubLevel:
-			return current as SubLevel
-		current = current.get_parent()
-	return null

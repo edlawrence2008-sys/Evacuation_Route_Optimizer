@@ -14,6 +14,7 @@ extends RefCounted
 const VoxelLodBuilderScript := preload("res://scripts/world/VoxelLodBuilder.gd")
 const VoxelLodCacheScript := preload("res://scripts/world/VoxelLodCache.gd")
 const VoxelSectionStoreScript := preload("res://scripts/world/VoxelSectionStore.gd")
+const VoxelMeshBuilderScript := preload("res://scripts/world/voxel_mesh_builder.gd")
 const ColorPaletteDBScript := preload("res://scripts/color_palette_db.gd")
 
 const CUBE_TOLERANCE: float = 0.02
@@ -118,7 +119,7 @@ var _lod_region_generation: Dictionary = {}
 var _in_flight_lod_jobs: Dictionary = {}
 var _lod_region_masks: Dictionary = {}
 var _lod_terrain_generator: Resource = null
-var _lod_material: StandardMaterial3D = null
+var _lod_material: Material = null
 var _item_lod_colors: Dictionary = {}
 var _item_lod_opaque: Dictionary = {}
 ## Optional persistent disk LOD cache (`VoxelLodCache`) so far LODs can
@@ -2644,19 +2645,7 @@ static func _emit_ctm_block_job(
 ## matching Image row order; this also defines which world offsets the eight
 ## mask bits sample.
 static func _ctm_face_dirs(axis: int, face_sign: int) -> Array:
-	var u_dir: Vector3i
-	var v_dir: Vector3i
-	match axis:
-		0:
-			u_dir = Vector3i(0, 0, -face_sign)
-			v_dir = Vector3i(0, -1, 0)
-		1:
-			u_dir = Vector3i(1, 0, 0)
-			v_dir = Vector3i(0, 0, face_sign)
-		_:
-			u_dir = Vector3i(face_sign, 0, 0)
-			v_dir = Vector3i(0, -1, 0)
-	return [u_dir, v_dir]
+	return VoxelMeshBuilderScript.ctm_face_dirs(axis, face_sign)
 
 
 ## Eight-neighbour CTM mask for a face, comparing the CTM source group rather
@@ -3024,6 +3013,8 @@ func _commit_chunk(
 		arrays[Mesh.ARRAY_NORMAL] = surface.normals
 		arrays[Mesh.ARRAY_TEX_UV] = surface.uvs
 		arrays[Mesh.ARRAY_INDEX] = surface.indices
+		if surface.normals.size() == surface.vertices.size() and not surface.normals.is_empty():
+			arrays[Mesh.ARRAY_TANGENT] = _build_tangents_for_normals(surface.normals)
 
 		if not surface.colors.is_empty():
 			arrays[Mesh.ARRAY_COLOR] = surface.colors
@@ -3860,3 +3851,18 @@ func _remove_chunk_node(chunk: Vector2i) -> void:
 		node.queue_free()
 
 	_chunk_nodes.erase(chunk)
+
+
+static func _build_tangents_for_normals(normals: PackedVector3Array) -> PackedFloat32Array:
+	var count: int = normals.size()
+	var tangents := PackedFloat32Array()
+	tangents.resize(count * 4)
+	for i in count:
+		var n: Vector3 = normals[i]
+		var t: Vector3 = Vector3(1.0, 0.0, 0.0) if absf(n.y) > 0.9 else Vector3(-n.z, 0.0, n.x).normalized()
+		var base: int = i * 4
+		tangents[base + 0] = t.x
+		tangents[base + 1] = t.y
+		tangents[base + 2] = t.z
+		tangents[base + 3] = 1.0
+	return tangents

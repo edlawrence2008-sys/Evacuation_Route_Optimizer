@@ -61,7 +61,12 @@ class LodRegionJob:
 	var out_indices: PackedInt32Array = PackedInt32Array()
 
 
-static func create_lod_material() -> StandardMaterial3D:
+static func create_lod_material() -> Material:
+	var shader: Shader = load("res://shaders/lod_terrain.gdshader") as Shader
+	if shader != null:
+		var smat := ShaderMaterial.new()
+		smat.shader = shader
+		return smat
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
 	mat.roughness = 0.92

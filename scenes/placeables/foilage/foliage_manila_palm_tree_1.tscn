@@ -2,9 +2,25 @@
 
 [ext_resource type="Script" path="res://scripts/foliage_sway.gd" id="1_nop55"]
 [ext_resource type="Texture2D" path="res://textures/placeables/foilage/foilage_manila_palm_tree_1.png" id="2_66l15"]
+[ext_resource type="Texture2D" path="res://textures/particles/leaf.png" id="3_66l15"]
 
-[sub_resource type="BoxShape3D" id="BoxShape3D_nop55"]
+[sub_resource type="BoxShape3D" id="BoxShape3D_66l15"]
 size = Vector3(2, 15.5, 2)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_sbywu"]
+transparency = 2
+alpha_scissor_threshold = 0.5
+alpha_antialiasing_mode = 0
+albedo_texture = ExtResource("3_66l15")
+texture_filter = 0
+billboard_mode = 3
+particles_anim_h_frames = 1
+particles_anim_v_frames = 1
+particles_anim_loop = false
+
+[sub_resource type="QuadMesh" id="QuadMesh_7yool"]
+material = SubResource("StandardMaterial3D_sbywu")
+size = Vector2(0.5, 0.5)
 
 [node name="foliage_manila_palm_tree_1" type="Node3D" unique_id=369164464 groups=["foliage", "placeables"]]
 script = ExtResource("1_nop55")
@@ -16,9 +32,31 @@ monitoring = false
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="SelectionArea" unique_id=1662560292]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 7.75, 0)
-shape = SubResource("BoxShape3D_nop55")
+shape = SubResource("BoxShape3D_66l15")
 
-[node name="Sprite3D_A" type="Sprite3D" parent="." unique_id=1469922553]
+[node name="TreeLeafEmitter" type="CPUParticles3D" parent="." unique_id=1969414363]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 11.110742, 0)
+amount = 2
+lifetime = 11.5
+preprocess = 2.0
+randomness = 0.75
+lifetime_randomness = 0.45
+mesh = SubResource("QuadMesh_7yool")
+emission_shape = 3
+emission_box_extents = Vector3(4.375651, 4, 4.375651)
+direction = Vector3(0.9334158, -0.14834046, 0.3266955)
+spread = 28.0
+gravity = Vector3(1.085437, -0.42, 0.37990296)
+initial_velocity_min = 1.2
+initial_velocity_max = 2.5
+angular_velocity_min = -110.0
+angular_velocity_max = 110.0
+tangential_accel_min = -0.65
+tangential_accel_max = 0.65
+damping_min = 0.18
+damping_max = 0.38
+
+[node name="Sprite3D_A" type="Sprite3D" parent="." unique_id=34828541]
 transform = Transform3D(0.98383003, 0, 0.17910464, 0, 1, 0, -0.17910464, 0, 0.98383003, 0, 7.75, 0)
 cast_shadow = 2
 pixel_size = 0.0625
@@ -27,7 +65,7 @@ alpha_cut = 1
 texture_filter = 0
 texture = ExtResource("2_66l15")
 
-[node name="Sprite3D_B" type="Sprite3D" parent="." unique_id=560973123]
+[node name="Sprite3D_B" type="Sprite3D" parent="." unique_id=515653700]
 transform = Transform3D(0.17910448, 0, -0.98383003, 0, 1, 0, 0.98383003, 0, 0.17910448, 0, 7.75, 0)
 cast_shadow = 2
 pixel_size = 0.0625

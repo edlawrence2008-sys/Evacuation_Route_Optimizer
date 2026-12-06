@@ -243,21 +243,25 @@ func _sync_leaders() -> void:
 
 	# Remove leaders whose source emitter was deleted and any beyond the cap.
 	for index in range(_leaders.size() - 1, -1, -1):
-		var leader: Node = _leaders[index]
+		var leader_ref: Variant = _leaders[index]
+		if not is_instance_valid(leader_ref):
+			_leaders.remove_at(index)
+			continue
+
+		var leader: Node = leader_ref as Node
 		var source: Node = null
 
-		if is_instance_valid(leader) and leader.has_method("get_source_emitter"):
-			source = leader.get_source_emitter()
+		if leader.has_method("get_source_emitter"):
+			var raw_source: Variant = leader.get_source_emitter()
+			if is_instance_valid(raw_source):
+				source = raw_source as Node
 
 		if (
-			not is_instance_valid(leader)
-			or source == null
-			or not is_instance_valid(source)
+			source == null
 			or not emitters.has(source)
 			or index >= MAX_LEADERS
 		):
-			if is_instance_valid(leader):
-				leader.queue_free()
+			leader.queue_free()
 			_leaders.remove_at(index)
 
 	# Each emitter owns one leader. Leaders in the same flock group align and
@@ -288,13 +292,16 @@ func _sync_leaders() -> void:
 		if _migration_active:
 			_begin_leader_migration(leader)
 
-	for leader: Node in _leaders:
-		if not is_instance_valid(leader):
+	for leader_ref: Variant in _leaders:
+		if not is_instance_valid(leader_ref):
 			continue
 
+		var leader: Node = leader_ref as Node
 		var source: Node = null
 		if leader.has_method("get_source_emitter"):
-			source = leader.get_source_emitter()
+			var raw_source: Variant = leader.get_source_emitter()
+			if is_instance_valid(raw_source):
+				source = raw_source as Node
 
 		var group := _emitter_group(source) if source != null else &"default"
 
@@ -309,12 +316,14 @@ func _sync_leaders() -> void:
 
 
 func _leader_for_emitter(emitter: Node) -> Node:
-	for leader: Node in _leaders:
-		if (
-			is_instance_valid(leader)
-			and leader.has_method("get_source_emitter")
-			and leader.get_source_emitter() == emitter
-		):
+	for leader_ref: Variant in _leaders:
+		if not is_instance_valid(leader_ref):
+			continue
+		var leader: Node = leader_ref as Node
+		if not leader.has_method("get_source_emitter"):
+			continue
+		var raw_source: Variant = leader.get_source_emitter()
+		if is_instance_valid(raw_source) and raw_source == emitter:
 			return leader
 	return null
 

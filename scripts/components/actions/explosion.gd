@@ -122,39 +122,53 @@ static func _remove_terrain(
 	if tree == null:
 		return
 
-	var grid := tree.get_first_node_in_group("grid_map") as GridMap
-	if grid == null or not grid.has_method("remove_blocks"):
-		return
+	var blast_aabb := AABB(
+		center - Vector3.ONE * radius,
+		Vector3.ONE * (radius * 2.0)
+	)
+	var hosts: Array[VoxelCellHost] = VoxelCellHost.query_hosts_in_aabb(
+		tree,
+		blast_aabb
+	)
 
-	var cell_size: Vector3 = grid.cell_size
-	var step := maxf(minf(cell_size.x, minf(cell_size.y, cell_size.z)), 0.01)
-	var cell_radius := mini(int(ceil(radius / step)), 12)
-	var center_cell: Vector3i = grid.world_to_cell(center)
+	for host: VoxelCellHost in hosts:
+		if host.is_sublevel():
+			host.as_sublevel().carve_at_world(center, radius)
+			continue
 
-	var cells: Array[Vector3i] = []
+		var grid := host.as_grid()
+		if grid == null or not grid.has_method("remove_blocks"):
+			continue
 
-	for x in range(-cell_radius, cell_radius + 1):
-		for y in range(-cell_radius, cell_radius + 1):
-			for z in range(-cell_radius, cell_radius + 1):
-				var cell := center_cell + Vector3i(x, y, z)
-				var world_pos: Vector3 = grid.to_global(
-					grid.map_to_local(cell)
-				)
-				if world_pos.distance_to(center) > radius:
-					continue
-				if grid.get_block_item(cell) == GridMap.INVALID_CELL_ITEM:
-					continue
+		var cell_size: Vector3 = grid.cell_size
+		var step := maxf(minf(cell_size.x, minf(cell_size.y, cell_size.z)), 0.01)
+		var cell_radius := mini(int(ceil(radius / step)), 12)
+		var center_cell: Vector3i = grid.world_to_cell(center)
 
-				cells.append(cell)
+		var cells: Array[Vector3i] = []
+
+		for x in range(-cell_radius, cell_radius + 1):
+			for y in range(-cell_radius, cell_radius + 1):
+				for z in range(-cell_radius, cell_radius + 1):
+					var cell := center_cell + Vector3i(x, y, z)
+					var world_pos: Vector3 = grid.to_global(
+						grid.map_to_local(cell)
+					)
+					if world_pos.distance_to(center) > radius:
+						continue
+					if grid.get_block_item(cell) == GridMap.INVALID_CELL_ITEM:
+						continue
+
+					cells.append(cell)
+					if cells.size() >= MAX_TERRAIN_CELLS:
+						break
 				if cells.size() >= MAX_TERRAIN_CELLS:
 					break
 			if cells.size() >= MAX_TERRAIN_CELLS:
 				break
-		if cells.size() >= MAX_TERRAIN_CELLS:
-			break
 
-	if not cells.is_empty():
-		grid.call("remove_blocks", cells)
+		if not cells.is_empty():
+			grid.call("remove_blocks", cells)
 
 
 static func _world_of(source: Node) -> World3D:

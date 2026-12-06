@@ -320,6 +320,26 @@ psx_affine_strength={
 "type": "float",
 "value": 1.0
 }
+player_world_pos={
+"type": "vec3",
+"value": Vector3(0, -9999, 0)
+}
+npc_push_pos_0={
+"type": "vec3",
+"value": Vector3(0, -9999, 0)
+}
+npc_push_pos_1={
+"type": "vec3",
+"value": Vector3(0, -9999, 0)
+}
+npc_push_pos_2={
+"type": "vec3",
+"value": Vector3(0, -9999, 0)
+}
+npc_push_pos_3={
+"type": "vec3",
+"value": Vector3(0, -9999, 0)
+}
 psx_bit_depth={
 "type": "int",
 "value": 5

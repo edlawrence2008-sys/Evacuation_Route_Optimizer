@@ -167,8 +167,16 @@ func _aim_anchor(actor: Node, wn: Node, origin: Vector3, direction: Vector3) -> 
 			if not hit.is_empty():
 				var collider: Variant = hit.get("collider")
 				if collider is RigidBody3D:
+					var anchor_pos: Vector3 = hit["position"]
+					var sublevel := VoxelCellHost.find_sublevel(collider as Node)
+					if sublevel != null:
+						anchor_pos = _snap_sublevel_texel(
+							sublevel,
+							hit["position"],
+							hit.get("normal", Vector3.UP)
+						)
 					return {
-						"pos": hit["position"],
+						"pos": anchor_pos,
 						"meta": {"valid": false},
 						"body": collider,
 					}
@@ -201,6 +209,36 @@ func _aim_anchor(actor: Node, wn: Node, origin: Vector3, direction: Vector3) -> 
 				}
 
 	return {}
+
+
+func _snap_sublevel_texel(
+	sublevel: SubLevel,
+	world_pos: Vector3,
+	world_normal: Vector3
+) -> Vector3:
+	var host := VoxelCellHost.new(sublevel)
+	var size := host.cell_size()
+	if size.x <= 0.0001 or size.y <= 0.0001 or size.z <= 0.0001:
+		return world_pos
+	var cell := host.hit_cell(world_pos, world_normal)
+	if not host.has_cell(cell):
+		return world_pos
+	var face_normal := host.local_face_normal(world_normal)
+	var cell_min := host.cell_center_local(cell) - size * 0.5
+	var local_hit := sublevel.to_local(world_pos)
+	var rel := (local_hit - cell_min) / size
+
+	var snapped_rel := Vector3.ZERO
+	for axis in 3:
+		if face_normal[axis] > 0:
+			snapped_rel[axis] = 1.0 + 0.004 / size[axis]
+		elif face_normal[axis] < 0:
+			snapped_rel[axis] = -0.004 / size[axis]
+		else:
+			var texel := clampi(floori(rel[axis] * 16.0), 0, 15)
+			snapped_rel[axis] = (float(texel) + 0.5) / 16.0
+
+	return sublevel.to_global(cell_min + snapped_rel * size)
 
 
 func _wire_network(actor: Node) -> Node:

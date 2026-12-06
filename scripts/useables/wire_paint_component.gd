@@ -18,6 +18,7 @@ extends UseComponent
 var hide_face_indicator: bool = true
 
 var _has_prev_stroke: bool = false
+var _prev_sublevel: SubLevel = null
 var _prev_cell: Vector3i = Vector3i.ZERO
 var _prev_face: int = -1
 var _prev_u: int = 0
@@ -46,10 +47,24 @@ func use(actor: Node, origin: Vector3, direction: Vector3) -> void:
 		_has_prev_stroke = false
 		return
 
+	var sublevel: SubLevel = hit.get("sublevel") as SubLevel
 	var cell: Vector3i = hit["cell"]
 	var face: int = int(hit["face"])
 	var u: int = int(hit["u"])
 	var v: int = int(hit["v"])
+
+	if sublevel != null:
+		_has_path_start = false
+		_cached_end_key.clear()
+		_cached_path.clear()
+		wn.call("paint_sublevel_texel", sublevel, cell, face, u, v, brush_radius)
+		_has_prev_stroke = true
+		_prev_sublevel = sublevel
+		_prev_cell = cell
+		_prev_face = face
+		_prev_u = u
+		_prev_v = v
+		return
 
 	if path_mode:
 		if not _has_path_start:
@@ -76,6 +91,7 @@ func use(actor: Node, origin: Vector3, direction: Vector3) -> void:
 
 	wn.call("paint_texel", cell, face, u, v, brush_radius)
 	_has_prev_stroke = true
+	_prev_sublevel = null
 	_prev_cell = cell
 	_prev_face = face
 	_prev_u = u
@@ -83,8 +99,6 @@ func use(actor: Node, origin: Vector3, direction: Vector3) -> void:
 
 
 func hold(actor: Node, origin: Vector3, direction: Vector3, _delta: float) -> void:
-	if path_mode:
-		return
 	var wn := _wire_network(actor)
 	if wn == null:
 		return
@@ -93,18 +107,37 @@ func hold(actor: Node, origin: Vector3, direction: Vector3, _delta: float) -> vo
 		_has_prev_stroke = false
 		return
 
+	var sublevel: SubLevel = hit.get("sublevel") as SubLevel
+	if path_mode and sublevel == null:
+		return
+
 	var cell: Vector3i = hit["cell"]
 	var face: int = int(hit["face"])
 	var u: int = int(hit["u"])
 	var v: int = int(hit["v"])
 
-	if _has_prev_stroke and cell == _prev_cell and face == _prev_face:
+	if sublevel != null:
+		if _has_prev_stroke and _prev_sublevel == sublevel and cell == _prev_cell and face == _prev_face:
+			if u != _prev_u or v != _prev_v:
+				wn.call("paint_sublevel_line_on_face", sublevel, cell, face, _prev_u, _prev_v, u, v, brush_radius)
+		else:
+			wn.call("paint_sublevel_texel", sublevel, cell, face, u, v, brush_radius)
+		_has_prev_stroke = true
+		_prev_sublevel = sublevel
+		_prev_cell = cell
+		_prev_face = face
+		_prev_u = u
+		_prev_v = v
+		return
+
+	if _has_prev_stroke and _prev_sublevel == null and cell == _prev_cell and face == _prev_face:
 		if u != _prev_u or v != _prev_v:
 			wn.call("paint_line_on_face", cell, face, _prev_u, _prev_v, u, v, brush_radius)
 	else:
 		wn.call("paint_texel", cell, face, u, v, brush_radius)
 
 	_has_prev_stroke = true
+	_prev_sublevel = null
 	_prev_cell = cell
 	_prev_face = face
 	_prev_u = u
@@ -113,6 +146,7 @@ func hold(actor: Node, origin: Vector3, direction: Vector3, _delta: float) -> vo
 
 func release(_actor: Node) -> void:
 	_has_prev_stroke = false
+	_prev_sublevel = null
 
 
 func alt_use(actor: Node, origin: Vector3, direction: Vector3) -> void:
@@ -133,6 +167,10 @@ func alt_use(actor: Node, origin: Vector3, direction: Vector3) -> void:
 	var hit: Dictionary = wn.call("raycast_surface", actor, origin, direction, reach)
 	if not bool(hit.get("valid", false)):
 		return
+	var sublevel: SubLevel = hit.get("sublevel") as SubLevel
+	if sublevel != null:
+		wn.call("erase_sublevel_texel", sublevel, hit["cell"], int(hit["face"]), int(hit["u"]), int(hit["v"]), brush_radius)
+		return
 	wn.call("erase_texel", hit["cell"], int(hit["face"]), int(hit["u"]), int(hit["v"]), brush_radius)
 
 
@@ -145,12 +183,21 @@ func tool_preview(actor: Node, origin: Vector3, direction: Vector3) -> void:
 		wn.call("hide_preview")
 		return
 
+	var sublevel: SubLevel = hit.get("sublevel") as SubLevel
 	var cell: Vector3i = hit["cell"]
 	var face: int = int(hit["face"])
 	var u: int = int(hit["u"])
 	var v: int = int(hit["v"])
 	var status_text: String = ""
 	var col := Color(1.0, 0.45, 0.2, 0.95)
+
+	if sublevel != null:
+		if bool(wn.call("has_sublevel_wire_texel", sublevel, cell, face, u, v)):
+			var is_on: bool = bool(wn.call("is_sublevel_texel_powered", sublevel, cell, face, u, v))
+			status_text = "WIRE: POWERED (ON)" if is_on else "WIRE: UNPOWERED (OFF)"
+			col = Color(0.25, 1.0, 0.35, 0.95) if is_on else Color(0.85, 0.25, 0.2, 0.95)
+		wn.call("show_sublevel_texel_preview", sublevel, cell, face, u, v, brush_radius, status_text, col)
+		return
 
 	if bool(wn.call("has_wire_texel", cell, face, u, v)):
 		var is_on: bool = bool(wn.call("is_texel_powered", cell, face, u, v))
@@ -177,6 +224,7 @@ func tool_preview(actor: Node, origin: Vector3, direction: Vector3) -> void:
 
 func tool_preview_hidden() -> void:
 	_has_prev_stroke = false
+	_prev_sublevel = null
 	_has_path_start = false
 	_cached_end_key.clear()
 	_cached_path.clear()

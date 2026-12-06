@@ -11,7 +11,7 @@ extends UseComponent
 )
 @export_range(0.5, 20.0, 0.25) var radius: float = 4.0
 @export_range(0.05, 4.0, 0.05) var height_per_shot: float = 0.45
-@export_range(2.0, 64.0, 1.0) var reach: float = 28.0
+@export_range(2.0, 64.0, 1.0) var reach: float = 255.0
 @export_range(0.1, 2.0, 0.05) var remove_scale: float = 0.75
 @export var splash_on_use: bool = true
 

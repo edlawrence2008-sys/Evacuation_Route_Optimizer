@@ -47,6 +47,7 @@ func _run() -> void:
 	await _test_dupe()
 	await _test_nav_bake()
 	await _test_world_fire()
+	await _test_occlusion_and_wires()
 	_test_agent_layer()
 	_finish()
 
@@ -458,20 +459,21 @@ func _test_stability_and_fire() -> void:
 		"sublevel fire: concrete surface fire ignites",
 		sublevel.ignite_cell(concrete_cell)
 	)
+	var fire_ctrl: WorldFire = sublevel.get_fire_controller()
 	_expect(
 		"sublevel fire: visual exists",
-		is_instance_valid(sublevel.get("_fire_visual"))
+		fire_ctrl != null and is_instance_valid(fire_ctrl.get("_visual"))
 	)
 
 	# Force both fuels to expire: the plank becomes an ash panel, the concrete
 	# surface fire goes out and leaves its block intact.
-	sublevel._fire_accum = 0.0
-	sublevel._burning_cells[plank_cell] = 0.01
-	sublevel._burning_cells[concrete_cell] = 0.01
-	sublevel.call("_update_fire", 0.5)
+	fire_ctrl._accum = 0.0
+	fire_ctrl.burning_cells[plank_cell] = 0.01
+	fire_ctrl.burning_cells[concrete_cell] = 0.01
+	fire_ctrl.step_fire(0.5)
 	_expect(
 		"sublevel fire: concrete self-extinguishes",
-		not sublevel._burning_cells.has(concrete_cell)
+		not fire_ctrl.burning_cells.has(concrete_cell)
 		and sublevel.cells.has(concrete_cell)
 	)
 	_expect(
@@ -868,6 +870,75 @@ func _test_world_fire() -> void:
 	_expect("world fire: extinguishes", extinguished > 0)
 	_expect("world fire: cleared", not world_fire.is_burning())
 
+	_free_all()
+
+
+func _test_occlusion_and_wires() -> void:
+	_begin()
+	var sublevel: SubLevel = _manager.spawn(
+		[Vector3i(2, 4, 2)],
+		{Vector3i(2, 4, 2): CONCRETE},
+		{Vector3i(2, 4, 2): 0}
+	)
+	_expect("occlusion/wire: sublevel spawned", sublevel != null)
+	if sublevel == null:
+		_free_all()
+		return
+
+	var hazard_script: GDScript = load("res://scripts/world/hazard_world.gd")
+	var hazard: Node = hazard_script.new()
+	hazard.name = "OcclusionHazardWorld"
+	root.add_child(hazard)
+	var hcell := Vector3i(2, 4, 2)
+	_expect(
+		"hazard occlusion: cell inside sublevel is not air",
+		not bool(hazard.call("is_air_cell", hcell))
+	)
+	sublevel.global_position += Vector3(20.0, 0.0, 0.0)
+	_expect(
+		"hazard occlusion: cell becomes air after sublevel moves away",
+		bool(hazard.call("is_air_cell", hcell))
+	)
+	hazard.queue_free()
+
+	var water_script: GDScript = load("res://scripts/world/water_world.gd")
+	var water: Node = water_script.new()
+	water.name = "OcclusionWaterWorld"
+	root.add_child(water)
+	sublevel.global_position = _grid.to_global(_grid.map_to_local(Vector3i(2, 4, 2)))
+	_expect(
+		"water occlusion: sublevel cell is treated as solid",
+		bool(water.call("_is_solid_cell", Vector3i(2, 4, 2)))
+	)
+	water.queue_free()
+
+	var wire_script: GDScript = load("res://scripts/logic/wire_network.gd")
+	var wire: Node = wire_script.new()
+	wire.name = "TestWireNetwork"
+	root.add_child(wire)
+	var painted: bool = bool(wire.call("paint_sublevel_texel", sublevel, Vector3i.ZERO, 2, 4, 4, 0))
+	_expect("sublevel wire: paint_sublevel_texel succeeds", painted)
+	_expect(
+		"sublevel wire: has_sublevel_wire_texel reports true",
+		bool(wire.call("has_sublevel_wire_texel", sublevel, Vector3i.ZERO, 2, 4, 4))
+	)
+	wire.call("force_rebuild_dirty_meshes")
+	var wire_mesh := sublevel.get_node_or_null("SubLevelPaintedWires") as MeshInstance3D
+	_expect(
+		"sublevel wire: child SubLevelPaintedWires mesh created",
+		wire_mesh != null and wire_mesh.mesh != null
+	)
+	var erased: bool = bool(wire.call("erase_sublevel_texel", sublevel, Vector3i.ZERO, 2, 4, 4, 0))
+	_expect("sublevel wire: erase_sublevel_texel succeeds", erased)
+	wire.call("force_rebuild_dirty_meshes")
+	_expect(
+		"sublevel wire: texel removed after erase",
+		not bool(wire.call("has_sublevel_wire_texel", sublevel, Vector3i.ZERO, 2, 4, 4))
+	)
+	wire.call("clear_all")
+	wire.queue_free()
+
+	await process_frame
 	_free_all()
 
 

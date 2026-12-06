@@ -39,9 +39,12 @@ func use(actor: Node, origin: Vector3, direction: Vector3) -> void:
 
 	var collider: Object = hit.get("collider")
 	if collider is Node:
-		var sublevel := _find_sublevel(collider as Node)
+		var sublevel := VoxelCellHost.find_sublevel(collider as Node)
 		if sublevel != null:
-			sublevel.ignite_at_world(hit.get("position", to))
+			sublevel.ignite_at_hit(
+				hit.get("position", to),
+				hit.get("normal", Vector3.UP)
+			)
 			return
 
 		var fire := _find_fire(collider as Node)
@@ -57,15 +60,6 @@ func use(actor: Node, origin: Vector3, direction: Vector3) -> void:
 				hit.get("position", to),
 				hit.get("normal", Vector3.UP)
 			)
-
-
-func _find_sublevel(node: Node) -> SubLevel:
-	var current := node
-	while current != null:
-		if current is SubLevel:
-			return current as SubLevel
-		current = current.get_parent()
-	return null
 
 
 func _find_fire(node: Node) -> FireComponent:

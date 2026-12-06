@@ -3157,28 +3157,19 @@ func _is_grid_collider(collider: Object) -> bool:
 	return false
 
 
-# --- Moving sub-levels -----------------------------------------------------
+# --- Moving sub-levels (via VoxelCellHost) ---------------------------------
 
 func _sublevel_from_collider(collider: Object) -> SubLevel:
-	var node: Node = collider as Node
-	while node != null and node != get_tree().root:
-		if node is SubLevel:
-			return node
-		node = node.get_parent()
+	if collider is Node:
+		return VOXEL_CELL_HOST.find_sublevel(collider as Node)
 	return null
 
 
 func _local_face_normal(sublevel: SubLevel, world_normal: Vector3) -> Vector3i:
-	var local: Vector3 = sublevel.global_transform.basis.inverse() * world_normal
-
-	if absf(local.x) >= absf(local.y) and absf(local.x) >= absf(local.z):
-		return Vector3i(1 if local.x > 0.0 else -1, 0, 0)
-	if absf(local.y) >= absf(local.z):
-		return Vector3i(0, 1 if local.y > 0.0 else -1, 0)
-	return Vector3i(0, 0, 1 if local.z > 0.0 else -1)
+	return VOXEL_CELL_HOST.new(sublevel).local_face_normal(world_normal)
 
 
-## The sub-level's own floor/wall plane. A floor drag lies in local X/Z; a wall
+## The host's own floor/wall plane. A floor drag lies in local X/Z; a wall
 ## drag lies in local X/Y or Z/Y, choosing the local horizontal axis that faces
 ## the camera. This is why a rotated body no longer drags on world axes.
 func _sublevel_plane_axis(sublevel: SubLevel) -> int:
@@ -3186,9 +3177,7 @@ func _sublevel_plane_axis(sublevel: SubLevel) -> int:
 		return 1
 
 	var forward: Vector3 = -_camera.global_transform.basis.z
-	var local_forward: Vector3 = (
-		sublevel.global_transform.basis.inverse() * forward
-	)
+	var local_forward: Vector3 = VOXEL_CELL_HOST.new(sublevel).world_to_local_dir(forward)
 
 	if absf(local_forward.x) >= absf(local_forward.z):
 		return 0
@@ -3791,12 +3780,12 @@ func _try_sublevel_edit(placing: bool) -> bool:
 	if sublevel == null:
 		return false
 
-	# A Nav Bodifier piece is frozen map terrain. Unbake it before editing.
-	if sublevel.nav_baked:
+	var host := VOXEL_CELL_HOST.new(sublevel)
+	if not host.can_edit():
 		return true
 
 	var hit_cell := _sublevel_hit_cell(sublevel, hit)
-	if not sublevel.cells.has(hit_cell):
+	if not host.has_cell(hit_cell):
 		return true
 
 	# Placeables on a sub-level are attached to the body so they move with it.
@@ -3814,12 +3803,7 @@ func _try_sublevel_edit(placing: bool) -> bool:
 
 
 func _sublevel_hit_cell(sublevel: SubLevel, hit: Dictionary) -> Vector3i:
-	# Step slightly into the body along the face normal, then use the nearest
-	# occupied cell. A hit exactly on a cell edge rounds to the empty neighbour
-	# with plain rounding.
-	return sublevel.nearest_cell_to_world(
-		hit.position - hit.normal * 0.05
-	)
+	return VOXEL_CELL_HOST.new(sublevel).hit_cell(hit.position, hit.normal)
 
 
 ## Starts a local drag rectangle on the body. Anchor/target/cells stay in the
@@ -3834,10 +3818,9 @@ func _begin_sublevel_area(
 	if _area_active:
 		return false
 
-	var face := _local_face_normal(sublevel, hit.normal)
-	var target_item := int(
-		(sublevel.cells[hit_cell] as Dictionary).get("item", -1)
-	)
+	var host := VOXEL_CELL_HOST.new(sublevel)
+	var face := host.local_face_normal(hit.normal)
+	var target_item := host.item_at(hit_cell)
 	var anchor := hit_cell
 
 	if placing and build_tool != BuildTool.CLEAR:
@@ -4039,12 +4022,11 @@ func _apply_sublevel_brush(
 	if sublevel == null or not is_instance_valid(sublevel):
 		return
 
-	var face := _local_face_normal(sublevel, hit.normal)
-	var target_item := int(
-		(sublevel.cells[hit_cell] as Dictionary).get("item", -1)
-	)
-	var volume := _sublevel_brush_volume(
-		sublevel,
+	var host := VOXEL_CELL_HOST.new(sublevel)
+	var face := host.local_face_normal(hit.normal)
+	var target_item := host.item_at(hit_cell)
+	var volume := _host_brush_volume(
+		host,
 		hit_cell,
 		face,
 		target_item,
@@ -4071,26 +4053,38 @@ func _apply_sublevel_brush(
 		)
 
 
-func _sublevel_brush_volume(
-	sublevel: SubLevel,
+func _host_brush_volume(
+	host: VoxelCellHost,
 	target_cell: Vector3i,
 	face: Vector3i,
 	target_item: int,
 	removing: bool
 ) -> Array[Vector3i]:
 	if brush_kind == BrushKind.SURFACE:
-		return _sublevel_surface_cells(
-			sublevel,
+		if target_item < 0:
+			return []
+		var tool := BuildTool.CLEAR if removing else build_tool
+		var replace_mode := (
+			tool == BuildTool.REPLACE
+			or tool == BuildTool.CLEAR
+			or tool == BuildTool.FLATTEN
+		)
+		return VOXEL_CELL_HOST.surface_cells(
+			host,
 			target_cell,
 			face,
 			target_item,
-			removing
+			replace_mode,
+			clampi(brush_params.x, 1, 10)
 		)
 	if brush_kind == BrushKind.CLUSTER:
-		return _sublevel_cluster_cells(
-			sublevel,
+		if target_item < 0:
+			return []
+		return VOXEL_CELL_HOST.cluster_cells(
+			host,
 			target_cell,
-			target_item
+			target_item,
+			clampi(brush_params.x, 1, 10)
 		)
 
 	var offset := Vector3i.ZERO if removing else _placement_offset(face)
@@ -4098,48 +4092,6 @@ func _sublevel_brush_volume(
 	for local: Vector3i in _brush_positions():
 		result.append(target_cell + offset + local)
 	return result
-
-
-func _sublevel_surface_cells(
-	sublevel: SubLevel,
-	target_cell: Vector3i,
-	face: Vector3i,
-	target_item: int,
-	removing: bool
-) -> Array[Vector3i]:
-	if target_item < 0:
-		return []
-
-	var tool := BuildTool.CLEAR if removing else build_tool
-	var replace_mode := (
-		tool == BuildTool.REPLACE
-		or tool == BuildTool.CLEAR
-		or tool == BuildTool.FLATTEN
-	)
-	return VOXEL_CELL_HOST.surface_cells(
-		VOXEL_CELL_HOST.new(sublevel),
-		target_cell,
-		face,
-		target_item,
-		replace_mode,
-		clampi(brush_params.x, 1, 10)
-	)
-
-
-func _sublevel_cluster_cells(
-	sublevel: SubLevel,
-	target_cell: Vector3i,
-	target_item: int
-) -> Array[Vector3i]:
-	if target_item < 0:
-		return []
-
-	return VOXEL_CELL_HOST.cluster_cells(
-		VOXEL_CELL_HOST.new(sublevel),
-		target_cell,
-		target_item,
-		clampi(brush_params.x, 1, 10)
-	)
 
 
 func _apply_sublevel_cells(
@@ -4396,19 +4348,18 @@ func _ensure_sublevel_area_preview(
 
 
 func _show_sublevel_ghost(sublevel: SubLevel, hit: Dictionary) -> void:
-	var hit_cell := _sublevel_hit_cell(sublevel, hit)
-	if not sublevel.cells.has(hit_cell):
+	var host := VOXEL_CELL_HOST.new(sublevel)
+	var hit_cell := host.hit_cell(hit.position, hit.normal)
+	if not host.has_cell(hit_cell):
 		return
 
 	var clearing := build_tool == BuildTool.CLEAR
-	var face := _local_face_normal(sublevel, hit.normal)
+	var face := host.local_face_normal(hit.normal)
 
 	if brush_mode:
-		var target_item := int(
-			(sublevel.cells[hit_cell] as Dictionary).get("item", -1)
-		)
-		var volume := _sublevel_brush_volume(
-			sublevel,
+		var target_item := host.item_at(hit_cell)
+		var volume := _host_brush_volume(
+			host,
 			hit_cell,
 			face,
 			target_item,

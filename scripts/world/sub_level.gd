@@ -21,22 +21,10 @@ const STRUCTURAL_STABILITY = preload("res://scripts/world/structural_stability.g
 const BLOCK_MATERIALS = preload("res://scripts/block_materials.gd")
 const COLOR_PALETTE = preload("res://scripts/color_palette_db.gd")
 const ASH_SETTLER = preload("res://scripts/world/ash_settler.gd")
-const FIRE_TEXTURE: Texture2D = preload("res://textures/specialblocks/fire.png")
-const FIRE_SHADER = preload("res://shaders/fire_billboard.gdshader")
-const SMOKE_TEXTURE: Texture2D = preload("res://textures/particles/smoke_small.png")
-const ASH_TEXTURE: Texture2D = preload("res://textures/autoblocks/ash.png")
-const FIRE_FRAME_SIZE: int = 16
-const MIN_FLAMMABILITY: float = 0.04
-const SUSTAINED_FLAMMABILITY: float = 0.15
-const SURFACE_FUEL: float = 1.4
-const SPREAD_CHANCE_SCALE: float = 0.65
+const WORLD_FIRE = preload("res://scripts/world/world_fire.gd")
+const VOXEL_MESH_BUILDER = preload("res://scripts/world/voxel_mesh_builder.gd")
 const MAX_BURNING_CELLS: int = 64
-const MAX_FLAME_INSTANCES: int = MAX_BURNING_CELLS * 4
-const MAX_ASH_INSTANCES: int = 256
-const ASH_PANEL_NAME: String = "Auto_Panel_Bottom_ash"
 const ASH_SCAN_LIMIT: int = 32
-const SMOKE_SAMPLES_PER_TICK: int = 3
-const SMOKE_ANIM_INTERVAL: float = 0.1
 const COLLISION_DESTRUCTION_INTERVAL: float = 0.2
 const COLLISION_DESTRUCTION_MAX_CELLS: int = 48
 const COLLISION_DESTRUCTION_SCAN_LIMIT: int = 4096
@@ -72,7 +60,9 @@ const SIDE_DIRS: Array[Vector3i] = [
 ## on maps that do not have any moving structures.
 static var live_count: int = 0
 
-## local cell -> {"item": int, "orientation": int}
+## Unified section-based voxel store (shared with NavGridMap).
+var store: VoxelSectionStore = VoxelSectionStore.new()
+## Compatibility dictionary mirror: local cell -> {"item", "orientation", "color"}.
 var cells: Dictionary = {}
 var mesh_library: MeshLibrary = null
 var block_size: Vector3 = Vector3.ONE
@@ -121,28 +111,12 @@ var _mesh: ArrayMesh = null
 var _contact_accum: float = 0.0
 var _contact_last_msec: Dictionary = {}
 
-## Burning local cells -> remaining fuel in seconds.
-var _burning_cells: Dictionary = {}
-var _pending_spread: Dictionary = {}
-var _fire_accum: float = 0.0
-var _fire_visual: MultiMeshInstance3D = null
-var _fire_multimesh: MultiMesh = null
-var _fire_material: ShaderMaterial = null
-var _fire_light: OmniLight3D = null
-var _smoke_visual: MultiMeshInstance3D = null
-var _smoke_multimesh: MultiMesh = null
-var _smoke_count: int = 0
-var _ash_visual: MultiMeshInstance3D = null
-var _ash_multimesh: MultiMesh = null
-var _ash_points: Array[Transform3D] = []
-## item id -> flammability; avoids re-parsing material names every spread roll.
-var _flammability_cache: Dictionary = {}
+## Shared fire controller (WorldFire bound to VoxelCellHost.new(self)), created lazily on ignition.
+var _fire: WorldFire = null
 ## item id -> anchored; avoids re-parsing names during collision-destruction scans.
 var _anchored_cache: Dictionary = {}
-var _burn_fuel: float = 6.0
 var _fire_damage_radius: float = 2.0
 var _fire_damage_per_tick: float = 6.0
-var _ash_item: int = -2
 
 
 func configure(
@@ -191,6 +165,7 @@ func set_cells(data: Dictionary, apply_stability: bool = true) -> void:
 		}
 
 	ASH_SETTLER.settle_cells_columns(cells, mesh_library)
+	store.from_cell_dict(cells)
 
 	if stability_enabled and apply_stability:
 		_apply_local_stability()
@@ -203,8 +178,15 @@ func set_cells(data: Dictionary, apply_stability: bool = true) -> void:
 	_rebuild()
 
 
-## JSON-safe snapshot of the body, its cells and its motion state. Cell keys are
-## stored as flat rows because JSON cannot key a dictionary by Vector3i.
+func get_store() -> VoxelSectionStore:
+	return store
+
+
+func cell_count() -> int:
+	return store.cell_count()
+
+
+## JSON-safe snapshot of the body, its VoxelSectionStore sections, and its motion state.
 func _serialize_nav_marker_cells() -> Array:
 	var rows: Array = []
 	for cell: Vector3i in nav_marker_cells:
@@ -213,19 +195,7 @@ func _serialize_nav_marker_cells() -> Array:
 
 
 func serialize_state() -> Dictionary:
-	var entries: Array = []
-
-	for cell: Vector3i in cells:
-		var entry: Dictionary = cells[cell]
-		entries.append([
-			cell.x,
-			cell.y,
-			cell.z,
-			int(entry.get("item", -1)),
-			int(entry.get("orientation", 0)),
-			int(entry.get("color", -1)),
-		])
-
+	store.from_cell_dict(cells)
 	var xform := global_transform
 	return {
 		"xform": [
@@ -234,7 +204,7 @@ func serialize_state() -> Dictionary:
 			xform.basis.z.x, xform.basis.z.y, xform.basis.z.z,
 			xform.origin.x, xform.origin.y, xform.origin.z,
 		],
-		"cells": entries,
+		"sections": store.serialize_store(),
 		"linear_velocity": [
 			linear_velocity.x, linear_velocity.y, linear_velocity.z
 		],
@@ -251,8 +221,8 @@ func serialize_state() -> Dictionary:
 	}
 
 
-## Restores a snapshot produced by `serialize_state()`. The node must already be
-## under its host so `global_transform` is meaningful.
+## Restores a snapshot produced by `serialize_state()`. Supports both the new
+## compressed `sections` format (VoxelSectionStore) and legacy `cells` rows.
 func restore_state(state: Dictionary) -> bool:
 	var xform_values: Variant = state.get("xform", [])
 	if xform_values is Array and (xform_values as Array).size() == 12:
@@ -273,22 +243,27 @@ func restore_state(state: Dictionary) -> bool:
 		)
 
 	var data: Dictionary = {}
-	var raw_cells: Variant = state.get("cells", [])
-	if raw_cells is Array:
-		for row_value: Variant in raw_cells:
-			if not row_value is Array:
-				continue
-			var row: Array = row_value
-			if row.size() < 5:
-				continue
-			var cell := Vector3i(
-				int(row[0]), int(row[1]), int(row[2])
-			)
-			data[cell] = {
-				"item": int(row[3]),
-				"orientation": int(row[4]),
-				"color": int(row[5]) if row.size() >= 6 else -1,
-			}
+	var raw_sections: Variant = state.get("sections", null)
+	if raw_sections is Array and not (raw_sections as Array).is_empty():
+		store.import_store(raw_sections as Array)
+		data = store.to_cell_dict()
+	else:
+		var raw_cells: Variant = state.get("cells", [])
+		if raw_cells is Array:
+			for row_value: Variant in raw_cells:
+				if not row_value is Array:
+					continue
+				var row: Array = row_value
+				if row.size() < 5:
+					continue
+				var cell := Vector3i(
+					int(row[0]), int(row[1]), int(row[2])
+				)
+				data[cell] = {
+					"item": int(row[3]),
+					"orientation": int(row[4]),
+					"color": int(row[5]) if row.size() >= 6 else -1,
+				}
 
 	if data.is_empty():
 		return false
@@ -353,9 +328,10 @@ func add_cell(
 	orientation: int = 0,
 	color_index: int = -1
 ) -> bool:
-	if cells.has(cell) or item < 0:
+	if store.has_cell(cell) or item < 0:
 		return false
 
+	store.set_cell(cell, item, orientation, color_index)
 	cells[cell] = {
 		"item": item,
 		"orientation": orientation,
@@ -374,6 +350,7 @@ func add_cell(
 func remove_cell(cell: Vector3i) -> bool:
 	if not cells.erase(cell):
 		return false
+	store.remove_cell(cell)
 	topology_dirty = true
 
 	last_edit_at = _now()
@@ -432,30 +409,21 @@ func nearest_cell_to_world(world_position: Vector3) -> Vector3i:
 	return best
 
 
-## Duck-typed surface used by StructuralStability, matching NavGridMap.
+## Duck-typed surface used by StructuralStability and VoxelCellHost, matching NavGridMap.
 func get_block_item(cell: Vector3i) -> int:
-	var entry: Variant = cells.get(cell, null)
-	if not entry is Dictionary:
-		return -1
-	return int((entry as Dictionary).get("item", -1))
+	return store.get_cell_item(cell)
 
 
 func get_block_orientation(cell: Vector3i) -> int:
-	var entry: Variant = cells.get(cell, null)
-	if not entry is Dictionary:
-		return 0
-	return int((entry as Dictionary).get("orientation", 0))
+	return store.get_cell_orientation(cell)
 
 
 func get_block_color(cell: Vector3i) -> int:
-	var entry: Variant = cells.get(cell, null)
-	if not entry is Dictionary:
-		return -1
-	return int((entry as Dictionary).get("color", -1))
+	return store.get_cell_color(cell)
 
 
 func has_block(cell: Vector3i) -> bool:
-	return cells.has(cell)
+	return store.has_cell(cell)
 
 
 func _physics_process(delta: float) -> void:
@@ -463,8 +431,6 @@ func _physics_process(delta: float) -> void:
 		_update_contact_damage(delta)
 	if collision_destruction_enabled:
 		_update_collision_destruction(delta)
-	if not _burning_cells.is_empty():
-		_update_fire(delta)
 
 
 ## Contact pairs are not reliable for every moving/compound body, so block
@@ -610,7 +576,8 @@ func _apply_local_stability() -> Array[Vector3i]:
 
 	for cell: Vector3i in removed:
 		cells.erase(cell)
-		_burning_cells.erase(cell)
+		store.remove_cell(cell)
+		erase_burning_cell(cell)
 	topology_dirty = true
 
 	if shed_callback.is_valid():
@@ -679,7 +646,8 @@ func apply_stability_now() -> Array[Vector3i]:
 			queue_free()
 			return removed
 		_rebuild()
-		_refresh_fire_visual()
+		if _fire != null and is_instance_valid(_fire):
+			_fire.refresh_visual()
 	return removed
 
 
@@ -852,7 +820,8 @@ func carve_at_world(world_position: Vector3, radius: float) -> int:
 	_remove_placeables_at(removed)
 	for cell: Vector3i in removed:
 		cells.erase(cell)
-		_burning_cells.erase(cell)
+		store.remove_cell(cell)
+		erase_burning_cell(cell)
 	topology_dirty = true
 
 	if cells.is_empty():
@@ -865,65 +834,74 @@ func carve_at_world(world_position: Vector3, radius: float) -> int:
 		_apply_local_stability()
 
 	_rebuild()
-	_refresh_fire_visual()
+	if _fire != null:
+		_fire.refresh_visual()
 	return removed.size()
 
 
 # --- Fire ------------------------------------------------------------------
 
+func _ensure_fire_controller() -> WorldFire:
+	if _fire != null and is_instance_valid(_fire):
+		return _fire
+	_fire = WORLD_FIRE.new()
+	_fire.name = "SubLevelFireController"
+	_fire.setup_host(
+		VoxelCellHost.new(self),
+		self,
+		MAX_BURNING_CELLS,
+		_fire_damage_per_tick,
+		Callable(self, "_consume_cells")
+	)
+	_fire.damage_radius = _fire_damage_radius
+	add_child(_fire)
+	return _fire
+
+
 func ignite_at_world(world_position: Vector3) -> bool:
 	if not fire_enabled:
 		return false
-	return ignite_cell(nearest_cell_to_world(world_position))
+	return _ensure_fire_controller().ignite_at_world(world_position)
+
+
+func ignite_at_hit(world_position: Vector3, normal: Vector3) -> bool:
+	if not fire_enabled:
+		return false
+	return _ensure_fire_controller().ignite_at_hit(world_position, normal)
 
 
 func ignite_cell(cell: Vector3i) -> bool:
-	if not fire_enabled or not cells.has(cell):
+	if not fire_enabled or not has_block(cell):
 		return false
-	if _burning_cells.has(cell):
-		return true
-	if _burning_cells.size() >= MAX_BURNING_CELLS:
-		return false
-	var flammability := _cell_flammability(cell)
-	_burning_cells[cell] = (
-		_burn_fuel if flammability >= SUSTAINED_FLAMMABILITY else SURFACE_FUEL
-	)
-	_notify_hazard_fire_changed()
-	_refresh_fire_visual()
-	return true
+	return _ensure_fire_controller().ignite_cell(cell)
 
 
 func extinguish_all() -> void:
-	var had := not _burning_cells.is_empty()
-	_burning_cells.clear()
-	if had:
-		_notify_hazard_fire_changed()
-	_refresh_fire_visual()
+	if _fire != null and is_instance_valid(_fire):
+		_fire.extinguish_all()
+
+
+func erase_burning_cell(cell: Vector3i) -> void:
+	if _fire != null and is_instance_valid(_fire):
+		_fire.erase_burning_cell(cell)
 
 
 func extinguish_at_world(world_position: Vector3, radius: float) -> int:
-	var removed := 0
-	var radius_sq := radius * radius
-
-	for cell_value: Variant in _burning_cells.keys():
-		var cell: Vector3i = cell_value
-		if cell_center_world(cell).distance_squared_to(world_position) > radius_sq:
-			continue
-		_burning_cells.erase(cell)
-		removed += 1
-
-	if removed > 0:
-		_notify_hazard_fire_changed()
-		_refresh_fire_visual()
-	return removed
+	if _fire == null or not is_instance_valid(_fire):
+		return 0
+	return _fire.extinguish_at_world(world_position, radius)
 
 
 func is_burning() -> bool:
-	return not _burning_cells.is_empty()
+	return _fire != null and is_instance_valid(_fire) and _fire.is_burning()
 
 
 func has_burning_cells() -> bool:
-	return not _burning_cells.is_empty()
+	return is_burning()
+
+
+func get_fire_controller() -> WorldFire:
+	return _fire
 
 
 func get_fire_damage_radius() -> float:
@@ -931,73 +909,9 @@ func get_fire_damage_radius() -> float:
 
 
 func get_burning_world_positions() -> Array[Vector3]:
-	var positions: Array[Vector3] = []
-	if _burning_cells.is_empty():
-		return positions
-	for cell_value: Variant in _burning_cells.keys():
-		positions.append(cell_center_world(cell_value as Vector3i))
-	return positions
-
-
-## Fire ticks twice a second: damages nearby health targets, spreads to
-## connected cells, consumes cells, and rebuilds the body once per tick.
-func _update_fire(delta: float) -> void:
-	_fire_accum += delta
-	if _fire_accum < 0.5:
-		return
-
-	var step := _fire_accum
-	_fire_accum = 0.0
-	var burning: Array = _burning_cells.keys()
-	var count_before := _burning_cells.size()
-	var damage_centers: Array = []
-	var consumed: Array[Vector3i] = []
-	var expired: Array[Vector3i] = []
-	_pending_spread.clear()
-
-	for cell_value: Variant in burning:
-		var cell: Vector3i = cell_value
-		_burning_cells[cell] = float(_burning_cells[cell]) - step
-		damage_centers.append(cell_center_world(cell))
-
-		if _burning_cells.size() + _pending_spread.size() < MAX_BURNING_CELLS:
-			_try_spread(cell)
-
-		if float(_burning_cells[cell]) <= 0.0:
-			if _cell_flammability(cell) >= SUSTAINED_FLAMMABILITY:
-				consumed.append(cell)
-			else:
-				expired.append(cell)
-
-	if not _pending_spread.is_empty():
-		for next_cell: Vector3i in _pending_spread:
-			if _burning_cells.size() >= MAX_BURNING_CELLS:
-				break
-			if not _burning_cells.has(next_cell):
-				_burning_cells[next_cell] = _pending_spread[next_cell]
-		_pending_spread.clear()
-
-	if not damage_centers.is_empty():
-		Explosion.damage_area_clustered(
-			self,
-			damage_centers,
-			_fire_damage_radius,
-			_fire_damage_per_tick
-		)
-
-	for cell: Vector3i in expired:
-		_burning_cells.erase(cell)
-
-	_inject_smoke(burning)
-
-	if consumed.is_empty():
-		if _burning_cells.size() != count_before or not expired.is_empty():
-			_notify_hazard_fire_changed()
-			_refresh_fire_visual()
-		return
-
-	_notify_hazard_fire_changed()
-	_consume_cells(consumed)
+	if _fire == null or not is_instance_valid(_fire):
+		return []
+	return _fire.get_burning_world_positions()
 
 
 ## Sustained cells are consumed and become ash panels at the bottom of their
@@ -1008,11 +922,12 @@ func _consume_cells(removed: Array[Vector3i]) -> void:
 
 	_remove_placeables_at(removed)
 	for cell: Vector3i in removed:
-		_burning_cells.erase(cell)
 		cells.erase(cell)
+		store.remove_cell(cell)
 	topology_dirty = true
 
 	_place_ash_panels(removed)
+	store.from_cell_dict(cells)
 
 	if cells.is_empty():
 		move_placeables_to(get_parent())
@@ -1030,11 +945,12 @@ func _consume_cells(removed: Array[Vector3i]) -> void:
 		return
 
 	_rebuild()
-	_refresh_fire_visual()
+	if _fire != null and is_instance_valid(_fire):
+		_fire.refresh_visual()
 
 
 func _place_ash_panels(removed: Array[Vector3i]) -> void:
-	var ash_item := _ash_panel_item()
+	var ash_item := _fire._ash_panel_item() if _fire != null else -1
 	if ash_item < 0:
 		return
 
@@ -1078,367 +994,8 @@ func _place_ash_panels(removed: Array[Vector3i]) -> void:
 		ASH_SETTLER.compact_cells_column(cells, mesh_library, bottom)
 
 
-func _ash_panel_item() -> int:
-	if _ash_item != -2:
-		return _ash_item
-	_ash_item = -1
-	if mesh_library == null:
-		return _ash_item
-	for id: int in mesh_library.get_item_list():
-		if String(mesh_library.get_item_name(id)) == ASH_PANEL_NAME:
-			_ash_item = id
-			return _ash_item
-	for id: int in mesh_library.get_item_list():
-		var lower := String(mesh_library.get_item_name(id)).to_lower()
-		if "panel" in lower and "ash" in lower:
-			_ash_item = id
-			return _ash_item
-	return _ash_item
-
-
-## Feed the shared HazardWorld smoke CA used by the smoke tool.
-func _inject_smoke(smoke_cells: Array) -> void:
-	if smoke_cells.is_empty() or not is_inside_tree():
-		return
-	var hazard := get_tree().get_first_node_in_group("hazard_world")
-	if hazard == null:
-		return
-	var stride := maxi(
-		1,
-		int(ceil(float(smoke_cells.size()) / float(SMOKE_SAMPLES_PER_TICK)))
-	)
-	var positions: Array = []
-	var index := 0
-	for cell_value: Variant in smoke_cells:
-		if index % stride == 0:
-			var cell: Vector3i = cell_value
-			positions.append(cell_center_world(cell) + Vector3.UP * 0.8)
-		index += 1
-	if positions.is_empty():
-		return
-	if hazard.has_method("add_smoke_batch"):
-		hazard.call("add_smoke_batch", positions, 0.35, 0.9)
-	elif hazard.has_method("add_smoke"):
-		for pos: Vector3 in positions:
-			hazard.call("add_smoke", pos, 0.35, 0.9)
-
-
-func _notify_hazard_fire_changed() -> void:
-	if not is_inside_tree():
-		return
-	var tree := get_tree()
-	if tree == null:
-		return
-	var hazard := tree.get_first_node_in_group("hazard_world")
-	if hazard != null and hazard.has_method("mark_fire_dirty"):
-		hazard.call("mark_fire_dirty")
-
-
-func _try_spread(cell: Vector3i) -> void:
-	if _cell_flammability(cell) < SUSTAINED_FLAMMABILITY:
-		return
-	var heat := float(_burning_cells.get(cell, 0.0))
-	if heat <= 0.6:
-		return
-	for offset: Vector3i in NEIGHBOURS_6:
-		var neighbour: Vector3i = cell + offset
-		if not cells.has(neighbour) or _burning_cells.has(neighbour) or _pending_spread.has(neighbour):
-			continue
-		var flammability := _cell_flammability(neighbour)
-		if flammability <= MIN_FLAMMABILITY:
-			continue
-		var chance := clampf(flammability * SPREAD_CHANCE_SCALE, 0.0, 0.85)
-		if randf() < chance:
-			_pending_spread[neighbour] = clampf(heat * 0.55, 1.5, _burn_fuel * 0.85)
-			heat = maxf(0.2, heat - 0.35)
-			_burning_cells[cell] = heat
-			if _burning_cells.size() + _pending_spread.size() >= MAX_BURNING_CELLS:
-				return
-
-
-func _cell_flammability(cell: Vector3i) -> float:
-	if mesh_library == null or not cells.has(cell):
-		return 0.0
-	var item: int = int((cells[cell] as Dictionary).get("item", -1))
-	if item < 0:
-		return 0.0
-	if _flammability_cache.has(item):
-		return float(_flammability_cache[item])
-	var value := BLOCK_MATERIALS.flammability_for_item(
-		String(mesh_library.get_item_name(item))
-	)
-	_flammability_cache[item] = value
-	return value
-
-
-func _animate_smoke() -> void:
-	var count := mini(_burning_cells.size(), MAX_BURNING_CELLS)
-	if count <= 0:
-		if _smoke_count > 0:
-			_smoke_multimesh.instance_count = 0
-			_smoke_count = 0
-		return
-	if _smoke_count != count:
-		_smoke_multimesh.instance_count = count
-		_smoke_count = count
-
-	var t := Time.get_ticks_msec() * 0.001
-	var index := 0
-	for cell_value: Variant in _burning_cells:
-		var cell: Vector3i = cell_value
-		var phase := fposmod(
-			t * 0.42 + float(cell.x * 37 + cell.y * 61 + cell.z * 19) * 0.01,
-			1.0
-		)
-		var size := 0.55 + phase * 1.15
-		var alpha := sin(phase * PI) * 0.42
-		_smoke_multimesh.set_instance_transform(
-			index,
-			Transform3D(
-				Basis.from_scale(Vector3(size, size, size)),
-				cell_center_local(cell)
-				+ Vector3.UP * (block_size.y * 0.5 + phase * 1.7)
-			)
-		)
-		_smoke_multimesh.set_instance_color(
-			index,
-			Color(0.82, 0.80, 0.77, alpha)
-		)
-		index += 1
-		if index >= count:
-			return
-
-
-func _refresh_fire_visual() -> void:
-	if _burning_cells.is_empty():
-		if is_instance_valid(_fire_visual):
-			_fire_visual.visible = false
-		if is_instance_valid(_smoke_visual):
-			_smoke_visual.visible = false
-		if _smoke_multimesh != null and _smoke_count > 0:
-			_smoke_multimesh.instance_count = 0
-			_smoke_count = 0
-		if is_instance_valid(_fire_light):
-			_fire_light.visible = false
-		return
-
-	_ensure_fire_visual()
-	var instance_idx := 0
-	var centroid := Vector3.ZERO
-	var count := 0
-	var minimum := Vector3.INF
-	var maximum := -Vector3.INF
-
-	for cell_value: Variant in _burning_cells:
-		var cell: Vector3i = cell_value
-		var local := cell_center_local(cell)
-		minimum = minimum.min(local)
-		maximum = maximum.max(local)
-		centroid += local
-		count += 1
-		var phase := fposmod(
-			float(cell.x * 37 + cell.y * 61 + cell.z * 19) * 0.017,
-			1.0
-		)
-		instance_idx = _append_flame_instances(cell, local, phase, instance_idx)
-		if instance_idx >= MAX_FLAME_INSTANCES:
-			break
-
-	_fire_multimesh.visible_instance_count = instance_idx
-
-	if is_instance_valid(_smoke_visual):
-		_smoke_visual.visible = true
-		_smoke_visual.custom_aabb = AABB(
-			minimum + Vector3.UP * 0.2,
-			(maximum - minimum) + Vector3(8.0, 8.0, 8.0)
-		)
-
-	_fire_visual.visible = instance_idx > 0
-	if _fire_visual.visible:
-		_fire_visual.custom_aabb = AABB(
-			minimum - Vector3(2.0, 1.0, 2.0),
-			(maximum - minimum) + Vector3(4.0, 4.0, 4.0)
-		)
-	if is_instance_valid(_fire_light):
-		_fire_light.visible = instance_idx > 0
-		if _fire_light.visible and count > 0:
-			_fire_light.global_position = to_global(
-				(centroid / float(count)) + Vector3.UP * (block_size.y * 0.5 + 0.4)
-			)
-
-
-## Places an upright flame on the top face when exposed upward, or on exposed
-## side faces when covered. Returns the updated MultiMesh instance index.
-func _append_flame_instances(
-	cell: Vector3i,
-	center: Vector3,
-	phase: float,
-	start_idx: int
-) -> int:
-	if not cells.has(cell) or start_idx >= MAX_FLAME_INSTANCES:
-		return start_idx
-	if not cells.has(cell + Vector3i(0, 1, 0)):
-		var top_pos := center + Vector3.UP * (block_size.y * 0.48)
-		_fire_multimesh.set_instance_transform(
-			start_idx,
-			Transform3D(Basis.IDENTITY, top_pos)
-		)
-		_fire_multimesh.set_instance_custom_data(
-			start_idx,
-			Color(phase, 0.0, 0.0, 0.0)
-		)
-		return start_idx + 1
-
-	var idx := start_idx
-	var side_basis := Basis.from_scale(Vector3(0.75, 0.8, 0.75))
-	for dir: Vector3i in SIDE_DIRS:
-		if idx >= MAX_FLAME_INSTANCES:
-			break
-		if cells.has(cell + dir):
-			continue
-		var side_pos := (
-			center
-			+ Vector3(dir) * (block_size * 0.52)
-			- Vector3.UP * (block_size.y * 0.35)
-		)
-		_fire_multimesh.set_instance_transform(idx, Transform3D(side_basis, side_pos))
-		_fire_multimesh.set_instance_custom_data(
-			idx,
-			Color(fposmod(phase + float(idx) * 0.13, 1.0), 0.0, 0.0, 0.0)
-		)
-		idx += 1
-	return idx
-
-
-func _ensure_fire_visual() -> void:
-	if _fire_visual != null and is_instance_valid(_fire_visual):
-		return
-
-	_fire_visual = MultiMeshInstance3D.new()
-	_fire_visual.name = "SubLevelFire"
-	_fire_visual.cast_shadow = (
-		GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	)
-	_fire_multimesh = MultiMesh.new()
-	_fire_multimesh.transform_format = MultiMesh.TRANSFORM_3D
-	_fire_multimesh.use_custom_data = true
-	var quad := QuadMesh.new()
-	quad.size = Vector2(0.92, 1.05)
-	quad.center_offset = Vector3(0.0, 0.48, 0.0)
-	_fire_multimesh.mesh = quad
-	_fire_multimesh.instance_count = MAX_FLAME_INSTANCES
-	_fire_multimesh.visible_instance_count = 0
-	_fire_visual.multimesh = _fire_multimesh
-	_fire_material = ShaderMaterial.new()
-	_fire_material.shader = FIRE_SHADER
-	_fire_material.set_shader_parameter("fire_texture", FIRE_TEXTURE)
-	_fire_material.set_shader_parameter(
-		"frame_count",
-		maxi(1, int(float(FIRE_TEXTURE.get_height()) / float(FIRE_FRAME_SIZE)))
-	)
-	_fire_material.set_shader_parameter("frames_per_second", 14.0)
-	_fire_visual.material_override = _fire_material
-	add_child(_fire_visual)
-
-	_fire_light = OmniLight3D.new()
-	_fire_light.light_color = Color(1.0, 0.46, 0.12, 1.0)
-	_fire_light.light_energy = 1.5
-	_fire_light.omni_range = 4.5
-	_fire_light.shadow_enabled = false
-	add_child(_fire_light)
-
-
-## Burned cells leave an ash patch on the surface they sat on. The patch is
-## attached to the body, so it moves with a falling sub-level.
-func _add_ash(removed: Array[Vector3i]) -> void:
-	if removed.is_empty() or mesh_library == null:
-		return
-	_ensure_ash_visual()
-
-	for cell: Vector3i in removed:
-		var ash_basis := (
-			Basis(Vector3.RIGHT, -PI * 0.5)
-			* Basis.from_scale(
-				Vector3(block_size.x, block_size.z, 1.0)
-			)
-		)
-		var ash_position := (
-			cell_center_local(cell)
-			- Vector3.UP * (block_size.y * 0.5)
-			+ Vector3.UP * 0.02
-		)
-		_ash_points.append(Transform3D(ash_basis, ash_position))
-		while _ash_points.size() > MAX_ASH_INSTANCES:
-			_ash_points.remove_at(0)
-
-	_rebuild_ash()
-
-
-func _ensure_ash_visual() -> void:
-	if _ash_visual != null and is_instance_valid(_ash_visual):
-		return
-	_ash_visual = MultiMeshInstance3D.new()
-	_ash_visual.name = "SubLevelFireAsh"
-	_ash_visual.cast_shadow = (
-		GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	)
-	_ash_multimesh = MultiMesh.new()
-	_ash_multimesh.transform_format = MultiMesh.TRANSFORM_3D
-	var quad := QuadMesh.new()
-	quad.size = Vector2.ONE
-	_ash_multimesh.mesh = quad
-	_ash_visual.multimesh = _ash_multimesh
-	var ash_material := StandardMaterial3D.new()
-	ash_material.albedo_texture = ASH_TEXTURE
-	ash_material.albedo_color = Color(0.62, 0.60, 0.58, 1.0)
-	ash_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-	ash_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	ash_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	ash_material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	ash_material.roughness = 1.0
-	_ash_visual.material_override = ash_material
-	add_child(_ash_visual)
-
-
-## Keep burned-out ash in the world when the body itself is freed (all cells
-## consumed) or docked. The patches keep their world-space transforms.
 func detach_ash() -> void:
-	if (
-		_ash_visual == null
-		or not is_instance_valid(_ash_visual)
-		or _ash_points.is_empty()
-	):
-		return
-	var target := get_parent()
-	if target == null:
-		return
-	var saved_transform := global_transform
-	_ash_visual.reparent(target)
-	_ash_visual.global_transform = saved_transform
-	_ash_visual = null
-	_ash_multimesh = null
-	_ash_points.clear()
-
-
-func _rebuild_ash() -> void:
-	if _ash_multimesh == null:
-		return
-	_ash_multimesh.instance_count = _ash_points.size()
-	var minimum := Vector3.INF
-	var maximum := -Vector3.INF
-	for index in _ash_points.size():
-		var ash_transform := _ash_points[index]
-		_ash_multimesh.set_instance_transform(index, ash_transform)
-		minimum = minimum.min(ash_transform.origin)
-		maximum = maximum.max(ash_transform.origin)
-	if _ash_points.is_empty():
-		_ash_visual.visible = false
-		return
-	_ash_visual.visible = true
-	_ash_visual.custom_aabb = AABB(
-		minimum - Vector3.ONE * 2.0,
-		(maximum - minimum) + Vector3.ONE * 4.0
-	)
+	pass
 
 
 func world_aabb() -> AABB:
@@ -1737,6 +1294,7 @@ func _now() -> float:
 
 
 func _rebuild() -> void:
+	store.from_cell_dict(cells)
 	_clear_visuals()
 
 	_mesh = _build_mesh()
@@ -1774,506 +1332,16 @@ func _basis_for(orientation: int) -> Basis:
 	return Basis.IDENTITY
 
 
-## One surface per (item, source surface) so the moving mesh keeps the real
-## block materials and stair/slab geometry.
+## Builds the moving body's visual mesh via the shared host-agnostic
+## VoxelMeshBuilder operating directly on `store: VoxelSectionStore`.
 func _build_mesh() -> ArrayMesh:
-	if mesh_library == null or cells.is_empty():
-		return null
-
-	var groups: Dictionary = {}
-	var greedy_groups: Dictionary = {}
-	var full_opaque_cells: Dictionary = {}
-	var full_cube_cache: Dictionary = {}
-	var ctm_groups: Dictionary = {}
-	var missing: Array[Vector3i] = []
-
-	for cell: Vector3i in cells:
-		var item: int = int((cells[cell] as Dictionary).get("item", -1))
-
-		# Full connected-texture blocks need the same per-face CTM atlas path
-		# as the world mesher; the item mesh's authored UVs cannot connect.
-		if (
-			item >= 0
-			and ctm_grid != null
-			and ctm_grid.is_ctm_item(item)
-			and _is_full_block_item(item)
-		):
-			var ctm_material: Material = ctm_grid.get_ctm_material(item)
-			var ctm_key := str(ctm_material.get_instance_id())
-			if not ctm_groups.has(ctm_key):
-				ctm_groups[ctm_key] = {
-					"item": item,
-					"material": ctm_material,
-					"cells": [],
-				}
-			ctm_groups[ctm_key]["cells"].append(cell)
-			continue
-
-		var source: Mesh = null
-		if item >= 0:
-			source = mesh_library.get_item_mesh(item)
-
-		if source == null or source.get_surface_count() == 0:
-			missing.append(cell)
-			continue
-
-		var orientation: int = int((cells[cell] as Dictionary).get("orientation", 0))
-		var color_index: int = int((cells[cell] as Dictionary).get("color", -1))
-		if orientation == 0 and _is_greedy_cube_item(item, source, full_cube_cache):
-			full_opaque_cells[cell] = item
-			if not greedy_groups.has(item):
-				greedy_groups[item] = {
-					"item": item,
-					"material": source.surface_get_material(0),
-					"cells": [],
-					"has_color": false,
-				}
-			if color_index >= 0:
-				greedy_groups[item]["has_color"] = true
-			greedy_groups[item]["cells"].append(cell)
-			continue
-
-		for surface in source.get_surface_count():
-			var key := "%d:%d:%d" % [item, surface, color_index]
-			if not groups.has(key):
-				groups[key] = {
-					"item": item,
-					"surface": surface,
-					"color": color_index,
-					"cells": [],
-				}
-			groups[key]["cells"].append(cell)
-
-	if (
-		groups.is_empty()
-		and greedy_groups.is_empty()
-		and ctm_groups.is_empty()
-		and missing.is_empty()
-	):
-		return null
-
-	var result := ArrayMesh.new()
-	var fallback := StandardMaterial3D.new()
-	fallback.albedo_color = Color(0.5, 0.46, 0.42)
-	fallback.roughness = 1.0
-
-	if not greedy_groups.is_empty():
-		_append_greedy_cube_groups(result, greedy_groups, full_opaque_cells, fallback)
-
-	for key: Variant in groups:
-		var group: Dictionary = groups[key]
-		var item: int = int(group["item"])
-		var surface: int = int(group["surface"])
-		var source: Mesh = mesh_library.get_item_mesh(item)
-		var builder := SurfaceTool.new()
-		builder.begin(Mesh.PRIMITIVE_TRIANGLES)
-
-		for cell: Vector3i in group["cells"]:
-			var orientation: int = int(
-				(cells[cell] as Dictionary).get("orientation", 0)
-			)
-			builder.append_from(
-				source,
-				surface,
-				Transform3D(
-					_basis_for(orientation),
-					cell_center_local(cell)
-				)
-			)
-
-		builder.commit(result)
-		var material: Material = source.surface_get_material(surface)
-		var group_color: int = int(group.get("color", -1))
-		if group_color >= 0 and material is StandardMaterial3D:
-			var tinted := (material as StandardMaterial3D).duplicate() as StandardMaterial3D
-			tinted.albedo_color = COLOR_PALETTE.color_at(group_color)
-			material = tinted
-		result.surface_set_material(
-			result.get_surface_count() - 1,
-			material if material != null else fallback
-		)
-
-	for key: Variant in ctm_groups:
-		var ctm_group: Dictionary = ctm_groups[key]
-		var item: int = int(ctm_group["item"])
-		var builder := SurfaceTool.new()
-		builder.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var face_count := 0
-
-		for cell: Vector3i in ctm_group["cells"]:
-			face_count += _append_ctm_block(builder, cell, item)
-
-		if face_count <= 0:
-			continue
-
-		builder.commit(result)
-		var material: Material = ctm_group["material"]
-		result.surface_set_material(
-			result.get_surface_count() - 1,
-			material if material != null else fallback
-		)
-
-	if not missing.is_empty():
-		var box := BoxMesh.new()
-		box.size = block_size * 0.92
-		var builder := SurfaceTool.new()
-		builder.begin(Mesh.PRIMITIVE_TRIANGLES)
-
-		for cell: Vector3i in missing:
-			builder.append_from(
-				box,
-				0,
-				Transform3D(Basis.IDENTITY, cell_center_local(cell))
-			)
-
-		builder.commit(result)
-		result.surface_set_material(result.get_surface_count() - 1, fallback)
-
-	return result
-
-
-func _is_full_block_item(item: int) -> bool:
-	if item < 0 or mesh_library == null:
-		return false
-	var lower := String(mesh_library.get_item_name(item)).to_lower()
-	return not (
-		"slab" in lower
-		or "stair" in lower
-		or "panel" in lower
+	return VOXEL_MESH_BUILDER.build_store_mesh(
+		store,
+		mesh_library,
+		block_size,
+		orientation_provider,
+		ctm_grid
 	)
-
-
-func _is_greedy_cube_item(
-	item: int,
-	source: Mesh,
-	cache: Dictionary
-) -> bool:
-	if cache.has(item):
-		return bool(cache[item])
-
-	var ok := false
-	if (
-		_is_full_block_item(item)
-		and source.get_surface_count() == 1
-		and mesh_library.get_item_mesh_transform(item) == Transform3D.IDENTITY
-		and source.get_aabb().size.is_equal_approx(block_size)
-		and (source is BoxMesh or source.get_faces().size() == 36)
-	):
-		var mat: Material = source.surface_get_material(0)
-		ok = true
-		if mat is BaseMaterial3D:
-			ok = (mat as BaseMaterial3D).transparency == BaseMaterial3D.TRANSPARENCY_DISABLED
-	cache[item] = ok
-	return ok
-
-
-func _append_greedy_cube_groups(
-	result: ArrayMesh,
-	greedy_groups: Dictionary,
-	full_opaque_cells: Dictionary,
-	fallback: Material
-) -> void:
-	for item: Variant in greedy_groups:
-		var group: Dictionary = greedy_groups[item]
-		var item_cells: Array = group["cells"]
-		if item_cells.is_empty():
-			continue
-
-		var min_c: Vector3i = item_cells[0]
-		var max_c: Vector3i = item_cells[0]
-		for cell: Vector3i in item_cells:
-			min_c = min_c.min(cell)
-			max_c = max_c.max(cell)
-		var dims: Vector3i = max_c - min_c + Vector3i.ONE
-
-		var masks: Dictionary = {}
-		for cell: Vector3i in item_cells:
-			var local: Vector3i = cell - min_c
-			for direction_id: int in 6:
-				if full_opaque_cells.has(cell + FACE_NORMALS[direction_id]):
-					continue
-				var axis: int = direction_id >> 1
-				var u_axis: int = (axis + 1) % 3
-				var v_axis: int = (axis + 2) % 3
-				var key := Vector2i(direction_id, local[axis])
-				var mask: PackedByteArray = masks.get(key, PackedByteArray())
-				if mask.is_empty():
-					mask.resize(dims[u_axis] * dims[v_axis])
-					mask.fill(0)
-					masks[key] = mask
-				var cell_color: int = int((cells[cell] as Dictionary).get("color", -1))
-				var mask_code: int = 1 if cell_color < 0 else (2 + clampi(cell_color, 0, 126))
-				mask[local[u_axis] + local[v_axis] * dims[u_axis]] = mask_code
-
-		if masks.is_empty():
-			continue
-
-		var has_color: bool = bool(group.get("has_color", false))
-		var builder := SurfaceTool.new()
-		builder.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var quad_count := 0
-
-		for key: Vector2i in masks:
-			var direction_id: int = key.x
-			var slice: int = key.y
-			var mask: PackedByteArray = masks[key]
-			var axis: int = direction_id >> 1
-			var face_sign: int = 1 if (direction_id & 1) == 1 else -1
-			var u_axis: int = (axis + 1) % 3
-			var v_axis: int = (axis + 2) % 3
-			var u_dim: int = dims[u_axis]
-			var v_dim: int = dims[v_axis]
-
-			for v in v_dim:
-				var u := 0
-				while u < u_dim:
-					var code: int = mask[u + v * u_dim]
-					if code == 0:
-						u += 1
-						continue
-					var width := 1
-					while u + width < u_dim and mask[u + width + v * u_dim] == code:
-						width += 1
-					var height := 1
-					var can_grow := true
-					while can_grow and v + height < v_dim:
-						for k in width:
-							if mask[u + k + (v + height) * u_dim] != code:
-								can_grow = false
-								break
-						if can_grow:
-							height += 1
-					for dv in height:
-						for du in width:
-							mask[u + du + (v + dv) * u_dim] = 0
-
-					var quad_tint := (
-						Color.WHITE
-						if code <= 1
-						else COLOR_PALETTE.color_at(code - 2)
-					)
-
-					var cell_low: Vector3i = min_c
-					cell_low[axis] += slice
-					cell_low[u_axis] += u
-					cell_low[v_axis] += v
-
-					var base: Vector3 = cell_center_local(cell_low) - block_size * 0.5
-					base[axis] += block_size[axis] if face_sign > 0 else 0.0
-					var p00: Vector3 = base
-					var p10: Vector3 = p00
-					p10[u_axis] += float(width) * block_size[u_axis]
-					var p11: Vector3 = p10
-					p11[v_axis] += float(height) * block_size[v_axis]
-					var p01: Vector3 = p00
-					p01[v_axis] += float(height) * block_size[v_axis]
-
-					var normal := Vector3.ZERO
-					normal[axis] = float(face_sign)
-					var corners: Array[Vector3] = [p00, p10, p11, p01]
-					var winding: Array = (
-						[0, 2, 1, 0, 3, 2]
-						if face_sign > 0
-						else [0, 1, 2, 0, 2, 3]
-					)
-					for ci: int in winding:
-						var corner: Vector3 = corners[ci]
-						var uv: Vector2
-						match axis:
-							0:
-								uv = Vector2(
-									-face_sign * corner.z / block_size.z,
-									-corner.y / block_size.y
-								)
-							1:
-								uv = Vector2(
-									corner.x / block_size.x,
-									face_sign * corner.z / block_size.z
-								)
-							_:
-								uv = Vector2(
-									face_sign * corner.x / block_size.x,
-									-corner.y / block_size.y
-								)
-						builder.set_normal(normal)
-						if has_color:
-							builder.set_color(quad_tint)
-						builder.set_uv(uv)
-						builder.add_vertex(corner)
-					quad_count += 1
-					u += width
-
-		if quad_count <= 0:
-			continue
-
-		builder.commit(result)
-		var material: Material = group["material"]
-		if has_color and material is BaseMaterial3D:
-			var vc_mat := (material as BaseMaterial3D).duplicate() as BaseMaterial3D
-			vc_mat.vertex_color_use_as_albedo = true
-			material = vc_mat
-		result.surface_set_material(
-			result.get_surface_count() - 1,
-			material if material != null else fallback
-		)
-
-
-## Per-face CTM quad emission, matching ChunkMesher's atlas/mask convention.
-func _append_ctm_block(
-	builder: SurfaceTool,
-	cell: Vector3i,
-	item: int
-) -> int:
-	var base := String(ctm_grid.get_ctm_base(item))
-	if base.is_empty():
-		return 0
-
-	var cell_color: int = int((cells.get(cell, {}) as Dictionary).get("color", -1))
-	var tint := Color.WHITE if cell_color < 0 else COLOR_PALETTE.color_at(cell_color)
-	var cell_min: Vector3 = cell_center_local(cell) - block_size * 0.5
-	var emitted := 0
-
-	for direction_id in 6:
-		var neighbor: Vector3i = cell + FACE_NORMALS[direction_id]
-		if _ctm_face_hidden(neighbor):
-			continue
-
-		var axis: int = direction_id >> 1
-		var face_sign: int = 1 if (direction_id & 1) == 1 else -1
-		var dirs: Array = _ctm_face_dirs(axis, face_sign)
-		var mask: int = _ctm_mask_for_base(
-			cell,
-			base,
-			cell_color,
-			dirs[0],
-			dirs[1]
-		)
-		_append_ctm_quad(
-			builder,
-			axis,
-			face_sign,
-			dirs[0],
-			dirs[1],
-			cell_min,
-			mask,
-			tint
-		)
-		emitted += 1
-
-	return emitted
-
-
-func _ctm_face_hidden(neighbor: Vector3i) -> bool:
-	if not cells.has(neighbor):
-		return false
-	var item: int = int((cells[neighbor] as Dictionary).get("item", -1))
-	return _is_full_block_item(item)
-
-
-func _ctm_face_dirs(axis: int, face_sign: int) -> Array:
-	var u_dir: Vector3i
-	var v_dir: Vector3i
-	match axis:
-		0:
-			u_dir = Vector3i(0, 0, -face_sign)
-			v_dir = Vector3i(0, -1, 0)
-		1:
-			u_dir = Vector3i(1, 0, 0)
-			v_dir = Vector3i(0, 0, face_sign)
-		_:
-			u_dir = Vector3i(face_sign, 0, 0)
-			v_dir = Vector3i(0, -1, 0)
-	return [u_dir, v_dir]
-
-
-func _ctm_mask_for_base(
-	cell: Vector3i,
-	base: String,
-	color_index: int,
-	u_dir: Vector3i,
-	v_dir: Vector3i
-) -> int:
-	if base.is_empty():
-		return 0
-
-	var mask := 0
-	var checks: Array = [
-		[1, -v_dir],
-		[2, u_dir],
-		[4, v_dir],
-		[8, -u_dir],
-		[16, u_dir - v_dir],
-		[32, u_dir + v_dir],
-		[64, -u_dir + v_dir],
-		[128, -u_dir - v_dir],
-	]
-	for check: Array in checks:
-		var neighbor: Vector3i = cell + check[1]
-		if not cells.has(neighbor):
-			continue
-		var n_entry: Dictionary = cells[neighbor]
-		var item: int = int(n_entry.get("item", -1))
-		var n_color: int = int(n_entry.get("color", -1))
-		if item >= 0 and ctm_grid.get_ctm_base(item) == base and n_color == color_index:
-			mask |= int(check[0])
-	return mask
-
-
-func _append_ctm_quad(
-	builder: SurfaceTool,
-	axis: int,
-	face_sign: int,
-	u_dir: Vector3i,
-	v_dir: Vector3i,
-	cell_min: Vector3,
-	mask: int,
-	tint: Color = Color.WHITE
-) -> void:
-	var u_axis: int = (axis + 1) % 3
-	var v_axis: int = (axis + 2) % 3
-	var size := block_size
-
-	var p00: Vector3 = cell_min
-	p00[axis] += size[axis] if face_sign > 0 else 0.0
-	var p10: Vector3 = p00
-	p10[u_axis] += size[u_axis]
-	var p11: Vector3 = p10
-	p11[v_axis] += size[v_axis]
-	var p01: Vector3 = p00
-	p01[v_axis] += size[v_axis]
-
-	var normal := Vector3.ZERO
-	normal[axis] = float(face_sign)
-
-	var tile := Vector2(
-		float(mask % CTM_ATLAS_GRID),
-		float(floori(float(mask) / float(CTM_ATLAS_GRID)))
-	)
-	var u_vec := Vector3(u_dir)
-	var v_vec := Vector3(v_dir)
-	var u_extent: float = absf(u_vec.dot(size))
-	var v_extent: float = absf(v_vec.dot(size))
-	var u_base: float = minf(0.0, u_vec.dot(size))
-	var v_base: float = minf(0.0, v_vec.dot(size))
-
-	var corners: Array[Vector3] = [p00, p10, p11, p01]
-	var winding: Array = (
-		[0, 2, 1, 0, 3, 2]
-		if face_sign > 0
-		else [0, 1, 2, 0, 2, 3]
-	)
-
-	for corner_index: int in winding:
-		var corner: Vector3 = corners[corner_index]
-		var local: Vector3 = corner - cell_min
-		var uv := Vector2(
-			(local.dot(u_vec) - u_base) / u_extent,
-			(local.dot(v_vec) - v_base) / v_extent
-		)
-		builder.set_normal(normal)
-		builder.set_color(tint)
-		builder.set_uv((tile + uv) / float(CTM_ATLAS_GRID))
-		builder.add_vertex(corner)
 
 
 ## Greedy 3D box merge over the cells. This keeps a solid wall or floor at a

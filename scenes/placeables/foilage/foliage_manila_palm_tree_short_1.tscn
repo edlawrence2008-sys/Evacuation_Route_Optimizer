@@ -1,0 +1,75 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/foliage_sway.gd" id="1_5p30u"]
+[ext_resource type="Texture2D" path="res://textures/placeables/foilage/foilage_manila_palm_tree_short_1.png" id="2_e2jvp"]
+[ext_resource type="Texture2D" path="res://textures/particles/leaf.png" id="3_y1otk"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_5p30u"]
+size = Vector3(2, 7.75, 2)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_e2jvp"]
+transparency = 2
+alpha_scissor_threshold = 0.5
+alpha_antialiasing_mode = 0
+albedo_texture = ExtResource("3_y1otk")
+texture_filter = 0
+billboard_mode = 3
+particles_anim_h_frames = 1
+particles_anim_v_frames = 1
+particles_anim_loop = false
+
+[sub_resource type="QuadMesh" id="QuadMesh_y1otk"]
+material = SubResource("StandardMaterial3D_e2jvp")
+size = Vector2(0.5, 0.5)
+
+[node name="foliage_manila_palm_tree_short_1" type="Node3D" unique_id=206353263 groups=["foliage", "placeables"]]
+script = ExtResource("1_5p30u")
+
+[node name="SelectionArea" type="Area3D" parent="." unique_id=1726613849]
+collision_layer = 7
+collision_mask = 3
+monitoring = false
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="SelectionArea" unique_id=1030585720]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.875, 0)
+shape = SubResource("BoxShape3D_5p30u")
+
+[node name="TreeLeafEmitter" type="CPUParticles3D" parent="." unique_id=1802846534]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 5.766187, 0)
+amount = 2
+lifetime = 9.7125
+preprocess = 2.0
+randomness = 0.75
+lifetime_randomness = 0.45
+mesh = SubResource("QuadMesh_y1otk")
+emission_shape = 3
+emission_box_extents = Vector3(3.53125, 2, 3.53125)
+direction = Vector3(0.9334158, -0.14834046, 0.3266955)
+spread = 28.0
+gravity = Vector3(1.085437, -0.42, 0.37990296)
+initial_velocity_min = 1.2
+initial_velocity_max = 2.5
+angular_velocity_min = -110.0
+angular_velocity_max = 110.0
+tangential_accel_min = -0.65
+tangential_accel_max = 0.65
+damping_min = 0.18
+damping_max = 0.38
+
+[node name="Sprite3D_A" type="Sprite3D" parent="." unique_id=662099505]
+transform = Transform3D(0.050683547, 0, 0.99871475, 0, 1, 0, -0.99871475, 0, 0.050683547, 0, 3.875, 0)
+cast_shadow = 2
+pixel_size = 0.0625
+shaded = true
+alpha_cut = 1
+texture_filter = 0
+texture = ExtResource("2_e2jvp")
+
+[node name="Sprite3D_B" type="Sprite3D" parent="." unique_id=99449840]
+transform = Transform3D(0.99871475, 0, -0.05068358, 0, 1, 0, 0.05068358, 0, 0.99871475, 0, 3.875, 0)
+cast_shadow = 2
+pixel_size = 0.0625
+shaded = true
+alpha_cut = 1
+texture_filter = 0
+texture = ExtResource("2_e2jvp")

@@ -171,6 +171,8 @@ func _update_cube_gravity(delta: float) -> void:
 func _ready():
 	if parameters == null:
 		parameters = MovementParameters.new()
+	if not Engine.is_editor_hint():
+		_setup_wind_streaks_overlay()
 
 	# Editor preview: apply only the spawn view; none of the runtime setup runs.
 	if Engine.is_editor_hint():
@@ -318,6 +320,9 @@ func _input(event):
 func _physics_process(delta):
 	if Engine.is_editor_hint():
 		return
+
+	RenderingServer.global_shader_parameter_set(&"player_world_pos", global_position)
+	_update_npc_grass_pushers()
 
 	if is_dead:
 		_update_view_roll(0.0, delta)
@@ -1073,3 +1078,95 @@ func _play_step() -> void:
 	var voice := _step_voices[_next_step_voice]
 	_next_step_voice = (_next_step_voice + 1) % _step_voices.size()
 	_play_sfx(voice, 0.94, 1.06)
+
+
+func _update_npc_grass_pushers() -> void:
+	var tree := get_tree()
+	if tree == null:
+		return
+	var npcs := tree.get_nodes_in_group(&"npcs")
+	if npcs.is_empty():
+		npcs = tree.get_nodes_in_group(&"npc")
+	var best_pos: Array[Vector3] = [
+		Vector3(0.0, -9999.0, 0.0),
+		Vector3(0.0, -9999.0, 0.0),
+		Vector3(0.0, -9999.0, 0.0),
+		Vector3(0.0, -9999.0, 0.0),
+	]
+	var best_d2: Array[float] = [900.0, 900.0, 900.0, 900.0] # max 30m
+	var ppos: Vector3 = global_position
+	for n in npcs:
+		var n3 := n as Node3D
+		if n3 == null or not n3.is_visible_in_tree():
+			continue
+		var d2: float = ppos.distance_squared_to(n3.global_position)
+		if d2 >= best_d2[3]:
+			continue
+		var idx: int = 3
+		while idx > 0 and d2 < best_d2[idx - 1]:
+			best_d2[idx] = best_d2[idx - 1]
+			best_pos[idx] = best_pos[idx - 1]
+			idx -= 1
+		best_d2[idx] = d2
+		best_pos[idx] = n3.global_position
+	RenderingServer.global_shader_parameter_set(&"npc_push_pos_0", best_pos[0])
+	RenderingServer.global_shader_parameter_set(&"npc_push_pos_1", best_pos[1])
+	RenderingServer.global_shader_parameter_set(&"npc_push_pos_2", best_pos[2])
+	RenderingServer.global_shader_parameter_set(&"npc_push_pos_3", best_pos[3])
+	_update_wind_ribbons_anchor()
+
+
+var _wind_ribbons: MultiMeshInstance3D = null
+
+
+func _setup_wind_streaks_overlay() -> void:
+	var shader := load("res://shaders/wind_streaks.gdshader") as Shader
+	if shader == null:
+		return
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	mat.render_priority = 2
+
+	# Segmented 3D thin ribbon strip (28 segments along X for smooth loop curls)
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(1.0, 0.11)
+	pm.subdivide_width = 28
+	pm.orientation = PlaneMesh.FACE_Z
+
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	mm.mesh = pm
+	const RIBBON_COUNT: int = 48
+	mm.instance_count = RIBBON_COUNT
+
+	var wdir := Vector2(1.0, 0.35).normalized()
+	var yaw: float = atan2(-wdir.y, wdir.x)
+	var base_basis := Basis(Vector3.UP, yaw)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4219
+
+	for i in RIBBON_COUNT:
+		var pos := Vector3(
+			rng.randf_range(-28.0, 28.0),
+			rng.randf_range(0.6, 10.0),
+			rng.randf_range(-28.0, 28.0)
+		)
+		var tilt := Basis(Vector3.RIGHT, rng.randf_range(-0.35, 0.35))
+		mm.set_instance_transform(i, Transform3D(base_basis * tilt, pos))
+		mm.set_instance_custom_data(i, Color(rng.randf(), rng.randf(), 0.0, 1.0))
+
+	var mi := MultiMeshInstance3D.new()
+	mi.name = &"WindGustRibbons"
+	mi.top_level = true
+	mi.multimesh = mm
+	mi.material_override = mat
+	mi.extra_cull_margin = 16384.0
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	_wind_ribbons = mi
+
+
+func _update_wind_ribbons_anchor() -> void:
+	# Wrapping is now handled seamlessly per-ribbon in wind_streaks.gdshader.
+	pass

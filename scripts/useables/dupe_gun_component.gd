@@ -26,11 +26,12 @@ const PLACE_COLOR := Color(0.30, 1.00, 0.62, 0.40)
 const STATUS_HOLD := 2.2
 const STATUS_FADE := 0.5
 
-## Snapshot captured by right-click.
+## Snapshot captured by right-click, stored in a VoxelSectionStore.
 var _has_saved: bool = false
 var _saved_source: SubLevel = null
 var _saved_basis: Basis = Basis.IDENTITY
-var _saved_cells: Dictionary = {}
+var _saved_store: VoxelSectionStore = VoxelSectionStore.new()
+var _saved_cell_count: int = 0
 var _saved_block_size: Vector3 = Vector3.ONE
 var _saved_local_center: Vector3 = Vector3.ZERO
 var _saved_local_half: Vector3 = Vector3.ZERO
@@ -84,7 +85,7 @@ func use(actor: Node, origin: Vector3, direction: Vector3) -> void:
 	var copy: Variant = manager.call(
 		"duplicate_snapshot",
 		_saved_source,
-		_saved_cells,
+		_saved_store.to_cell_dict(),
 		target
 	)
 	if copy == null:
@@ -95,7 +96,7 @@ func use(actor: Node, origin: Vector3, direction: Vector3) -> void:
 	_set_status(
 		"Placed %d cell(s)%s. Still loaded - left-click to place another."
 		% [
-			_saved_cells.size(),
+			_saved_cell_count,
 			" + %d prop(s)" % _saved_props if _saved_props > 0 else "",
 		]
 	)
@@ -136,23 +137,23 @@ func tool_preview(
 
 		_show_preview(
 			place["transform"],
-			_saved_cells,
+			_saved_store,
 			_saved_block_size,
 			_label_text(
 				"PLACE",
-				_saved_cells.size(),
+				_saved_cell_count,
 				_saved_props,
 				float(place["distance"]),
 				String(place["where"])
 			),
 			PLACE_COLOR,
-			"place|%d|%d" % [_save_version, _saved_cells.size()]
+			"place|%d|%d" % [_save_version, _saved_cell_count]
 		)
 		if not _status_held():
 			_set_status(
 				"Dupe: left-click to place %d cell(s)%s here."
 				% [
-					_saved_cells.size(),
+					_saved_cell_count,
 					", %d prop(s)" % _saved_props if _saved_props > 0 else "",
 				]
 			)
@@ -166,19 +167,20 @@ func tool_preview(
 		return
 
 	var props := _count_placeables(sublevel)
+	var count := sublevel.cell_count()
 	_show_preview(
 		sublevel.global_transform,
-		sublevel.cells,
+		sublevel.get_store(),
 		sublevel.block_size,
-		_label_text("PICK UP", sublevel.cells.size(), props, -1.0, ""),
+		_label_text("PICK UP", count, props, -1.0, ""),
 		PICK_COLOR,
-		"pick|%d|%d" % [sublevel.get_instance_id(), sublevel.cells.size()]
+		"pick|%d|%d" % [sublevel.get_instance_id(), count]
 	)
 	if not _status_held():
 		_set_status(
 			"Dupe: right-click to pick up %d cell(s)%s."
 			% [
-				sublevel.cells.size(),
+				count,
 				", %d prop(s)" % props if props > 0 else "",
 			]
 		)
@@ -193,9 +195,10 @@ func tool_preview_hidden() -> void:
 func _save_source(sublevel: SubLevel) -> void:
 	_saved_source = sublevel
 	_saved_basis = sublevel.global_transform.basis
-	_saved_cells = sublevel.cells.duplicate(true)
+	_saved_store.from_cell_dict(sublevel.get_store().to_cell_dict())
+	_saved_cell_count = _saved_store.cell_count()
 	_saved_block_size = sublevel.block_size
-	var bounds := _local_bounds(_saved_cells, _saved_block_size)
+	var bounds := _local_bounds(_saved_store.get_all_cells(), _saved_block_size)
 	_saved_local_center = bounds["center"]
 	_saved_local_half = bounds["half"]
 	_saved_props = _count_placeables(sublevel)
@@ -205,7 +208,7 @@ func _save_source(sublevel: SubLevel) -> void:
 	_set_status(
 		"Dupe loaded: %d cell(s)%s. Left-click a surface to place."
 		% [
-			_saved_cells.size(),
+			_saved_cell_count,
 			" + %d prop(s)" % _saved_props if _saved_props > 0 else "",
 		]
 	)
@@ -214,7 +217,8 @@ func _save_source(sublevel: SubLevel) -> void:
 func _clear_saved(message: String) -> void:
 	_has_saved = false
 	_saved_source = null
-	_saved_cells.clear()
+	_saved_store.clear()
+	_saved_cell_count = 0
 	_hide_preview()
 	_set_status(message)
 
@@ -261,7 +265,8 @@ func _aimed_sublevel(
 	var hit := _raycast(actor, origin, direction)
 	if hit.is_empty():
 		return null
-	return _find_sublevel(hit.get("collider"))
+	var collider: Object = hit.get("collider")
+	return VoxelCellHost.find_sublevel(collider as Node) if collider is Node else null
 
 
 func _raycast(
@@ -292,7 +297,7 @@ func _sublevel_manager() -> Variant:
 	return manager
 
 
-func _local_bounds(cells: Dictionary, block_size: Vector3) -> Dictionary:
+func _local_bounds(cells: Array[Vector3i], block_size: Vector3) -> Dictionary:
 	var min_local := Vector3.INF
 	var max_local := -Vector3.INF
 
@@ -328,13 +333,13 @@ func _flat_forward(direction: Vector3, actor: Node) -> Vector3:
 
 func _show_preview(
 	xform: Transform3D,
-	cells: Dictionary,
+	store: VoxelSectionStore,
 	block_size: Vector3,
 	label_text: String,
 	color: Color,
 	key: String
 ) -> void:
-	if not is_inside_tree() or cells.is_empty():
+	if not is_inside_tree() or store == null or store.cell_count() == 0:
 		return
 	var host: Node = get_tree().current_scene
 	if host == null:
@@ -361,7 +366,7 @@ func _show_preview(
 	if key == _preview_key:
 		return
 	_preview_key = key
-	_rebuild_preview_cells(cells, block_size)
+	_rebuild_preview_store(store, block_size)
 
 
 func _build_preview_root(host: Node, block_size: Vector3) -> void:
@@ -418,12 +423,12 @@ func _build_preview_root(host: Node, block_size: Vector3) -> void:
 	_preview_root.visible = false
 
 
-func _rebuild_preview_cells(cells: Dictionary, block_size: Vector3) -> void:
+func _rebuild_preview_store(store: VoxelSectionStore, block_size: Vector3) -> void:
 	var multimesh := _preview_instance.multimesh
-	if multimesh == null:
+	if multimesh == null or store == null:
 		return
 
-	var keys: Array = cells.keys()
+	var keys: Array[Vector3i] = store.get_all_cells()
 	multimesh.instance_count = keys.size()
 
 	var min_local := Vector3.INF
@@ -541,12 +546,3 @@ func _hold_status(duration: float = STATUS_HOLD) -> void:
 
 func _status_held() -> bool:
 	return Time.get_ticks_msec() < _status_hold_until_msec
-
-
-func _find_sublevel(node: Variant) -> SubLevel:
-	var current := node as Node
-	while current != null:
-		if current is SubLevel:
-			return current as SubLevel
-		current = current.get_parent()
-	return null

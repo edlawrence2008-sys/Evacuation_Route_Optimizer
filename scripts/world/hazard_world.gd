@@ -209,23 +209,30 @@ func sample_smoke(world_pos: Vector3) -> float:
 	return float(_smoke.get(cell, 0.0))
 
 
-## True when this hazard cell is not inside a solid world block. Hazard fields
-## only occupy air and never diffuse into geometry.
+## True when this hazard cell is not inside a solid world block or live SubLevel.
+## Hazard fields only occupy air and never diffuse into geometry.
 func is_air_cell(cell: Vector3i) -> bool:
 	if _grid == null or not is_instance_valid(_grid):
 		_resolve_grid()
 	if _grid == null:
 		return true
-	var cached: Variant = _air_cache.get(cell, null)
-	if cached != null:
-		return bool(cached)
 	var center := (
 		(Vector3(cell) + Vector3.ONE * 0.5) * maxf(gas_cell_size, 0.01)
 	)
-	var grid_cell: Vector3i = _grid.world_to_cell(center)
-	var air: bool = not _grid.has_block(grid_cell)
-	_air_cache[cell] = air
-	return air
+	var static_air: bool
+	var cached: Variant = _air_cache.get(cell, null)
+	if cached != null:
+		static_air = bool(cached)
+	else:
+		var grid_cell: Vector3i = _grid.world_to_cell(center)
+		static_air = not _grid.has_block(grid_cell)
+		_air_cache[cell] = static_air
+	if not static_air:
+		return false
+	if SubLevel.live_count > 0 and is_inside_tree():
+		if VoxelCellHost.is_world_point_in_sublevel(get_tree(), center):
+			return false
+	return true
 
 
 func is_air_at(world_pos: Vector3) -> bool:
@@ -371,24 +378,12 @@ func _collect_fire_sources() -> Array[Dictionary]:
 			"radius": radius,
 		})
 
-	for node in tree.get_nodes_in_group("world_fire"):
+	for node in tree.get_nodes_in_group("voxel_fire"):
 		if not is_instance_valid(node) or not node.has_method("get_burning_world_positions"):
 			continue
 		var radius := 2.0
 		if node.has_method("get_damage_radius"):
 			radius = maxf(float(node.call("get_damage_radius")), 0.5)
-		var positions: Variant = node.call("get_burning_world_positions")
-		if positions is Array:
-			for pos: Variant in positions:
-				if pos is Vector3:
-					sources.append({"position": pos, "radius": radius})
-
-	for node in tree.get_nodes_in_group("sublevels"):
-		if not is_instance_valid(node) or not node.has_method("get_burning_world_positions"):
-			continue
-		var radius := 2.0
-		if node.has_method("get_fire_damage_radius"):
-			radius = maxf(float(node.call("get_fire_damage_radius")), 0.5)
 		var positions: Variant = node.call("get_burning_world_positions")
 		if positions is Array:
 			for pos: Variant in positions:

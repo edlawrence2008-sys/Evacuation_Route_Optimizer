@@ -1,46 +1,96 @@
 class_name WaterWorld
 extends Node3D
 
-## 2-Tier Hybrid Pixel Water System.
+## Discrete Event-Driven Voxel Water System (mc-fluid-physics inspired).
 ##
 ## Tier 1 (Ocean): Optional large-scale camera-following ocean plane at
 ## `ocean_level` with procedural pixel-snapped waves, depth bands, caustics,
 ## shore foam, and distance haze.
 ##
-## Tier 2 (Voxel Flow): Flat-array 16x16x16 chunked voxel fluid for rivers,
-## ponds, waterfalls, and currents. Stores fill fraction + 2D flow velocity +
-## falling state per cell (no per-cell Dictionary, no global BFS).
+## Tier 2 (Voxel Flow): 1-byte-per-cell 16x16x16 chunked discrete fluid
+## (levels 0..8 + falling/spring flags). Zero idle CPU cost for static lakes
+## and worldgen water — only cells in the event-driven tick queue update.
+## Source blocks fall under gravity and drain finite pools via a bounded
+## FluidSourceFinder BFS, while bodies larger than `infinite_source_threshold`
+## (or at/below `infinite_sea_level`) behave as infinite lakes/oceans.
+## Flat source surfaces are greedy-meshed into large merged quads.
 ##
-## Both tiers share `shaders/water_surface.gdshader` and a 128x128 local 2D
+## Both tiers share `shaders/water_surface.gdshader` and a 96x96 local 2D
 ## wake/ripple buffer uploaded as `wake_texture` for GPU pixel-dithered wakes.
 
 const SHADER_PATH := "res://shaders/water_surface.gdshader"
+const SPLASH_3D_SHADER_PATH := "res://shaders/water_splash_3d.gdshader"
 const UNDERWATER_SHADER_PATH := "res://shaders/underwater_overlay.gdshader"
+const UNDERWATER_CAUSTICS_SHADER_PATH := "res://shaders/underwater_caustics.gdshader"
 const EDGE_SHADER_PATH := "res://addons/legacy_water/shaders/legacy_water_edge.gdshader"
 const EDGE_FOAM_TEXTURE_PATH := "res://addons/legacy_water/textures/sea_foam.png"
+const SPLASH_TEXTURE_PATH := "res://textures/particles/splash_small.png"
+const MIST_TEXTURE_PATH := "res://textures/particles/smoke_large.png"
 const EDGE_FOAM_WIDTH := 5.0 / 16.0
 const EDGE_FOAM_TEXTURE_WIDTH := 64.0
 const EDGE_SURFACE_OFFSET := 0.008
+
 const CHUNK_SIZE := 16
 const CHUNK_MASK := 15
 const CHUNK_VOLUME := 4096 # 16 * 16 * 16
 const DEFAULT_CELL_SIZE := 1.0
-const SIM_STEP := 0.08
+
+# Discrete fluid state byte encoding:
+#   bits 0..3 : level (0 = empty, 1..7 = flowing, 8 = source)
+#   bit  4    : falling (vertical stream / waterfall)
+#   bit  5    : spring (never drains or gets pulled as a donor source)
+const LEVEL_MASK := 0x0F
+const LEVEL_EMPTY := 0
+const LEVEL_FLOW_MAX := 7
+const LEVEL_SOURCE := 8
+const FLAG_FALLING := 0x10
+const FLAG_SPRING := 0x20
+
+const SURFACE_HEIGHT := 0.875 # 7/8 block height for exposed level-8 surface
+const TICK_INTERVAL := 0.12
 const WAVE_STEP_INTERVAL := 0.05
-const EPSILON := 0.002
-const FLOW_EPSILON := 0.0002
-const MIN_DRY_SPREAD_FILL := 0.035
-const MESH_BUDGET_USEC := 2000
-const SPLASH_POOL_SIZE := 8
+const MESH_BUDGET_USEC := 2500
+const SPLASH_POOL_SIZE := 24
+const SPLASH_3D_POOL_SIZE := 16
+const MIST_POOL_SIZE := 12
 const FALL_KILL_Y := -32.0
 
-const WAKE_GRID_SIZE := 96
-const WAKE_CELL_SIZE := 0.25 # 24m x 24m active wake zone
+const WAKE_GRID_SIZE := 128
+const WAKE_CELL_SIZE := 0.125 # 16m x 16m high-res (1/8 block) Wakes-style active zone
+
+const CARDINAL_DIRS: Array[Vector3i] = [
+	Vector3i(1, 0, 0),
+	Vector3i(-1, 0, 0),
+	Vector3i(0, 0, 1),
+	Vector3i(0, 0, -1),
+]
+const NEIGHBOR_6: Array[Vector3i] = [
+	Vector3i(1, 0, 0),
+	Vector3i(-1, 0, 0),
+	Vector3i(0, 1, 0),
+	Vector3i(0, -1, 0),
+	Vector3i(0, 0, 1),
+	Vector3i(0, 0, -1),
+]
 
 @export var cell_size: float = DEFAULT_CELL_SIZE
-@export_range(0.1, 0.25, 0.01) var flow_relax: float = 0.22
-@export var sleep_after_seconds: float = 1.0
+@export var tick_interval: float = TICK_INTERVAL
+@export var max_updates_per_tick: int = 256
 @export var splash_particles_enabled: bool = true
+
+@export_group("Fluid Physics")
+## Source blocks with air/non-source below fall downward like mc-fluid-physics.
+@export var source_gravity_enabled: bool = true
+## Finite source blocks adjacent to a drop-off spill over the edge.
+@export var flow_over_edges: bool = true
+## Connected source count above which a body is treated as an infinite ocean/lake
+## (prevents draining huge worldgen bodies or running large BFS searches).
+@export var infinite_source_threshold: int = 128
+## Optional world-Y sea level below/at which sources are always treated as infinite.
+@export var infinite_sea_level_enabled: bool = false
+@export var infinite_sea_level: int = 0
+## Vanilla-style 2-source infinite water creation (off by default, like mc-fluid-physics).
+@export var allow_infinite_source_creation: bool = false
 
 @export_group("Ocean")
 @export var ocean_enabled: bool = false
@@ -50,8 +100,10 @@ const WAKE_CELL_SIZE := 0.25 # 24m x 24m active wake zone
 
 @export_group("Wakes & Ripples")
 @export var wakes_enabled: bool = true
-@export var wave_speed: float = 1.8
-@export_range(0.85, 0.999, 0.001) var wave_damping: float = 0.985
+@export var splash_3d_enabled: bool = true
+@export var waterfall_mist_enabled: bool = true
+@export var wave_speed: float = 1.65
+@export_range(0.85, 0.999, 0.001) var wave_damping: float = 0.978
 @export var auto_create_demo: bool = false
 @export var demo_radius: float = 8.0
 @export var demo_depth: float = 1.2
@@ -59,34 +111,32 @@ const WAKE_CELL_SIZE := 0.25 # 24m x 24m active wake zone
 
 class FluidChunk:
 	var key: Vector3i = Vector3i.ZERO
-	var fill: PackedFloat32Array = PackedFloat32Array()
-	var vel_x: PackedFloat32Array = PackedFloat32Array()
-	var vel_z: PackedFloat32Array = PackedFloat32Array()
-	var falling: PackedByteArray = PackedByteArray()
-	var solid_cache: PackedByteArray = PackedByteArray()
-	var solid_valid: bool = false
-	var min_ly: int = 0
-	var max_ly: int = CHUNK_SIZE - 1
+	## 1 byte per cell: (level 0..8) | FLAG_FALLING | FLAG_SPRING
+	var state: PackedByteArray = PackedByteArray()
+	var wet_count: int = 0
+	var min_ly: int = CHUNK_SIZE - 1
+	var max_ly: int = 0
 	var dirty_mesh: bool = false
-	var quiet_time: float = 0.0
 	var mesh_instance: MeshInstance3D = null
 	var edge_mesh_instance: MeshInstance3D = null
+	## World positions where falling water hits a floor or pool (waterfall mist/spray).
+	var cascade_points: PackedVector3Array = PackedVector3Array()
 
 	func _init(p_key: Vector3i) -> void:
 		key = p_key
-		fill.resize(CHUNK_VOLUME)
-		vel_x.resize(CHUNK_VOLUME)
-		vel_z.resize(CHUNK_VOLUME)
-		falling.resize(CHUNK_VOLUME)
-		solid_cache.resize(CHUNK_VOLUME)
+		state.resize(CHUNK_VOLUME)
 
 
 var _grid: Node = null
 var _material: ShaderMaterial = null
 var _edge_material: ShaderMaterial = null
 var _chunks: Dictionary = {} # Vector3i -> FluidChunk
-var _active_chunks: Dictionary = {} # Vector3i -> bool
 var _dirty_chunks: Array[Vector3i] = []
+
+# Event-driven scheduled tick queue (O(1) head pointer + dedup set)
+var _tick_queue: Array[Vector3i] = []
+var _tick_head: int = 0
+var _tick_queued: Dictionary = {} # Vector3i -> bool
 var _sim_accum: float = 0.0
 var _wave_accum: float = 0.0
 
@@ -94,26 +144,43 @@ var _wave_accum: float = 0.0
 var _ocean_mesh: MeshInstance3D = null
 var _ocean_last_snap: Vector2 = Vector2(INF, INF)
 
-# Local 2D wake/ripple simulation
+# Local 2D wake/ripple simulation (Wakes-mod style)
 var _wake_origin: Vector2 = Vector2.ZERO
+var _wake_initialized: bool = false
 var _wave_curr: PackedFloat32Array = PackedFloat32Array()
 var _wave_prev: PackedFloat32Array = PackedFloat32Array()
 var _wave_next: PackedFloat32Array = PackedFloat32Array()
+var _wake_solid: PackedByteArray = PackedByteArray()
+var _wake_solid_y: int = -99999
 var _wake_bytes: PackedByteArray = PackedByteArray()
 var _wake_image: Image = null
 var _wake_texture: ImageTexture = null
 var _entity_last_pos: Dictionary = {}
+var _entity_air_y: Dictionary = {}
+var _entity_shape_cache: Dictionary = {} # instance_id -> {footprint: Vector2, squareness: float, mass: float}
 var _ambient_accum: float = 0.0
+var _cascade_accum: float = 0.0
 var _wave_active: bool = false
 
-# Splash particle pool
+# Splash particle pool (splash_small.png billboards)
 var _splash_pool: Array[CPUParticles3D] = []
 var _splash_cursor: int = 0
 
-# Underwater / half-underwater overlay
+# Semi-3D Particular-style splash crown pool
+var _splash_3d_mesh: ArrayMesh = null
+var _splash_3d_pool: Array[Dictionary] = []
+var _splash_3d_cursor: int = 0
+
+# Waterfall mist pool (smoke_small.png billboards)
+var _mist_pool: Array[CPUParticles3D] = []
+var _mist_cursor: int = 0
+
+# Underwater / half-underwater overlay & seafloor caustics
 var _underwater_layer: CanvasLayer = null
 var _underwater_rect: ColorRect = null
 var _underwater_material: ShaderMaterial = null
+var _caustics_quad: MeshInstance3D = null
+var _caustics_material: ShaderMaterial = null
 
 
 func _ready() -> void:
@@ -124,6 +191,10 @@ func _ready() -> void:
 	_init_underwater_overlay()
 	if splash_particles_enabled:
 		_create_splash_pool()
+	if splash_3d_enabled:
+		_create_splash_3d_pool()
+	if waterfall_mist_enabled:
+		_create_mist_pool()
 
 	_grid = get_tree().get_first_node_in_group("grid_map")
 	if _grid != null:
@@ -148,13 +219,18 @@ func _process(delta: float) -> void:
 	elif _ocean_mesh != null:
 		_ocean_mesh.visible = false
 
-	if not _chunks.is_empty():
+	if _tick_head < _tick_queue.size():
 		_sim_accum += delta
+		var step_dt := maxf(tick_interval, 0.02)
 		var steps := 0
-		while _sim_accum >= SIM_STEP and steps < 2:
-			_sim_accum -= SIM_STEP
-			_step_all(SIM_STEP)
+		while _sim_accum >= step_dt and steps < 2 and _tick_head < _tick_queue.size():
+			_sim_accum -= step_dt
+			_step_tick_queue()
 			steps += 1
+	else:
+		_sim_accum = 0.0
+
+	if not _dirty_chunks.is_empty():
 		_update_meshes()
 
 	if wakes_enabled and (ocean_enabled or not _chunks.is_empty()):
@@ -169,6 +245,10 @@ func _process(delta: float) -> void:
 			_inject_entity_wakes()
 			_step_waves()
 			_upload_wake_texture()
+
+	_update_splash_3d(delta)
+	if waterfall_mist_enabled and not _chunks.is_empty():
+		_update_waterfall_cascades(delta)
 
 	_update_underwater_overlay()
 
@@ -186,11 +266,17 @@ func _physics_process(delta: float) -> void:
 				continue
 			var sample := sample_water(rb.global_position)
 			if sample.is_empty():
+				sample = sample_water(rb.global_position - Vector3.UP * 0.5)
+			if sample.is_empty():
 				continue
-			var submerged := clampf(float(sample.get("submerged", 0.0)) + 0.35, 0.0, 1.6)
+			var raw_sub := float(sample.get("submerged", 0.0))
+			if raw_sub <= 0.01:
+				continue
+			rb.sleeping = false
+			var submerged := clampf(raw_sub, 0.0, 1.6)
 			var flow: Vector2 = sample.get("flow", Vector2.ZERO)
 			var mass_val := maxf(rb.mass, 0.1)
-			var buoyancy := Vector3.UP * (mass_val * 9.8 * submerged * 1.35)
+			var buoyancy := Vector3.UP * (mass_val * 9.8 * submerged * 1.45)
 			var current_push := Vector3(flow.x, 0.0, flow.y) * (mass_val * 6.0)
 			var drag := -rb.linear_velocity * (mass_val * 2.2)
 			rb.apply_central_force(buoyancy + current_push + drag)
@@ -227,16 +313,16 @@ func set_ocean_enabled(enabled: bool, level: float = 0.0) -> void:
 func get_stats() -> Dictionary:
 	var wet := 0
 	for chunk: FluidChunk in _chunks.values():
-		for v in chunk.fill:
-			if v > EPSILON:
-				wet += 1
+		wet += chunk.wet_count
+	var queued := _tick_queue.size() - _tick_head
 	return {
 		"chunks": _chunks.size(),
 		"tiles": _chunks.size(),
 		"cells": _chunks.size() * CHUNK_VOLUME,
 		"wet_cells": wet,
-		"active_chunks": _active_chunks.size(),
-		"active_tiles": _active_chunks.size(),
+		"active_chunks": 1 if queued > 0 else 0,
+		"active_tiles": 1 if queued > 0 else 0,
+		"queued_ticks": queued,
 		"ocean_enabled": ocean_enabled,
 	}
 
@@ -246,27 +332,33 @@ func get_wet_hazard_cells(min_depth: float = 0.45) -> Array[Dictionary]:
 	if _chunks.is_empty():
 		return result
 	for chunk: FluidChunk in _chunks.values():
+		if chunk.wet_count <= 0:
+			continue
 		var base := chunk.key * CHUNK_SIZE
-		for idx in CHUNK_VOLUME:
-			var f := chunk.fill[idx]
-			if f <= EPSILON:
-				continue
-			var depth_m := f * cell_size
-			if depth_m < min_depth:
-				continue
-			var lx := idx & CHUNK_MASK
-			var lz := (idx >> 4) & CHUNK_MASK
-			var ly := (idx >> 8) & CHUNK_MASK
-			var center := Vector3(
-				(float(base.x + lx) + 0.5) * cell_size,
-				(float(base.y + ly) + f * 0.5) * cell_size,
-				(float(base.z + lz) + 0.5) * cell_size
-			)
-			result.append({
-				"position": center,
-				"depth": depth_m,
-				"cell_size": cell_size,
-			})
+		for ly in range(chunk.min_ly, chunk.max_ly + 1):
+			var wy := base.y + ly
+			var row_y := ly << 8
+			for lz in CHUNK_SIZE:
+				var wz := base.z + lz
+				var row_yz := row_y | (lz << 4)
+				for lx in CHUNK_SIZE:
+					var st := chunk.state[row_yz | lx]
+					if st == 0:
+						continue
+					var lvl := st & LEVEL_MASK
+					var depth_m := _level_height(lvl, false) * cell_size
+					if depth_m < min_depth:
+						continue
+					var center := Vector3(
+						(float(base.x + lx) + 0.5) * cell_size,
+						(float(wy) + _level_height(lvl, false) * 0.5) * cell_size,
+						(float(wz) + 0.5) * cell_size
+					)
+					result.append({
+						"position": center,
+						"depth": depth_m,
+						"cell_size": cell_size,
+					})
 	return result
 
 
@@ -277,10 +369,93 @@ func clear_all() -> void:
 		if chunk.edge_mesh_instance != null and is_instance_valid(chunk.edge_mesh_instance):
 			chunk.edge_mesh_instance.queue_free()
 	_chunks.clear()
-	_active_chunks.clear()
 	_dirty_chunks.clear()
+	_tick_queue.clear()
+	_tick_head = 0
+	_tick_queued.clear()
 	_sim_accum = 0.0
 	_entity_last_pos.clear()
+	_wake_sleeping_bodies()
+
+
+func _wake_sleeping_bodies() -> void:
+	for node in _collect_water_bodies():
+		if is_instance_valid(node) and node is RigidBody3D:
+			var rb := node as RigidBody3D
+			if not rb.freeze:
+				rb.sleeping = false
+
+
+func save_to_file(path: String) -> bool:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_buffer("WATR".to_ascii_buffer())
+	f.store_32(1) # format version
+	f.store_float(cell_size)
+	f.store_8(1 if ocean_enabled else 0)
+	f.store_float(ocean_level)
+
+	var non_empty: Array[FluidChunk] = []
+	for chunk: FluidChunk in _chunks.values():
+		if chunk.wet_count > 0:
+			non_empty.append(chunk)
+
+	f.store_32(non_empty.size())
+	for chunk: FluidChunk in non_empty:
+		f.store_32(chunk.key.x)
+		f.store_32(chunk.key.y)
+		f.store_32(chunk.key.z)
+		f.store_8(chunk.min_ly)
+		f.store_8(chunk.max_ly)
+		f.store_16(chunk.wet_count)
+		var comp := chunk.state.compress(FileAccess.COMPRESSION_FASTLZ)
+		f.store_32(comp.size())
+		f.store_buffer(comp)
+	return true
+
+
+func load_from_file(path: String) -> bool:
+	if not FileAccess.file_exists(path):
+		return false
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return false
+	var magic := f.get_buffer(4).get_string_from_ascii()
+	if magic != "WATR":
+		return false
+	var ver := f.get_32()
+	if ver != 1:
+		return false
+
+	clear_all()
+	cell_size = f.get_float()
+	var oc_en := f.get_8() == 1
+	var oc_lvl := f.get_float()
+	set_ocean_enabled(oc_en, oc_lvl)
+
+	var count := f.get_32()
+	for _i in count:
+		var kx := f.get_32()
+		var ky := f.get_32()
+		var kz := f.get_32()
+		var min_y := f.get_8()
+		var max_y := f.get_8()
+		var wet := f.get_16()
+		var comp_len := f.get_32()
+		var comp := f.get_buffer(comp_len)
+		var raw := comp.decompress(CHUNK_VOLUME, FileAccess.COMPRESSION_FASTLZ)
+		if raw.size() != CHUNK_VOLUME:
+			continue
+		var ck := Vector3i(kx, ky, kz)
+		var chunk := FluidChunk.new(ck)
+		chunk.state = raw
+		chunk.min_ly = min_y
+		chunk.max_ly = max_y
+		chunk.wet_count = wet
+		_chunks[ck] = chunk
+		_queue_mesh_rebuild(ck)
+	return true
 
 
 func create_lake_at(
@@ -292,7 +467,105 @@ func create_lake_at(
 ) -> int:
 	if _cell_size > 0.0:
 		cell_size = _cell_size
-	return add_water_height(world_pos, radius, maxf(depth, 0.05))
+	if radius <= 0.0:
+		return 0
+	var layers := maxi(1, int(ceil(maxf(depth, 0.05) / cell_size)))
+	var min_cell := _world_to_cell(world_pos - Vector3(radius, 0.0, radius))
+	var max_cell := _world_to_cell(world_pos + Vector3(radius, 0.0, radius))
+	var base_y := int(floor(world_pos.y / cell_size))
+	var r_sq := radius * radius
+	var placed := 0
+
+	for cz in range(min_cell.z, max_cell.z + 1):
+		var dz := (float(cz) + 0.5) * cell_size - world_pos.z
+		var dz_sq := dz * dz
+		for cx in range(min_cell.x, max_cell.x + 1):
+			var dx := (float(cx) + 0.5) * cell_size - world_pos.x
+			if dx * dx + dz_sq > r_sq:
+				continue
+			var y_start := base_y
+			while _is_solid_cell(Vector3i(cx, y_start, cz)) and y_start < base_y + 4:
+				y_start += 1
+			for dy in layers:
+				var wy := y_start + dy
+				var c := Vector3i(cx, wy, cz)
+				if _is_solid_cell(c):
+					break
+				if _set_state(cx, wy, cz, LEVEL_SOURCE, false):
+					placed += 1
+					# Only wake border cells if simulated, so interior lake cells stay sleeping (0 CPU)
+					if _simulated and dx * dx + dz_sq >= (radius - cell_size * 1.5) * (radius - cell_size * 1.5):
+						_schedule_cell(c)
+	return placed
+
+
+## Fast bulk worldgen stamper: fills all non-solid cells in [min_cell, max_cell]
+## with static source water (0 scheduled ticks by default).
+func fill_water_region(
+	min_cell: Vector3i,
+	max_cell: Vector3i,
+	as_spring: bool = false,
+	wake_edges: bool = false
+) -> int:
+	var lo := Vector3i(
+		mini(min_cell.x, max_cell.x),
+		mini(min_cell.y, max_cell.y),
+		mini(min_cell.z, max_cell.z)
+	)
+	var hi := Vector3i(
+		maxi(min_cell.x, max_cell.x),
+		maxi(min_cell.y, max_cell.y),
+		maxi(min_cell.z, max_cell.z)
+	)
+	var st := LEVEL_SOURCE | (FLAG_SPRING if as_spring else 0)
+	var placed := 0
+	for wy in range(lo.y, hi.y + 1):
+		for wz in range(lo.z, hi.z + 1):
+			var z_edge := (wz == lo.z or wz == hi.z)
+			for wx in range(lo.x, hi.x + 1):
+				var c := Vector3i(wx, wy, wz)
+				if _is_solid_cell(c):
+					continue
+				if _set_state(wx, wy, wz, st, false):
+					placed += 1
+					if wake_edges and (z_edge or wx == lo.x or wx == hi.x or wy == lo.y):
+						_schedule_cell(c)
+	return placed
+
+
+## Fast column stamper for heightmap/chunk worldgen: fills [y_min..y_max] at (wx, wz).
+func stamp_water_column(
+	wx: int,
+	y_min: int,
+	y_max: int,
+	wz: int,
+	as_spring: bool = false,
+	wake: bool = false
+) -> int:
+	if y_max < y_min:
+		return 0
+	var st := LEVEL_SOURCE | (FLAG_SPRING if as_spring else 0)
+	var placed := 0
+	for wy in range(y_min, y_max + 1):
+		var c := Vector3i(wx, wy, wz)
+		if _is_solid_cell(c):
+			continue
+		if _set_state(wx, wy, wz, st, false):
+			placed += 1
+			if wake:
+				_schedule_cell(c)
+	return placed
+
+
+## Place a single spring block (infinite waterfall/river emitter).
+func set_spring_at(world_pos: Vector3, enabled: bool = true) -> void:
+	var c := _world_to_cell(world_pos)
+	if enabled:
+		if not _is_solid_cell(c):
+			_set_state(c.x, c.y, c.z, LEVEL_SOURCE | FLAG_SPRING, true)
+	else:
+		if _get_level(c.x, c.y, c.z) == LEVEL_SOURCE:
+			_set_state(c.x, c.y, c.z, LEVEL_SOURCE, true)
 
 
 func add_water_height(world_pos: Vector3, radius: float, height_delta: float) -> int:
@@ -315,45 +588,173 @@ func remove_water_area(world_pos: Vector3, radius: float, amount_per_cell: float
 	return _change_height(world_pos, radius, -amount_per_cell / maxf(cell_size * cell_size, 0.01))
 
 
+## Flattens and fills water within `radius` to the exact Y level of `world_pos`.
+## Fills dips below `target_y` down to the floor with static sources and trims
+## any water above `target_y` so lakes level out cleanly in one click.
+func flatten_water_at(
+	world_pos: Vector3,
+	radius: float = 6.0,
+	max_depth_below: int = 16,
+	trim_above: int = 8
+) -> int:
+	if radius <= 0.0:
+		return 0
+	var target_y := int(floor(world_pos.y / cell_size))
+	var center_cell := _world_to_cell(world_pos)
+	if _is_solid_cell(Vector3i(center_cell.x, target_y, center_cell.z)):
+		target_y += 1
+
+	var min_cell := _world_to_cell(world_pos - Vector3(radius, 0.0, radius))
+	var max_cell := _world_to_cell(world_pos + Vector3(radius, 0.0, radius))
+	var r_sq := radius * radius
+	var rim_r := maxf(0.0, radius - cell_size * 1.25)
+	var rim_r_sq := rim_r * rim_r
+	var changed := 0
+
+	for cz in range(min_cell.z, max_cell.z + 1):
+		var dz := (float(cz) + 0.5) * cell_size - world_pos.z
+		var dz_sq := dz * dz
+		for cx in range(min_cell.x, max_cell.x + 1):
+			var dx := (float(cx) + 0.5) * cell_size - world_pos.x
+			var dist_sq := dx * dx + dz_sq
+			if dist_sq > r_sq:
+				continue
+
+			# Trim any water above target_y
+			for dy in range(1, trim_above + 1):
+				var wy := target_y + dy
+				if _get_level(cx, wy, cz) > 0:
+					if _set_state(cx, wy, cz, LEVEL_EMPTY, false):
+						changed += 1
+
+			# Fill from target_y down to the solid floor
+			if _is_solid_cell(Vector3i(cx, target_y, cz)):
+				continue
+			var is_rim := dist_sq >= rim_r_sq
+			for dy in range(0, max_depth_below + 1):
+				var wy := target_y - dy
+				var c := Vector3i(cx, wy, cz)
+				if _is_solid_cell(c):
+					break
+				if _set_state(cx, wy, cz, LEVEL_SOURCE, false):
+					changed += 1
+				if is_rim and dy == 0:
+					_schedule_cell(c)
+	return changed
+
+
+## Flood-fills an enclosed basin/lake at the exact Y level of `world_pos`.
+## Expands horizontally through non-solid cells at `target_y` (bounded by
+## `max_radius` and `max_cells`), filling each column down to the floor and
+## trimming any water above `target_y`.
+func flood_fill_lake_at(
+	world_pos: Vector3,
+	max_radius: float = 32.0,
+	max_cells: int = 4096,
+	max_depth_below: int = 24,
+	trim_above: int = 8
+) -> int:
+	var start := _world_to_cell(world_pos)
+	var target_y := start.y
+	if _is_solid_cell(Vector3i(start.x, target_y, start.z)):
+		target_y += 1
+		if _is_solid_cell(Vector3i(start.x, target_y, start.z)):
+			return 0
+
+	var start_xz := Vector2i(start.x, start.z)
+	var visited: Dictionary = {start_xz: true}
+	var queue: Array[Vector2i] = [start_xz]
+	var head := 0
+	var max_r_cells := maxi(1, int(ceil(max_radius / cell_size)))
+	var max_r_sq := max_r_cells * max_r_cells
+	var changed := 0
+
+	while head < queue.size():
+		var cur := queue[head]
+		head += 1
+		var cx := cur.x
+		var cz := cur.y
+
+		# Trim water above target_y
+		for dy in range(1, trim_above + 1):
+			var wy := target_y + dy
+			if _get_level(cx, wy, cz) > 0:
+				if _set_state(cx, wy, cz, LEVEL_EMPTY, false):
+					changed += 1
+
+		# Fill column down to solid floor
+		var hit_floor := false
+		for dy in range(0, max_depth_below + 1):
+			var wy := target_y - dy
+			var c := Vector3i(cx, wy, cz)
+			if _is_solid_cell(c):
+				hit_floor = true
+				break
+			if _set_state(cx, wy, cz, LEVEL_SOURCE, false):
+				changed += 1
+
+		# Expand 4-connected horizontally at target_y
+		if visited.size() >= max_cells:
+			if not hit_floor:
+				_schedule_cell(Vector3i(cx, target_y, cz))
+			continue
+
+		for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var nxt := cur + d
+			if visited.has(nxt):
+				continue
+			var dx := nxt.x - start_xz.x
+			var dz := nxt.y - start_xz.y
+			if dx * dx + dz * dz > max_r_sq:
+				continue
+			if _is_solid_cell(Vector3i(nxt.x, target_y, nxt.y)):
+				continue
+			visited[nxt] = true
+			queue.append(nxt)
+			if visited.size() >= max_cells:
+				break
+
+	return changed
+
+
 func sample_water(world_pos: Vector3) -> Dictionary:
 	if is_wall_at(world_pos):
 		return {}
 
 	var cell := _world_to_cell(world_pos)
-	var chunk := _get_chunk(_cell_to_chunk(cell))
-	if chunk != null:
-		var idx := _local_index(cell)
-		var f := chunk.fill[idx]
-		if f > 0.01:
-			var floor_y := float(cell.y) * cell_size
-			var depth_m := f * cell_size
-			# Include stacked water above if this cell is full
-			var top_cell := cell
-			var scan := 0
-			while f >= 0.98 and scan < 8:
-				var above_cell := Vector3i(cell.x, top_cell.y + 1, cell.z)
-				var ac := _get_chunk(_cell_to_chunk(above_cell))
-				if ac == null:
-					break
-				var af := ac.fill[_local_index(above_cell)]
-				if af <= 0.01:
-					break
-				depth_m += af * cell_size
-				f = af
-				top_cell = above_cell
-				scan += 1
-			var surface_y := floor_y + depth_m
-			if world_pos.y <= surface_y + 0.05 and world_pos.y >= floor_y - 0.2:
-				return {
-					"in_water": true,
-					"floor_y": floor_y,
-					"surface_y": surface_y,
-					"depth": depth_m,
-					"submerged": maxf(0.0, surface_y - world_pos.y),
-					"flow": Vector2(chunk.vel_x[idx], chunk.vel_z[idx]),
-					"falling": chunk.falling[idx] == 1,
-					"cell_size": cell_size,
-				}
+	var st := _get_state(cell.x, cell.y, cell.z)
+	var lvl := st & LEVEL_MASK
+	if lvl > 0:
+		var floor_y := float(cell.y) * cell_size
+		var is_fall := (st & FLAG_FALLING) != 0
+		var above_lvl := _get_level(cell.x, cell.y + 1, cell.z)
+		var depth_m := _level_height(lvl, above_lvl > 0 or is_fall) * cell_size
+
+		# Accumulate stacked water above if covered
+		var top_y := cell.y
+		var scan := 0
+		while above_lvl > 0 and scan < 16:
+			top_y += 1
+			var a_st := _get_state(cell.x, top_y, cell.z)
+			var a_fall := (a_st & FLAG_FALLING) != 0
+			var next_above := _get_level(cell.x, top_y + 1, cell.z)
+			depth_m += _level_height(above_lvl, next_above > 0 or a_fall) * cell_size
+			above_lvl = next_above
+			scan += 1
+
+		var surface_y := floor_y + depth_m
+		if world_pos.y <= surface_y + 0.05 and world_pos.y >= floor_y - 0.2:
+			return {
+				"in_water": true,
+				"floor_y": floor_y,
+				"surface_y": surface_y,
+				"depth": depth_m,
+				"submerged": maxf(0.0, surface_y - world_pos.y),
+				"flow": _compute_flow_vector(cell.x, cell.y, cell.z, lvl),
+				"falling": is_fall,
+				"level": lvl,
+				"cell_size": cell_size,
+			}
 
 	# Fallback to Tier 1 Ocean if enabled
 	if ocean_enabled and world_pos.y <= ocean_level + 0.05:
@@ -366,6 +767,7 @@ func sample_water(world_pos: Vector3) -> Dictionary:
 			"submerged": maxf(0.0, ocean_level - world_pos.y),
 			"flow": ocean_flow,
 			"falling": false,
+			"level": LEVEL_SOURCE,
 			"cell_size": cell_size,
 		}
 
@@ -390,25 +792,64 @@ func get_water_surface(world_pos: Vector3) -> float:
 	return float(sample.get("surface_y", -INF)) if not sample.is_empty() else -INF
 
 
+func get_water_height(world_pos: Vector3) -> float:
+	return get_water_surface(world_pos)
+
+
 func add_impulse(world_pos: Vector3, radius: float, strength: float) -> void:
 	if wakes_enabled:
-		_inject_wake_brush(world_pos, maxf(radius, 0.4), clampf(strength, -0.5, 0.5))
-	spawn_splash(world_pos, clampf(absf(strength) * 2.5, 0.4, 2.0))
+		_inject_wake_ring(world_pos, maxf(radius, 0.35), clampf(strength, -0.5, 0.5))
+	spawn_splash(world_pos, clampf(absf(strength) * 2.5, 0.4, 2.2), maxf(radius * 0.85, 0.35))
 
 
-func spawn_splash(world_pos: Vector3, strength: float = 1.0) -> void:
+func spawn_splash(
+	world_pos: Vector3,
+	strength: float = 1.0,
+	radius: float = 0.45,
+	options: Dictionary = {}
+) -> void:
+	var sample := sample_water(world_pos)
+	var surface_y := float(sample.get("surface_y", -INF)) if not sample.is_empty() else -INF
+	var water_depth := float(options.get("depth", float(sample.get("depth", 1.0)) if not sample.is_empty() else 1.0))
+	var splash_pos := Vector3(
+		world_pos.x,
+		surface_y if surface_y > -1e10 else world_pos.y,
+		world_pos.z
+	)
+	var footprint: Vector2 = options.get("footprint", Vector2(radius, radius))
+	var squareness: float = float(options.get("squareness", 0.0))
+	var yaw: float = float(options.get("yaw", randf() * TAU))
+	var entry_lean: Vector2 = options.get("entry_lean", Vector2.ZERO)
+	var mass_factor: float = float(options.get("mass_factor", 1.0))
+
+	if splash_3d_enabled:
+		_spawn_splash_3d(splash_pos, strength, footprint, squareness, yaw, entry_lean, water_depth, mass_factor)
 	if _splash_pool.is_empty():
 		return
-	var particles := _splash_pool[_splash_cursor]
-	_splash_cursor = (_splash_cursor + 1) % _splash_pool.size()
-	particles.global_position = world_pos + Vector3.UP * 0.06
-	particles.amount = clampi(int(6.0 + strength * 8.0), 4, 24)
+	var particles: CPUParticles3D = null
+	var pool_len: int = _splash_pool.size()
+	for i in pool_len:
+		var idx: int = (_splash_cursor + i) % pool_len
+		if not _splash_pool[idx].emitting:
+			particles = _splash_pool[idx]
+			_splash_cursor = (idx + 1) % pool_len
+			break
+	if particles == null:
+		particles = _splash_pool[_splash_cursor]
+		_splash_cursor = (_splash_cursor + 1) % pool_len
+	var fp_scale := clampf((footprint.x + footprint.y) * 0.5 / 0.45, 0.6, 3.0)
+	particles.global_position = splash_pos + Vector3.UP * 0.08
+	particles.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	particles.emission_box_extents = Vector3(footprint.x * 0.75, 0.04, footprint.y * 0.75)
+	particles.amount = clampi(int((6.0 + strength * 10.0) * sqrt(fp_scale)), 4, 36)
+	particles.initial_velocity_min = clampf(1.5 + strength * 0.9 * mass_factor, 1.3, 5.0)
+	particles.initial_velocity_max = clampf(3.0 + strength * 1.9 * mass_factor, 2.5, 8.5)
 	particles.restart()
 	particles.emitting = true
 
 
 # ---------------------------------------------------------------------------
-# Tier 2: Flat-Array 3D Voxel Fluid Simulation
+# Tier 2: Discrete Event-Driven Fluid Solver (mc-fluid-physics)
 # ---------------------------------------------------------------------------
 
 func _change_height(world_pos: Vector3, radius: float, height_delta: float) -> int:
@@ -418,309 +859,321 @@ func _change_height(world_pos: Vector3, radius: float, height_delta: float) -> i
 	var min_cell := _world_to_cell(world_pos - Vector3(radius, 0.5, radius))
 	var max_cell := _world_to_cell(world_pos + Vector3(radius, 0.5, radius))
 	var base_y := int(floor(world_pos.y / cell_size))
+	var r_sq := radius * radius
 	var changed := 0
 
 	for cz in range(min_cell.z, max_cell.z + 1):
+		var dz := (float(cz) + 0.5) * cell_size - world_pos.z
+		var dz_sq := dz * dz
 		for cx in range(min_cell.x, max_cell.x + 1):
-			var center_xz := Vector2(
-				(float(cx) + 0.5) * cell_size,
-				(float(cz) + 0.5) * cell_size
-			)
-			var dist := center_xz.distance_to(Vector2(world_pos.x, world_pos.z))
-			if dist > radius:
+			var dx := (float(cx) + 0.5) * cell_size - world_pos.x
+			var dist_sq := dx * dx + dz_sq
+			if dist_sq > r_sq:
 				continue
-			var falloff := clampf(1.0 - (dist / radius) * (dist / radius), 0.0, 1.0)
-			var delta_fill := (height_delta * falloff) / cell_size
 
-			if delta_fill > 0.0:
-				var remaining := delta_fill
+			if height_delta > 0.0:
+				var layers := maxi(1, int(ceil((height_delta * (1.0 - dist_sq / maxf(r_sq, 0.001))) / cell_size)))
 				var y := base_y
-				# Find first non-solid cell at or just above base_y
 				while _is_solid_cell(Vector3i(cx, y, cz)) and y < base_y + 4:
 					y += 1
-				# If placed in mid-air, settle down onto the nearest floor/water surface
-				# so rapid placement never creates floating horizontal sheets.
-				while y > base_y - 16 and not _is_solid_cell(Vector3i(cx, y - 1, cz)) and _sample_fill(cx, y - 1, cz) < 0.98:
+				# Settle down onto nearest floor or existing source surface
+				while y > base_y - 16 and not _is_solid_cell(Vector3i(cx, y - 1, cz)) and _get_level(cx, y - 1, cz) < LEVEL_SOURCE:
 					y -= 1
-				while remaining > 0.001 and y < base_y + 16:
+				# Stack above existing sources if spraying into an existing pool
+				while _get_level(cx, y, cz) == LEVEL_SOURCE and y < base_y + 16:
+					y += 1
+				for _i in layers:
 					var c := Vector3i(cx, y, cz)
-					if _is_solid_cell(c):
+					if _is_solid_cell(c) or y >= base_y + 16:
 						break
-					var chunk := _get_or_create_chunk(_cell_to_chunk(c))
-					var idx := _local_index(c)
-					var room := 1.0 - chunk.fill[idx]
-					if room > 0.001:
-						var add := minf(remaining, room)
-						chunk.fill[idx] += add
-						remaining -= add
-						if not _is_solid_cell(Vector3i(cx, y - 1, cz)) and _sample_fill(cx, y - 1, cz) < 0.98:
-							chunk.falling[idx] = 1
-						_expand_chunk_y(chunk, (idx >> 8) & CHUNK_MASK)
-						_mark_chunk_dirty(chunk)
+					if _set_state(cx, y, cz, LEVEL_SOURCE, true):
 						changed += 1
 					y += 1
 			else:
-				var remaining := -delta_fill
+				var layers := maxi(1, int(ceil((absf(height_delta)) / cell_size)))
 				var y := base_y + 8
-				while remaining > 0.001 and y >= base_y - 4:
-					var c := Vector3i(cx, y, cz)
-					var chunk := _get_chunk(_cell_to_chunk(c))
-					if chunk != null:
-						var idx := _local_index(c)
-						if chunk.fill[idx] > EPSILON:
-							var sub := minf(remaining, chunk.fill[idx])
-							chunk.fill[idx] -= sub
-							if chunk.fill[idx] < EPSILON:
-								chunk.fill[idx] = 0.0
-								chunk.vel_x[idx] = 0.0
-								chunk.vel_z[idx] = 0.0
-								chunk.falling[idx] = 0
-							remaining -= sub
-							_mark_chunk_dirty(chunk)
+				var removed_here := 0
+				while y >= base_y - 4 and removed_here < layers:
+					if _get_level(cx, y, cz) > 0:
+						if _set_state(cx, y, cz, LEVEL_EMPTY, true):
 							changed += 1
+							removed_here += 1
 					y -= 1
 	return changed
 
 
-func _step_all(dt: float) -> void:
-	if _active_chunks.is_empty():
+func _step_all(_dt: float = TICK_INTERVAL) -> void:
+	_step_tick_queue()
+
+
+func _step_tick_queue() -> void:
+	var budget := max_updates_per_tick
+	var processed := 0
+	var queue_end := _tick_queue.size()
+	while _tick_head < queue_end and processed < budget:
+		var cell := _tick_queue[_tick_head]
+		_tick_head += 1
+		_tick_queued.erase(cell)
+		_tick_cell(cell)
+		processed += 1
+
+	# Compact queue once consumed or head grows large
+	if _tick_head >= _tick_queue.size():
+		_tick_queue.clear()
+		_tick_head = 0
+	elif _tick_head > 1024:
+		_tick_queue = _tick_queue.slice(_tick_head)
+		_tick_head = 0
+
+
+func _tick_cell(cell: Vector3i) -> void:
+	var wx := cell.x
+	var wy := cell.y
+	var wz := cell.z
+
+	var st := _get_state(wx, wy, wz)
+	var lvl := st & LEVEL_MASK
+	if lvl == LEVEL_EMPTY:
 		return
 
-	var keys: Array = _active_chunks.keys()
-	for chunk_key: Vector3i in keys:
-		var chunk: FluidChunk = _chunks.get(chunk_key)
-		if chunk == null:
-			_active_chunks.erase(chunk_key)
+	if float(wy) * cell_size < FALL_KILL_Y or _is_solid_cell(cell):
+		_set_state(wx, wy, wz, LEVEL_EMPTY, true)
+		return
+
+	if lvl == LEVEL_SOURCE:
+		_tick_source_cell(cell, st)
+	else:
+		_tick_flowing_cell(cell, st)
+
+
+func _tick_source_cell(cell: Vector3i, st: int) -> void:
+	var wx := cell.x
+	var wy := cell.y
+	var wz := cell.z
+	var is_spring := (st & FLAG_SPRING) != 0
+	var is_falling := (st & FLAG_FALLING) != 0
+
+	var below := Vector3i(wx, wy - 1, wz)
+	var below_solid := _is_solid_cell(below)
+	var below_st := 0 if below_solid else _get_state(wx, wy - 1, wz)
+	var below_lvl := below_st & LEVEL_MASK
+
+	# 1. Vertical downward flow / source gravity (mc-fluid-physics)
+	if not below_solid and below_lvl < LEVEL_SOURCE:
+		if source_gravity_enabled and not is_spring:
+			var drain := _find_drain_source(cell)
+			if not drain["infinite"]:
+				var donor: Vector3i = drain["donor"]
+				# Move source down into `below`
+				var below2_solid := _is_solid_cell(Vector3i(wx, wy - 2, wz))
+				var below2_src := _get_level(wx, wy - 2, wz) == LEVEL_SOURCE
+				var dst_flag := 0 if (below2_solid or below2_src) else FLAG_FALLING
+				_set_state(wx, wy - 1, wz, LEVEL_SOURCE | dst_flag, true)
+				# Remove donor source (either distant surface edge or self)
+				if donor != cell:
+					_set_state(donor.x, donor.y, donor.z, LEVEL_EMPTY, true)
+					# Re-schedule self so it continues draining next tick if still open below
+					_schedule_cell(cell)
+				else:
+					_set_state(wx, wy, wz, LEVEL_EMPTY, true)
+				return
+
+		# Infinite body or spring: stay source and emit falling stream below
+		var target_below := LEVEL_FLOW_MAX | FLAG_FALLING
+		if below_st != target_below:
+			_set_state(wx, wy - 1, wz, target_below, true)
+		if is_falling:
+			_set_state(wx, wy, wz, st & ~FLAG_FALLING, false)
+		return
+
+	# Supported below (solid or source) — clear falling flag if set
+	if is_falling:
+		_set_state(wx, wy, wz, st & ~FLAG_FALLING, false)
+
+	# 2. Horizontal spill over edge for finite sources (drains through side breaches)
+	if flow_over_edges and source_gravity_enabled and not is_spring:
+		var drop_dir := Vector3i.ZERO
+		for d: Vector3i in CARDINAL_DIRS:
+			var nx := wx + d.x
+			var nz := wz + d.z
+			var ncell := Vector3i(nx, wy, nz)
+			if _is_solid_cell(ncell):
+				continue
+			if _get_level(nx, wy, nz) == LEVEL_SOURCE:
+				continue
+			# Open drop-off right next to this source block
+			var nbelow := Vector3i(nx, wy - 1, nz)
+			if not _is_solid_cell(nbelow) and _get_level(nx, wy - 1, nz) < LEVEL_SOURCE:
+				drop_dir = d
+				break
+		if drop_dir != Vector3i.ZERO:
+			var drain := _find_drain_source(cell)
+			if not drain["infinite"]:
+				var donor: Vector3i = drain["donor"]
+				var nx := wx + drop_dir.x
+				var nz := wz + drop_dir.z
+				_set_state(nx, wy, nz, LEVEL_SOURCE | FLAG_FALLING, true)
+				if donor != cell:
+					_set_state(donor.x, donor.y, donor.z, LEVEL_EMPTY, true)
+					_schedule_cell(cell)
+				else:
+					_set_state(wx, wy, wz, LEVEL_EMPTY, true)
+				return
+
+	# 3. Standard Minecraft horizontal spreading from supported source -> level 7
+	for d: Vector3i in CARDINAL_DIRS:
+		var nx := wx + d.x
+		var nz := wz + d.z
+		var ncell := Vector3i(nx, wy, nz)
+		if _is_solid_cell(ncell):
 			continue
-
-		var base := chunk_key * CHUNK_SIZE
-		_ensure_solid_cache(chunk)
-		var max_change := 0.0
-		var any_wet := false
-		var new_min_ly := CHUNK_SIZE - 1
-		var new_max_ly := 0
-		var y_lo := maxi(0, chunk.min_ly - 1)
-		var y_hi := mini(CHUNK_SIZE - 1, chunk.max_ly + 1)
-
-		# Pass 1: Vertical gravity & column compaction (bottom-to-top)
-		for ly in range(y_lo, y_hi + 1):
-			var wy := base.y + ly
-			var world_y_m := float(wy) * cell_size
-			for lz in CHUNK_SIZE:
-				var wz := base.z + lz
-				for lx in CHUNK_SIZE:
-					var wx := base.x + lx
-					var idx := (ly << 8) | (lz << 4) | lx
-					var f := chunk.fill[idx]
-					if f <= FLOW_EPSILON:
-						if f > 0.0:
-							chunk.fill[idx] = 0.0
-							chunk.falling[idx] = 0
-							chunk.dirty_mesh = true
-						continue
-					if world_y_m < FALL_KILL_Y or chunk.solid_cache[idx] != 0:
-						chunk.fill[idx] = 0.0
-						chunk.falling[idx] = 0
-						chunk.dirty_mesh = true
-						continue
-
-					var below_solid := _is_solid_fast(chunk, lx, ly - 1, lz, wx, wy - 1, wz)
-					if not below_solid:
-						var below_chunk: FluidChunk
-						var below_idx: int
-						if ly > 0:
-							below_chunk = chunk
-							below_idx = ((ly - 1) << 8) | (lz << 4) | lx
-						else:
-							var below := Vector3i(wx, wy - 1, wz)
-							below_chunk = _get_or_create_chunk(_cell_to_chunk(below))
-							below_idx = _local_index(below)
-						var below_fill := below_chunk.fill[below_idx]
-						if below_fill < 0.999:
-							var fall_amt := minf(f, 1.0 - below_fill)
-							if fall_amt > FLOW_EPSILON:
-								chunk.fill[idx] -= fall_amt
-								below_chunk.fill[below_idx] += fall_amt
-								below_chunk.falling[below_idx] = 1
-								chunk.falling[idx] = 1 if chunk.fill[idx] > FLOW_EPSILON else 0
-								_expand_chunk_y(below_chunk, (below_idx >> 8) & CHUNK_MASK)
-								_mark_chunk_dirty(chunk)
-								_mark_chunk_dirty(below_chunk)
-								max_change = maxf(max_change, fall_amt)
-								if chunk.fill[idx] <= FLOW_EPSILON:
-									chunk.fill[idx] = 0.0
-									chunk.falling[idx] = 0
-
-		# Pass 2: Horizontal spread + flow velocity
-		for ly in range(y_lo, y_hi + 1):
-			var wy := base.y + ly
-			for lz in CHUNK_SIZE:
-				var wz := base.z + lz
-				for lx in CHUNK_SIZE:
-					var wx := base.x + lx
-					var idx := (ly << 8) | (lz << 4) | lx
-					var f := chunk.fill[idx]
-					if f <= FLOW_EPSILON:
-						continue
-
-					any_wet = true
-					if ly < new_min_ly:
-						new_min_ly = ly
-					if ly > new_max_ly:
-						new_max_ly = ly
-
-					var below_solid := _is_solid_fast(chunk, lx, ly - 1, lz, wx, wy - 1, wz)
-					if not below_solid:
-						var bf := chunk.fill[((ly - 1) << 8) | (lz << 4) | lx] if ly > 0 else _sample_fill(wx, wy - 1, wz)
-						if bf < 0.98:
-							continue
-
-					chunk.falling[idx] = 0
-					var out_x := 0.0
-					var out_z := 0.0
-
-					var n_east := _try_neighbor_diff(wx + 1, wy, wz, f)
-					var n_west := _try_neighbor_diff(wx - 1, wy, wz, f)
-					var n_south := _try_neighbor_diff(wx, wy, wz + 1, f)
-					var n_north := _try_neighbor_diff(wx, wy, wz - 1, f)
-
-					var total_want := n_east + n_west + n_south + n_north
-					if total_want > FLOW_EPSILON:
-						var scale := minf(1.0, f / total_want)
-						if n_east > 0.0:
-							var amt := n_east * scale
-							_transfer_to(wx + 1, wy, wz, amt, 1.0, 0.0, dt)
-							chunk.fill[idx] -= amt
-							out_x += amt
-						if n_west > 0.0:
-							var amt := n_west * scale
-							_transfer_to(wx - 1, wy, wz, amt, -1.0, 0.0, dt)
-							chunk.fill[idx] -= amt
-							out_x -= amt
-						if n_south > 0.0:
-							var amt := n_south * scale
-							_transfer_to(wx, wy, wz + 1, amt, 0.0, 1.0, dt)
-							chunk.fill[idx] -= amt
-							out_z += amt
-						if n_north > 0.0:
-							var amt := n_north * scale
-							_transfer_to(wx, wy, wz - 1, amt, 0.0, -1.0, dt)
-							chunk.fill[idx] -= amt
-							out_z -= amt
-
-						_mark_chunk_dirty(chunk)
-						if lx == 0:
-							_wake_chunk_key(chunk_key + Vector3i(-1, 0, 0))
-						elif lx == CHUNK_MASK:
-							_wake_chunk_key(chunk_key + Vector3i(1, 0, 0))
-						if lz == 0:
-							_wake_chunk_key(chunk_key + Vector3i(0, 0, -1))
-						elif lz == CHUNK_MASK:
-							_wake_chunk_key(chunk_key + Vector3i(0, 0, 1))
-						if ly == 0:
-							_wake_chunk_key(chunk_key + Vector3i(0, -1, 0))
-						elif ly == CHUNK_MASK:
-							_wake_chunk_key(chunk_key + Vector3i(0, 1, 0))
-						max_change = maxf(max_change, total_want * scale)
-
-					var target_vx := (out_x / maxf(dt, 0.01)) * cell_size
-					var target_vz := (out_z / maxf(dt, 0.01)) * cell_size
-					chunk.vel_x[idx] = lerpf(chunk.vel_x[idx], target_vx, 0.45)
-					chunk.vel_z[idx] = lerpf(chunk.vel_z[idx], target_vz, 0.45)
-
-		# Pass 3: Post-spread vertical compaction (including across chunk Y=0
-		# boundaries) so upper layers never float above thinned lower cells.
-		for ly in range(y_lo, y_hi + 1):
-			var wy := base.y + ly
-			for lz in CHUNK_SIZE:
-				var wz := base.z + lz
-				for lx in CHUNK_SIZE:
-					var wx := base.x + lx
-					var idx := (ly << 8) | (lz << 4) | lx
-					var f := chunk.fill[idx]
-					if f <= FLOW_EPSILON:
-						continue
-					if _is_solid_fast(chunk, lx, ly - 1, lz, wx, wy - 1, wz):
-						continue
-					var below_chunk: FluidChunk
-					var bidx: int
-					if ly > 0:
-						below_chunk = chunk
-						bidx = ((ly - 1) << 8) | (lz << 4) | lx
-					else:
-						var below := Vector3i(wx, wy - 1, wz)
-						below_chunk = _get_or_create_chunk(_cell_to_chunk(below))
-						bidx = _local_index(below)
-					var bf := below_chunk.fill[bidx]
-					if bf < 0.999:
-						var fall_amt := minf(f, 1.0 - bf)
-						if fall_amt > FLOW_EPSILON:
-							chunk.fill[idx] -= fall_amt
-							below_chunk.fill[bidx] += fall_amt
-							below_chunk.falling[bidx] = 1
-							_expand_chunk_y(below_chunk, (bidx >> 8) & CHUNK_MASK)
-							_mark_chunk_dirty(chunk)
-							_mark_chunk_dirty(below_chunk)
-							max_change = maxf(max_change, fall_amt)
-							if chunk.fill[idx] <= FLOW_EPSILON:
-								chunk.fill[idx] = 0.0
-								chunk.falling[idx] = 0
-							elif below_chunk.fill[bidx] < 0.98:
-								chunk.falling[idx] = 1
-
-		if any_wet:
-			chunk.min_ly = new_min_ly
-			chunk.max_ly = new_max_ly
-		else:
-			chunk.min_ly = 0
-			chunk.max_ly = 0
-			_active_chunks.erase(chunk_key)
-			if chunk.dirty_mesh:
-				_queue_mesh_rebuild(chunk_key)
-			continue
-
-		if max_change < FLOW_EPSILON:
-			chunk.quiet_time += dt
-			if chunk.quiet_time >= sleep_after_seconds:
-				_active_chunks.erase(chunk_key)
-		else:
-			chunk.quiet_time = 0.0
+		var n_lvl := _get_level(nx, wy, nz)
+		if n_lvl < LEVEL_FLOW_MAX:
+			_set_state(nx, wy, nz, LEVEL_FLOW_MAX, true)
 
 
-func _try_neighbor_diff(wx: int, wy: int, wz: int, src_fill: float) -> float:
-	var c := Vector3i(wx, wy, wz)
-	if _is_solid_cell(c):
-		return 0.0
-	var chunk := _get_chunk(_cell_to_chunk(c))
-	var dst_fill := 0.0 if chunk == null else chunk.fill[_local_index(c)]
-	var diff := src_fill - dst_fill
-	if diff <= FLOW_EPSILON:
-		return 0.0
-	# If the neighbor cell is an open drain (non-solid below), pull aggressively
-	# so pools empty completely when a hole is poked underneath.
-	var is_drain := not _is_solid_cell(Vector3i(wx, wy - 1, wz))
-	# Surface tension: don't expand onto dry flat ground once a puddle is thin,
-	# so placed water doesn't spread into an invisible sub-millimeter film.
-	if not is_drain and dst_fill <= FLOW_EPSILON and src_fill < MIN_DRY_SPREAD_FILL:
-		return 0.0
-	var relax := 0.42 if is_drain else flow_relax
-	return diff * relax
+func _tick_flowing_cell(cell: Vector3i, st: int) -> void:
+	var wx := cell.x
+	var wy := cell.y
+	var wz := cell.z
+	var lvl := st & LEVEL_MASK
+	var was_falling := (st & FLAG_FALLING) != 0
+
+	# 1. Recompute expected level from cell above and 4 horizontal neighbors
+	var above_lvl := _get_level(wx, wy + 1, wz)
+	var expected_lvl := 0
+	var expected_falling := false
+	var adj_sources := 0
+
+	if above_lvl > 0:
+		expected_lvl = LEVEL_FLOW_MAX
+		expected_falling = true
+	else:
+		var max_n := 0
+		for d: Vector3i in CARDINAL_DIRS:
+			var nl := _get_level(wx + d.x, wy, wz + d.z)
+			if nl == LEVEL_SOURCE:
+				adj_sources += 1
+			if nl > max_n:
+				max_n = nl
+		expected_lvl = maxi(0, max_n - 1)
+
+	var below := Vector3i(wx, wy - 1, wz)
+	var below_solid := _is_solid_cell(below)
+	var below_st := 0 if below_solid else _get_state(wx, wy - 1, wz)
+	var below_lvl := below_st & LEVEL_MASK
+	var supported := below_solid or below_lvl == LEVEL_SOURCE
+
+	# Optional vanilla infinite water source formation (disabled by default)
+	if allow_infinite_source_creation and adj_sources >= 2 and supported:
+		_set_state(wx, wy, wz, LEVEL_SOURCE, true)
+		return
+
+	# 2. Decay or update level if changed
+	var new_st := (expected_lvl | (FLAG_FALLING if expected_falling else 0)) if expected_lvl > 0 else LEVEL_EMPTY
+	if new_st != st:
+		_set_state(wx, wy, wz, new_st, true)
+		if expected_lvl < lvl or expected_lvl == 0:
+			return
+		lvl = expected_lvl
+		was_falling = expected_falling
+
+	# 3. Flow downward if unsupported
+	if not below_solid and below_lvl < LEVEL_SOURCE:
+		var target_below := LEVEL_FLOW_MAX | FLAG_FALLING
+		if below_st != target_below:
+			_set_state(wx, wy - 1, wz, target_below, true)
+		# Falling columns only spread horizontally once they hit a floor or source
+		if was_falling:
+			return
+
+	# 4. Spread horizontally when supported and level > 1
+	if supported and lvl > 1:
+		var next_lvl := lvl - 1
+		for d: Vector3i in CARDINAL_DIRS:
+			var nx := wx + d.x
+			var nz := wz + d.z
+			var ncell := Vector3i(nx, wy, nz)
+			if _is_solid_cell(ncell):
+				continue
+			if _get_level(nx, wy, nz) < next_lvl:
+				_set_state(nx, wy, nz, next_lvl, true)
 
 
-func _transfer_to(wx: int, wy: int, wz: int, amount: float, dir_x: float = 0.0, dir_z: float = 0.0, dt: float = SIM_STEP) -> void:
-	var c := Vector3i(wx, wy, wz)
-	var chunk := _get_or_create_chunk(_cell_to_chunk(c))
-	var idx := _local_index(c)
-	chunk.fill[idx] = minf(1.0, chunk.fill[idx] + amount)
-	var speed := (amount / maxf(dt, 0.01)) * cell_size
-	chunk.vel_x[idx] = lerpf(chunk.vel_x[idx], dir_x * speed, 0.35)
-	chunk.vel_z[idx] = lerpf(chunk.vel_z[idx], dir_z * speed, 0.35)
-	_expand_chunk_y(chunk, (idx >> 8) & CHUNK_MASK)
-	_mark_chunk_dirty(chunk)
+## Bounded FluidSourceFinder + FluidIsInfinite BFS (mc-fluid-physics).
+## Searches connected source blocks (horizontal + upward) up to
+## `infinite_source_threshold`. If the body exceeds the cap or reaches
+## `infinite_sea_level`, reports infinite=true so large lakes/oceans don't drain.
+## Otherwise returns the highest, farthest surface source to pull as donor.
+func _find_drain_source(origin: Vector3i) -> Dictionary:
+	if infinite_sea_level_enabled and origin.y <= infinite_sea_level:
+		return {"infinite": true, "donor": origin}
+	if infinite_source_threshold <= 1:
+		return {"infinite": true, "donor": origin}
+
+	var visited: Dictionary = {origin: true}
+	var queue: Array[Vector3i] = [origin]
+	var head := 0
+	var best := origin
+	var best_y := origin.y
+	var best_dist := 0
+
+	while head < queue.size():
+		var cur := queue[head]
+		head += 1
+
+		var cur_st := _get_state(cur.x, cur.y, cur.z)
+		var is_spring := (cur_st & FLAG_SPRING) != 0
+		var above_is_src := _get_level(cur.x, cur.y + 1, cur.z) == LEVEL_SOURCE
+
+		# Prefer non-spring surface sources (no source above) at the highest Y and farthest distance
+		if not is_spring and not above_is_src:
+			var dist := absi(cur.x - origin.x) + absi(cur.z - origin.z) + absi(cur.y - origin.y)
+			if cur.y > best_y or (cur.y == best_y and dist > best_dist):
+				best = cur
+				best_y = cur.y
+				best_dist = dist
+
+		# Expand upward + 4 horizontal neighbors
+		var step_dirs: Array[Vector3i] = [
+			Vector3i(0, 1, 0),
+			Vector3i(1, 0, 0),
+			Vector3i(-1, 0, 0),
+			Vector3i(0, 0, 1),
+			Vector3i(0, 0, -1),
+		]
+		for d: Vector3i in step_dirs:
+			var nxt := cur + d
+			if visited.has(nxt):
+				continue
+			var nst := _get_state(nxt.x, nxt.y, nxt.z)
+			if (nst & LEVEL_MASK) != LEVEL_SOURCE:
+				continue
+			if infinite_sea_level_enabled and nxt.y <= infinite_sea_level:
+				return {"infinite": true, "donor": origin}
+			visited[nxt] = true
+			if visited.size() >= infinite_source_threshold:
+				return {"infinite": true, "donor": origin}
+			queue.append(nxt)
+
+	return {"infinite": false, "donor": best}
+
+
+func _schedule_cell(cell: Vector3i) -> void:
+	if _tick_queued.has(cell):
+		return
+	_tick_queued[cell] = true
+	_tick_queue.append(cell)
+
+
+func _schedule_with_neighbors(cell: Vector3i) -> void:
+	_schedule_cell(cell)
+	for d: Vector3i in NEIGHBOR_6:
+		_schedule_cell(cell + d)
 
 
 # ---------------------------------------------------------------------------
-# Meshing (Budgeted Chunk ArrayMesh)
+# Meshing (Budgeted Chunk ArrayMesh with Greedy Flat-Surface Merging)
 # ---------------------------------------------------------------------------
 
 func _update_meshes() -> void:
@@ -739,6 +1192,14 @@ func _update_meshes() -> void:
 
 
 func _rebuild_chunk_mesh(chunk: FluidChunk) -> void:
+	chunk.cascade_points.clear()
+	if chunk.wet_count <= 0:
+		if chunk.mesh_instance != null and is_instance_valid(chunk.mesh_instance):
+			chunk.mesh_instance.visible = false
+		if chunk.edge_mesh_instance != null and is_instance_valid(chunk.edge_mesh_instance):
+			chunk.edge_mesh_instance.visible = false
+		return
+
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var uvs := PackedVector2Array()
@@ -752,119 +1213,220 @@ func _rebuild_chunk_mesh(chunk: FluidChunk) -> void:
 
 	var base := chunk.key * CHUNK_SIZE
 	var cs := cell_size
-	_ensure_solid_cache(chunk)
+	var state := chunk.state
+
+	# Pre-fetch the 6 face-adjacent chunks once to avoid Dictionary lookups inside inner loops
+	var c_px: FluidChunk = _chunks.get(chunk.key + Vector3i(1, 0, 0))
+	var c_nx: FluidChunk = _chunks.get(chunk.key + Vector3i(-1, 0, 0))
+	var c_py: FluidChunk = _chunks.get(chunk.key + Vector3i(0, 1, 0))
+	var c_pz: FluidChunk = _chunks.get(chunk.key + Vector3i(0, 0, 1))
+	var c_nz: FluidChunk = _chunks.get(chunk.key + Vector3i(0, 0, -1))
+
+	var flat_mask := PackedByteArray()
+	flat_mask.resize(256)
 
 	for ly in range(chunk.min_ly, chunk.max_ly + 1):
 		var wy := base.y + ly
+		var row_y := ly << 8
+		flat_mask.fill(0)
+
+		# Pass 1: Classify exposed top surfaces, emit side/waterfall quads + shore foam
 		for lz in CHUNK_SIZE:
 			var wz := base.z + lz
+			var row_yz := row_y | (lz << 4)
+			var mask_row := lz << 4
 			for lx in CHUNK_SIZE:
-				var wx := base.x + lx
-				var idx := (ly << 8) | (lz << 4) | lx
-				var f := chunk.fill[idx]
-				if f <= EPSILON:
+				var idx := row_yz | lx
+				var st := state[idx]
+				if st == 0:
 					continue
+
+				var wx := base.x + lx
+				var lvl := st & LEVEL_MASK
+				var is_fall := (st & FLAG_FALLING) != 0
+				if is_fall and chunk.cascade_points.size() < 24:
+					var b_lvl := _get_level(wx, wy - 1, wz)
+					if b_lvl == LEVEL_SOURCE or _is_solid_cell(Vector3i(wx, wy - 1, wz)):
+						chunk.cascade_points.append(Vector3(
+							(float(wx) + 0.5) * cs,
+							float(wy) * cs + (SURFACE_HEIGHT * cs if b_lvl == LEVEL_SOURCE else 0.12),
+							(float(wz) + 0.5) * cs
+						))
+
+				var above_st: int
+				if ly < CHUNK_MASK:
+					above_st = state[((ly + 1) << 8) | (lz << 4) | lx]
+				elif c_py != null:
+					above_st = c_py.state[(lz << 4) | lx]
+				else:
+					above_st = 0
+				var above_lvl := above_st & LEVEL_MASK
+				var above_solid := false if above_lvl > 0 else _is_solid_cell(Vector3i(wx, wy + 1, wz))
+				var is_surface := above_lvl == 0 and not above_solid and not is_fall
 
 				var x0 := float(wx) * cs
 				var x1 := x0 + cs
 				var z0 := float(wz) * cs
 				var z1 := z0 + cs
 				var y0 := float(wy) * cs
-				var y1 := y0 + f * cs
+				var cell_h := _level_height(lvl, above_lvl > 0 or is_fall)
+				var y1 := y0 + cell_h * cs
 
-				var vx := chunk.vel_x[idx]
-				var vz := chunk.vel_z[idx]
-				var is_fall := chunk.falling[idx] == 1
+				# Check 4 cardinal neighbors for: flat-merge eligibility, side quads, and shore foam
+				var can_greedy_flat := is_surface and lvl == LEVEL_SOURCE
 
-				var above_fill := chunk.fill[((ly + 1) << 8) | (lz << 4) | lx] if ly < CHUNK_SIZE - 1 else _sample_fill(wx, wy + 1, wz)
-				var above_solid := _is_solid_fast(chunk, lx, ly + 1, lz, wx, wy + 1, wz)
-				var is_surface := above_fill <= EPSILON and not above_solid and not is_fall
+				# +X, -X, +Z, -Z
+				for dir_i in 4:
+					var dx_i: int = 1 if dir_i == 0 else (-1 if dir_i == 1 else 0)
+					var dz_i: int = 1 if dir_i == 2 else (-1 if dir_i == 3 else 0)
+					var nx := wx + dx_i
+					var nz := wz + dz_i
 
-				# Top surface quad (only on true exposed top surface, never inside water)
-				if is_surface:
-					var y00 := _corner_surface_y(wx, wy, wz, 0, 0) * cs
-					var y10 := _corner_surface_y(wx, wy, wz, 1, 0) * cs
-					var y11 := _corner_surface_y(wx, wy, wz, 1, 1) * cs
-					var y01 := _corner_surface_y(wx, wy, wz, 0, 1) * cs
-					var base_v := verts.size()
-					verts.append(Vector3(x0, y00, z0))
-					verts.append(Vector3(x1, y10, z0))
-					verts.append(Vector3(x1, y11, z1))
-					verts.append(Vector3(x0, y01, z1))
-					for _i in 4:
-						normals.append(Vector3.UP)
-						uvs.append(Vector2(vx, vz))
-						uv2s.append(Vector2(f * cs, 0.0))
-					indices.append_array([
-						base_v, base_v + 1, base_v + 2,
-						base_v, base_v + 2, base_v + 3,
-					])
+					var n_st := _sample_neighbor_state(state, lx + dx_i, ly, lz + dz_i, c_px, c_nx, c_pz, c_nz)
+					var n_lvl := n_st & LEVEL_MASK
 
-				# Side / Waterfall quads where adjacent to air or lower water
-				var dirs := [
-					[1, 0, Vector3(1, 0, 0), Vector3(x1, y0, z0), Vector3(x1, y0, z1), Vector3(x1, y1, z1), Vector3(x1, y1, z0)],
-					[-1, 0, Vector3(-1, 0, 0), Vector3(x0, y0, z1), Vector3(x0, y0, z0), Vector3(x0, y1, z0), Vector3(x0, y1, z1)],
-					[0, 1, Vector3(0, 0, 1), Vector3(x1, y0, z1), Vector3(x0, y0, z1), Vector3(x0, y1, z1), Vector3(x1, y1, z1)],
-					[0, -1, Vector3(0, 0, -1), Vector3(x0, y0, z0), Vector3(x1, y0, z0), Vector3(x1, y1, z0), Vector3(x0, y1, z0)],
-				]
-				for d: Array in dirs:
-					var dx_i := int(d[0])
-					var dz_i := int(d[1])
-					var nx: int = wx + dx_i
-					var nz: int = wz + dz_i
-					if _is_solid_fast(chunk, lx + dx_i, ly, lz + dz_i, nx, wy, nz):
-						# Emit legacy 5-texel pixel-locked shoreline edge foam strip on true top surface only
+					if n_lvl == 0 and _is_solid_cell(Vector3i(nx, wy, nz)):
+						# Emit shoreline edge foam strip on exposed top surface
 						if _edge_material != null and is_surface:
 							var fw := EDGE_FOAM_WIDTH
 							var fy := y1 + EDGE_SURFACE_OFFSET
 							var u_span := cs * 16.0 / EDGE_FOAM_TEXTURE_WIDTH
 							var eb := e_verts.size()
-							var dir_x := int(d[0])
-							var dir_z := int(d[1])
-							if dir_x == 1:
+							if dir_i == 0: # +X
 								e_verts.append_array([Vector3(x1 - fw, fy, z0), Vector3(x1, fy, z0), Vector3(x1, fy, z1), Vector3(x1 - fw, fy, z1)])
 								e_uvs.append_array([Vector2(0.0, 0.0), Vector2(0.0, 1.0), Vector2(u_span, 1.0), Vector2(u_span, 0.0)])
-							elif dir_x == -1:
+							elif dir_i == 1: # -X
 								e_verts.append_array([Vector3(x0, fy, z0), Vector3(x0 + fw, fy, z0), Vector3(x0 + fw, fy, z1), Vector3(x0, fy, z1)])
 								e_uvs.append_array([Vector2(0.0, 1.0), Vector2(0.0, 0.0), Vector2(u_span, 0.0), Vector2(u_span, 1.0)])
-							elif dir_z == 1:
+							elif dir_i == 2: # +Z
 								e_verts.append_array([Vector3(x0, fy, z1 - fw), Vector3(x1, fy, z1 - fw), Vector3(x1, fy, z1), Vector3(x0, fy, z1)])
 								e_uvs.append_array([Vector2(0.0, 0.0), Vector2(u_span, 0.0), Vector2(u_span, 1.0), Vector2(0.0, 1.0)])
-							else:
+							else: # -Z
 								e_verts.append_array([Vector3(x0, fy, z0), Vector3(x1, fy, z0), Vector3(x1, fy, z0 + fw), Vector3(x0, fy, z0 + fw)])
 								e_uvs.append_array([Vector2(0.0, 1.0), Vector2(u_span, 1.0), Vector2(u_span, 0.0), Vector2(0.0, 0.0)])
 							for _i in 4:
 								e_normals.append(Vector3.UP)
 							e_indices.append_array([eb, eb + 1, eb + 2, eb, eb + 2, eb + 3])
 						continue
-					var nf := _sample_fill(nx, wy, nz)
-					# Only emit side quads on waterfalls or open drop-offs (never between
-					# two adjacent wet surface cells, which share smooth corner vertices).
-					if is_fall or nf <= EPSILON:
-						var bottom_y: float = y0
-						if y1 - bottom_y < 0.02:
-							continue
-						var b0: Vector3 = d[3]
-						var b1: Vector3 = d[4]
-						var t1: Vector3 = d[5]
-						var t0: Vector3 = d[6]
-						b0.y = bottom_y
-						b1.y = bottom_y
+
+					if n_lvl != LEVEL_SOURCE:
+						can_greedy_flat = false
+
+					# Emit side / waterfall quad on waterfalls or open drop-offs
+					if is_fall or n_lvl == 0:
+						if y1 - y0 >= 0.02:
+							var b0: Vector3
+							var b1: Vector3
+							var t1: Vector3
+							var t0: Vector3
+							var nrm: Vector3
+							if dir_i == 0:
+								nrm = Vector3(1, 0, 0)
+								b0 = Vector3(x1, y0, z0); b1 = Vector3(x1, y0, z1)
+								t1 = Vector3(x1, y1, z1); t0 = Vector3(x1, y1, z0)
+							elif dir_i == 1:
+								nrm = Vector3(-1, 0, 0)
+								b0 = Vector3(x0, y0, z1); b1 = Vector3(x0, y0, z0)
+								t1 = Vector3(x0, y1, z0); t0 = Vector3(x0, y1, z1)
+							elif dir_i == 2:
+								nrm = Vector3(0, 0, 1)
+								b0 = Vector3(x1, y0, z1); b1 = Vector3(x0, y0, z1)
+								t1 = Vector3(x0, y1, z1); t0 = Vector3(x1, y1, z1)
+							else:
+								nrm = Vector3(0, 0, -1)
+								b0 = Vector3(x0, y0, z0); b1 = Vector3(x1, y0, z0)
+								t1 = Vector3(x1, y1, z0); t0 = Vector3(x0, y1, z0)
+
+							var base_v := verts.size()
+							verts.append(b0)
+							verts.append(b1)
+							verts.append(t1)
+							verts.append(t0)
+							var side_mode := 1.0 if (is_fall or lvl >= 3) else 0.0
+							var depth_val := cell_h * cs
+							for _i in 4:
+								normals.append(nrm)
+								uvs.append(Vector2(0.0, -2.5))
+								uv2s.append(Vector2(depth_val, side_mode))
+							indices.append_array([
+								base_v, base_v + 1, base_v + 2,
+								base_v, base_v + 2, base_v + 3,
+							])
+
+				if is_surface:
+					if can_greedy_flat:
+						flat_mask[mask_row | lx] = 1
+					else:
+						# Sloped / flowing top surface quad with smooth corners
+						var y00 := _corner_surface_y(wx, wy, wz, 0, 0) * cs
+						var y10 := _corner_surface_y(wx, wy, wz, 1, 0) * cs
+						var y11 := _corner_surface_y(wx, wy, wz, 1, 1) * cs
+						var y01 := _corner_surface_y(wx, wy, wz, 0, 1) * cs
+						var flow := _compute_flow_vector(wx, wy, wz, lvl)
 						var base_v := verts.size()
-						verts.append(b0)
-						verts.append(b1)
-						verts.append(t1)
-						verts.append(t0)
-						var nrm: Vector3 = d[2]
-						var side_mode := 1.0 if (is_fall or f > 0.25) else 0.0
+						verts.append(Vector3(x0, y00, z0))
+						verts.append(Vector3(x1, y10, z0))
+						verts.append(Vector3(x1, y11, z1))
+						verts.append(Vector3(x0, y01, z1))
+						var depth_val := cell_h * cs
 						for _i in 4:
-							normals.append(nrm)
-							uvs.append(Vector2(0.0, -2.5))
-							uv2s.append(Vector2(f * cs, side_mode))
+							normals.append(Vector3.UP)
+							uvs.append(flow)
+							uv2s.append(Vector2(depth_val, 0.0))
 						indices.append_array([
 							base_v, base_v + 1, base_v + 2,
 							base_v, base_v + 2, base_v + 3,
 						])
+
+		# Pass 2: 2D Greedy meshing over flat source-block top mask (up to 256x fewer quads)
+		var flat_y := (float(wy) + SURFACE_HEIGHT) * cs
+		var flat_depth := SURFACE_HEIGHT * cs
+		for lz in CHUNK_SIZE:
+			var mask_row := lz << 4
+			var lx := 0
+			while lx < CHUNK_SIZE:
+				if flat_mask[mask_row | lx] == 0:
+					lx += 1
+					continue
+				# Expand width along X
+				var w := 1
+				while lx + w < CHUNK_SIZE and flat_mask[mask_row | (lx + w)] == 1:
+					w += 1
+				# Expand height along Z
+				var h := 1
+				var can_grow := true
+				while lz + h < CHUNK_SIZE and can_grow:
+					var next_row := (lz + h) << 4
+					for k in w:
+						if flat_mask[next_row | (lx + k)] == 0:
+							can_grow = false
+							break
+					if can_grow:
+						h += 1
+				# Clear consumed rectangle from mask
+				for dz in h:
+					var r := (lz + dz) << 4
+					for dx in w:
+						flat_mask[r | (lx + dx)] = 0
+
+				var gx0 := float(base.x + lx) * cs
+				var gx1 := gx0 + float(w) * cs
+				var gz0 := float(base.z + lz) * cs
+				var gz1 := gz0 + float(h) * cs
+				var base_v := verts.size()
+				verts.append(Vector3(gx0, flat_y, gz0))
+				verts.append(Vector3(gx1, flat_y, gz0))
+				verts.append(Vector3(gx1, flat_y, gz1))
+				verts.append(Vector3(gx0, flat_y, gz1))
+				for _i in 4:
+					normals.append(Vector3.UP)
+					uvs.append(Vector2.ZERO)
+					uv2s.append(Vector2(flat_depth, 0.0))
+				indices.append_array([
+					base_v, base_v + 1, base_v + 2,
+					base_v, base_v + 2, base_v + 3,
+				])
+				lx += w
 
 	if verts.is_empty():
 		if chunk.mesh_instance != null and is_instance_valid(chunk.mesh_instance):
@@ -915,6 +1477,29 @@ func _rebuild_chunk_mesh(chunk: FluidChunk) -> void:
 		chunk.edge_mesh_instance.visible = true
 
 
+func _sample_neighbor_state(
+	state: PackedByteArray,
+	lx: int,
+	ly: int,
+	lz: int,
+	c_px: FluidChunk,
+	c_nx: FluidChunk,
+	c_pz: FluidChunk,
+	c_nz: FluidChunk
+) -> int:
+	if lx >= 0 and lx < CHUNK_SIZE and lz >= 0 and lz < CHUNK_SIZE:
+		return state[(ly << 8) | (lz << 4) | lx]
+	if lx >= CHUNK_SIZE:
+		return c_px.state[(ly << 8) | (lz << 4)] if c_px != null else 0
+	if lx < 0:
+		return c_nx.state[(ly << 8) | (lz << 4) | CHUNK_MASK] if c_nx != null else 0
+	if lz >= CHUNK_SIZE:
+		return c_pz.state[(ly << 8) | lx] if c_pz != null else 0
+	if lz < 0:
+		return c_nz.state[(ly << 8) | (CHUNK_MASK << 4) | lx] if c_nz != null else 0
+	return 0
+
+
 # ---------------------------------------------------------------------------
 # Tier 1: Large-Scale Ocean Mesh
 # ---------------------------------------------------------------------------
@@ -931,11 +1516,6 @@ func _ensure_ocean_mesh() -> void:
 	var uvs := PackedVector2Array()
 	var uv2s := PackedVector2Array()
 	var indices := PackedInt32Array()
-
-	var e_verts := PackedVector3Array()
-	var e_normals := PackedVector3Array()
-	var e_uvs := PackedVector2Array()
-	var e_indices := PackedInt32Array()
 
 	for iz in range(subdivs + 1):
 		for ix in range(subdivs + 1):
@@ -987,7 +1567,7 @@ func _update_ocean_position() -> void:
 
 
 # ---------------------------------------------------------------------------
-# 2D Local Wake & Ripple Buffer (Legacy Water Wave Solver -> GPU Texture)
+# 2D Local Wake & Ripple Buffer (Wakes-Mod Style Wave Solver -> GPU Texture)
 # ---------------------------------------------------------------------------
 
 func _init_wake_buffer() -> void:
@@ -995,6 +1575,8 @@ func _init_wake_buffer() -> void:
 	_wave_curr.resize(count)
 	_wave_prev.resize(count)
 	_wave_next.resize(count)
+	_wake_solid.resize(count)
+	_wake_solid.fill(0)
 	_wake_bytes.resize(count)
 	_wake_bytes.fill(128)
 	_wake_image = Image.create_from_data(
@@ -1012,11 +1594,72 @@ func _recenter_wake_grid() -> void:
 		floorf((focus.x - half_span) / WAKE_CELL_SIZE) * WAKE_CELL_SIZE,
 		floorf((focus.z - half_span) / WAKE_CELL_SIZE) * WAKE_CELL_SIZE
 	)
-	if new_origin.distance_to(_wake_origin) > half_span * 0.75:
+	if not _wake_initialized:
 		_wake_origin = new_origin
-		_wave_curr.fill(0.0)
-		_wave_prev.fill(0.0)
-		_wave_next.fill(0.0)
+		_wake_initialized = true
+		_refresh_wake_solids(int(floor(focus.y / cell_size)))
+		return
+
+	var delta_cells := Vector2i(
+		int(round((new_origin.x - _wake_origin.x) / WAKE_CELL_SIZE)),
+		int(round((new_origin.y - _wake_origin.y) / WAKE_CELL_SIZE))
+	)
+	# Shift existing wave field when camera moves >= 8 wake cells (1.0 m) so wakes never pop/vanish
+	if absi(delta_cells.x) >= 8 or absi(delta_cells.y) >= 8:
+		var w := WAKE_GRID_SIZE
+		if absi(delta_cells.x) >= w or absi(delta_cells.y) >= w:
+			_wave_curr.fill(0.0)
+			_wave_prev.fill(0.0)
+			_wave_next.fill(0.0)
+		else:
+			var new_curr := PackedFloat32Array()
+			var new_prev := PackedFloat32Array()
+			new_curr.resize(w * w)
+			new_prev.resize(w * w)
+			for iz in w:
+				var src_z := iz + delta_cells.y
+				if src_z < 0 or src_z >= w:
+					continue
+				var dst_row := iz * w
+				var src_row := src_z * w
+				for ix in w:
+					var src_x := ix + delta_cells.x
+					if src_x < 0 or src_x >= w:
+						continue
+					new_curr[dst_row + ix] = _wave_curr[src_row + src_x]
+					new_prev[dst_row + ix] = _wave_prev[src_row + src_x]
+			_wave_curr = new_curr
+			_wave_prev = new_prev
+		_wake_origin = new_origin
+		_refresh_wake_solids(int(floor(focus.y / cell_size)))
+
+
+func _refresh_wake_solids(sample_y: int) -> void:
+	_wake_solid_y = sample_y
+	if _grid == null or not is_instance_valid(_grid):
+		_wake_solid.fill(0)
+		return
+	var w := WAKE_GRID_SIZE
+	var cells_per_block := maxi(1, int(round(cell_size / WAKE_CELL_SIZE)))
+	# Check once per world block and fill the corresponding wake sub-cells
+	var bx_min := int(floor(_wake_origin.x / cell_size))
+	var bz_min := int(floor(_wake_origin.y / cell_size))
+	var span_blocks := int(ceil(float(w) * WAKE_CELL_SIZE / cell_size)) + 1
+	_wake_solid.fill(0)
+	for dbz in span_blocks:
+		var wz := bz_min + dbz
+		var iz0 := maxi(0, int(floor((float(wz) * cell_size - _wake_origin.y) / WAKE_CELL_SIZE)))
+		var iz1 := mini(w - 1, iz0 + cells_per_block - 1)
+		for dbx in span_blocks:
+			var wx := bx_min + dbx
+			if not _is_solid_cell(Vector3i(wx, sample_y, wz)):
+				continue
+			var ix0 := maxi(0, int(floor((float(wx) * cell_size - _wake_origin.x) / WAKE_CELL_SIZE)))
+			var ix1 := mini(w - 1, ix0 + cells_per_block - 1)
+			for iz in range(iz0, iz1 + 1):
+				var row := iz * w
+				for ix in range(ix0, ix1 + 1):
+					_wake_solid[row + ix] = 1
 
 
 func _inject_entity_wakes() -> void:
@@ -1030,17 +1673,65 @@ func _inject_entity_wakes() -> void:
 		var id: int = (node as Node).get_instance_id()
 		if sample.is_empty():
 			_entity_last_pos.erase(id)
+			_entity_air_y[id] = maxf(float(_entity_air_y.get(id, pos.y)), pos.y)
 			continue
-		var prev_pos: Vector3 = _entity_last_pos.get(id, pos)
+
+		var surface_y := float(sample.get("surface_y", pos.y))
+		var water_depth := float(sample.get("depth", 1.0))
+		var shape_info := _inspect_body_footprint(node as Node3D)
+		var footprint: Vector2 = shape_info["footprint"]
+		var squareness: float = float(shape_info["squareness"])
+		var mass_val: float = float(shape_info["mass"])
+		var yaw: float = float(shape_info["yaw"])
+		var u_dir: Vector2 = shape_info["u_dir"]
+		var v_dir: Vector2 = shape_info["v_dir"]
+		var center_xz: Vector2 = shape_info["center_xz"]
+		var entity_radius := maxf(footprint.x, footprint.y)
+
+		# Water-entry splash detection (dynamic collision-shaped Particular crown + Wakes ring)
+		if not _entity_last_pos.has(id):
+			_entity_last_pos[id] = pos
+			var fall_h := maxf(0.0, float(_entity_air_y.get(id, pos.y)) - pos.y)
+			_entity_air_y.erase(id)
+			var vel3 := Vector3.ZERO
+			if node is CharacterBody3D:
+				vel3 = (node as CharacterBody3D).velocity
+			elif node is RigidBody3D:
+				vel3 = (node as RigidBody3D).linear_velocity
+			var impact_vy := maxf(0.0, -vel3.y)
+			var mass_factor := clampf(pow(mass_val / 65.0, 0.25), 0.65, 1.85)
+			var energy := clampf((0.50 + fall_h * 0.35 + impact_vy * 0.22) * mass_factor, 0.45, 3.0)
+			# Project horizontal velocity directly onto splash-local (u_dir, v_dir)
+			var vel_xz := Vector2(vel3.x, vel3.z)
+			var entry_lean := Vector2(vel_xz.dot(u_dir), vel_xz.dot(v_dir)) * 0.14
+			if entry_lean.length() > 1.0:
+				entry_lean = entry_lean.normalized()
+			var entry_pos := Vector3(center_xz.x, surface_y, center_xz.y)
+			_inject_wake_ring(entry_pos, entity_radius * (1.1 + energy * 0.28), clampf(0.22 * energy, 0.16, 0.48))
+			spawn_splash(entry_pos, energy, entity_radius, {
+				"footprint": footprint,
+				"squareness": squareness,
+				"yaw": yaw,
+				"entry_lean": entry_lean,
+				"depth": water_depth,
+				"mass_factor": mass_factor,
+			})
+			continue
+
+		var prev_pos: Vector3 = _entity_last_pos[id]
 		_entity_last_pos[id] = pos
-		var moved := pos.distance_to(prev_pos)
-		var radius := 1.2 if node.is_in_group("sublevels") else 0.65
-		if moved > 0.025:
-			_inject_wake_brush(pos, radius, clampf(moved * 1.4, 0.14, 0.45))
+		_entity_air_y.erase(id)
+		var horiz := Vector2(pos.x - prev_pos.x, pos.z - prev_pos.z)
+		var moved := horiz.length()
+		if moved > 0.02:
+			# Line-swept Kelvin V-wake trail sized to the entity's actual width
+			var wake_strength := clampf(0.14 + moved * 1.65, 0.14, 0.46)
+			_inject_wake_segment(prev_pos, pos, clampf(entity_radius * 0.9, 0.25, 2.2), wake_strength)
+			if moved > 0.22 and randf() < 0.35:
+				_spawn_droplet_burst(Vector3(pos.x, surface_y, pos.z), 0.35)
 		elif node is CharacterBody3D and float(sample.get("submerged", 0.0)) > 0.3:
-			# Gentle treading-water ring when floating/swimming in place
-			if randf() < 0.25:
-				_inject_wake_brush(pos, 0.5, 0.10)
+			if randf() < 0.22:
+				_inject_wake_ring(Vector3(pos.x, surface_y, pos.z), clampf(entity_radius * 0.9, 0.3, 1.2), 0.12)
 
 
 func _collect_water_bodies() -> Array:
@@ -1067,6 +1758,43 @@ func _collect_water_bodies() -> Array:
 	return out
 
 
+func _inject_wake_segment(a: Vector3, b: Vector3, radius: float, strength: float) -> void:
+	var dist := Vector2(b.x - a.x, b.z - a.z).length()
+	var steps := clampi(int(ceil(dist / maxf(WAKE_CELL_SIZE * 1.5, 0.1))), 1, 8)
+	var per_step := strength / sqrt(float(steps))
+	for i in range(1, steps + 1):
+		var t := float(i) / float(steps)
+		_inject_wake_brush(a.lerp(b, t), radius, per_step)
+
+
+func _inject_wake_ring(world_pos: Vector3, radius: float, strength: float) -> void:
+	# Crisp center depression + outer crest ring (classic Wakes splash signature)
+	_inject_wake_brush(world_pos, radius * 0.55, strength)
+	var fx := (world_pos.x - _wake_origin.x) / WAKE_CELL_SIZE - 0.5
+	var fz := (world_pos.z - _wake_origin.y) / WAKE_CELL_SIZE - 0.5
+	var outer_r := radius * 1.15
+	var sr := outer_r / WAKE_CELL_SIZE
+	var x0 := maxi(1, int(floor(fx - sr)))
+	var x1 := mini(WAKE_GRID_SIZE - 2, int(ceil(fx + sr)))
+	var z0 := maxi(1, int(floor(fz - sr)))
+	var z1 := mini(WAKE_GRID_SIZE - 2, int(ceil(fz + sr)))
+	var inner_r := radius * 0.60
+	for iz in range(z0, z1 + 1):
+		var dz := (float(iz) - fz) * WAKE_CELL_SIZE
+		var row := iz * WAKE_GRID_SIZE
+		for ix in range(x0, x1 + 1):
+			var idx := row + ix
+			if _wake_solid[idx] != 0:
+				continue
+			var dx := (float(ix) - fx) * WAKE_CELL_SIZE
+			var d := sqrt(dx * dx + dz * dz)
+			if d < inner_r or d > outer_r:
+				continue
+			var ring_t := 1.0 - absf((d - (inner_r + outer_r) * 0.5) / maxf((outer_r - inner_r) * 0.5, 0.01))
+			_wave_curr[idx] = clampf(_wave_curr[idx] + strength * 0.65 * ring_t, -0.5, 0.5)
+			_wave_active = true
+
+
 func _inject_wake_brush(world_pos: Vector3, radius: float, strength: float) -> void:
 	var fx := (world_pos.x - _wake_origin.x) / WAKE_CELL_SIZE - 0.5
 	var fz := (world_pos.z - _wake_origin.y) / WAKE_CELL_SIZE - 0.5
@@ -1081,14 +1809,16 @@ func _inject_wake_brush(world_pos: Vector3, radius: float, strength: float) -> v
 		var dz := (float(iz) - fz) * WAKE_CELL_SIZE
 		var row := iz * WAKE_GRID_SIZE
 		for ix in range(x0, x1 + 1):
+			var idx := row + ix
+			if _wake_solid[idx] != 0:
+				continue
 			var dx := (float(ix) - fx) * WAKE_CELL_SIZE
 			var d_sq := dx * dx + dz * dz
 			if d_sq > r_sq:
 				continue
 			var falloff := 1.0 - d_sq / maxf(r_sq, 0.0001)
-			var idx := row + ix
 			_wave_curr[idx] = clampf(_wave_curr[idx] - strength * falloff, -0.5, 0.5)
-			_wave_prev[idx] = clampf(_wave_prev[idx] - strength * falloff, -0.5, 0.5)
+			_wave_prev[idx] = clampf(_wave_prev[idx] - strength * 0.5 * falloff, -0.5, 0.5)
 			_wave_active = true
 
 
@@ -1097,13 +1827,17 @@ func _step_waves() -> void:
 		return
 	var w := WAKE_GRID_SIZE
 	var courant := wave_speed * WAVE_STEP_INTERVAL / WAKE_CELL_SIZE
-	var c2 := minf(courant * courant, 0.45)
+	var c2 := minf(courant * courant, 0.42)
 	var max_amp := 0.0
+	var solid := _wake_solid
 
 	for iz in range(1, w - 1):
 		var row := iz * w
 		for ix in range(1, w - 1):
 			var idx := row + ix
+			if solid[idx] != 0:
+				_wave_next[idx] = 0.0
+				continue
 			var lap := (
 				_wave_curr[idx - 1]
 				+ _wave_curr[idx + 1]
@@ -1148,6 +1882,63 @@ func _upload_wake_texture() -> void:
 # Helpers & Signals
 # ---------------------------------------------------------------------------
 
+func _level_height(lvl: int, covered_or_falling: bool) -> float:
+	if lvl <= 0:
+		return 0.0
+	if covered_or_falling:
+		return 1.0
+	if lvl >= LEVEL_SOURCE:
+		return SURFACE_HEIGHT
+	return float(lvl) * (SURFACE_HEIGHT / float(LEVEL_SOURCE))
+
+
+func _compute_flow_vector(wx: int, wy: int, wz: int, lvl: int) -> Vector2:
+	if lvl == LEVEL_SOURCE:
+		# Sources only push toward adjacent lower flowing cells
+		var fx := 0.0
+		var fz := 0.0
+		var ep := _get_level(wx + 1, wy, wz)
+		var en := _get_level(wx - 1, wy, wz)
+		var sp := _get_level(wx, wy, wz + 1)
+		var sn := _get_level(wx, wy, wz - 1)
+		if ep > 0 and ep < LEVEL_SOURCE:
+			fx += 1.0
+		if en > 0 and en < LEVEL_SOURCE:
+			fx -= 1.0
+		if sp > 0 and sp < LEVEL_SOURCE:
+			fz += 1.0
+		if sn > 0 and sn < LEVEL_SOURCE:
+			fz -= 1.0
+		return Vector2(fx, fz) * 0.6
+
+	var gx := 0.0
+	var gz := 0.0
+	var l_px := _get_level(wx + 1, wy, wz)
+	var l_nx := _get_level(wx - 1, wy, wz)
+	var l_pz := _get_level(wx, wy, wz + 1)
+	var l_nz := _get_level(wx, wy, wz - 1)
+	if l_px > 0:
+		gx += float(lvl - l_px)
+	elif not _is_solid_cell(Vector3i(wx + 1, wy, wz)):
+		gx += float(lvl) * 0.5
+	if l_nx > 0:
+		gx -= float(lvl - l_nx)
+	elif not _is_solid_cell(Vector3i(wx - 1, wy, wz)):
+		gx -= float(lvl) * 0.5
+	if l_pz > 0:
+		gz += float(lvl - l_pz)
+	elif not _is_solid_cell(Vector3i(wx, wy, wz + 1)):
+		gz += float(lvl) * 0.5
+	if l_nz > 0:
+		gz -= float(lvl - l_nz)
+	elif not _is_solid_cell(Vector3i(wx, wy, wz - 1)):
+		gz -= float(lvl) * 0.5
+	var v := Vector2(gx, gz)
+	if v.length_squared() > 0.001:
+		return v.normalized() * 1.4
+	return Vector2.ZERO
+
+
 func _world_to_cell(world_pos: Vector3) -> Vector3i:
 	return Vector3i(
 		int(floor(world_pos.x / cell_size)),
@@ -1158,38 +1949,93 @@ func _world_to_cell(world_pos: Vector3) -> Vector3i:
 
 func _cell_to_chunk(cell: Vector3i) -> Vector3i:
 	return Vector3i(
-		int(floor(float(cell.x) / float(CHUNK_SIZE))),
-		int(floor(float(cell.y) / float(CHUNK_SIZE))),
-		int(floor(float(cell.z) / float(CHUNK_SIZE)))
+		cell.x >> 4,
+		cell.y >> 4,
+		cell.z >> 4
 	)
 
 
 func _local_index(cell: Vector3i) -> int:
-	var lx := cell.x & CHUNK_MASK
-	var ly := cell.y & CHUNK_MASK
-	var lz := cell.z & CHUNK_MASK
-	return (ly << 8) | (lz << 4) | lx
+	return ((cell.y & CHUNK_MASK) << 8) | ((cell.z & CHUNK_MASK) << 4) | (cell.x & CHUNK_MASK)
 
 
 func _is_solid_cell(cell: Vector3i) -> bool:
 	if _grid == null or not is_instance_valid(_grid):
 		return false
-	if is_equal_approx(cell_size, 1.0):
-		return _grid.has_block(cell)
 	var center := Vector3(
 		(float(cell.x) + 0.5) * cell_size,
 		(float(cell.y) + 0.5) * cell_size,
 		(float(cell.z) + 0.5) * cell_size
 	)
-	return _grid.has_block(_grid.world_to_cell(center))
+	var world_solid: bool = (
+		bool(_grid.has_block(cell))
+		if is_equal_approx(cell_size, 1.0)
+		else bool(_grid.has_block(_grid.world_to_cell(center)))
+	)
+	if world_solid:
+		return true
+	if SubLevel.live_count > 0 and is_inside_tree():
+		return VoxelCellHost.is_world_point_in_sublevel(get_tree(), center)
+	return false
 
 
-func _sample_fill(wx: int, wy: int, wz: int) -> float:
-	var c := Vector3i(wx, wy, wz)
-	var chunk := _get_chunk(_cell_to_chunk(c))
+func _get_state(wx: int, wy: int, wz: int) -> int:
+	var ck := Vector3i(wx >> 4, wy >> 4, wz >> 4)
+	var chunk: FluidChunk = _chunks.get(ck)
 	if chunk == null:
-		return 0.0
-	return chunk.fill[_local_index(c)]
+		return 0
+	return chunk.state[((wy & CHUNK_MASK) << 8) | ((wz & CHUNK_MASK) << 4) | (wx & CHUNK_MASK)]
+
+
+func _get_level(wx: int, wy: int, wz: int) -> int:
+	return _get_state(wx, wy, wz) & LEVEL_MASK
+
+
+func _set_state(wx: int, wy: int, wz: int, new_state: int, schedule: bool) -> bool:
+	var ck := Vector3i(wx >> 4, wy >> 4, wz >> 4)
+	var chunk: FluidChunk = _chunks.get(ck)
+	if chunk == null:
+		if new_state == 0:
+			return false
+		chunk = FluidChunk.new(ck)
+		_chunks[ck] = chunk
+
+	var lx := wx & CHUNK_MASK
+	var ly := wy & CHUNK_MASK
+	var lz := wz & CHUNK_MASK
+	var idx := (ly << 8) | (lz << 4) | lx
+	var old_state := chunk.state[idx]
+	if old_state == new_state:
+		return false
+
+	chunk.state[idx] = new_state
+	if old_state == 0 and new_state != 0:
+		chunk.wet_count += 1
+		if ly < chunk.min_ly:
+			chunk.min_ly = ly
+		if ly > chunk.max_ly:
+			chunk.max_ly = ly
+	elif old_state != 0 and new_state == 0:
+		chunk.wet_count = maxi(0, chunk.wet_count - 1)
+
+	_queue_mesh_rebuild(ck)
+	# Also rebuild adjacent chunk meshes when editing a chunk boundary cell
+	if lx == 0:
+		_queue_mesh_rebuild(ck + Vector3i(-1, 0, 0))
+	elif lx == CHUNK_MASK:
+		_queue_mesh_rebuild(ck + Vector3i(1, 0, 0))
+	if lz == 0:
+		_queue_mesh_rebuild(ck + Vector3i(0, 0, -1))
+	elif lz == CHUNK_MASK:
+		_queue_mesh_rebuild(ck + Vector3i(0, 0, 1))
+	if ly == 0:
+		_queue_mesh_rebuild(ck + Vector3i(0, -1, 0))
+	elif ly == CHUNK_MASK:
+		_queue_mesh_rebuild(ck + Vector3i(0, 1, 0))
+
+	if schedule:
+		_schedule_with_neighbors(Vector3i(wx, wy, wz))
+	return true
 
 
 func _corner_surface_y(wx: int, wy: int, wz: int, cx: int, cz: int) -> float:
@@ -1199,48 +2045,17 @@ func _corner_surface_y(wx: int, wy: int, wz: int, cx: int, cz: int) -> float:
 		for dx: int in [-1, 0]:
 			var sx: int = wx + cx + dx
 			var sz: int = wz + cz + dz
-			var sf := _sample_fill(sx, wy, sz)
-			if sf > EPSILON:
-				sum += float(wy) + sf
+			var st := _get_state(sx, wy, sz)
+			var sl := st & LEVEL_MASK
+			if sl > 0:
+				var above_l := _get_level(sx, wy + 1, sz)
+				if above_l > 0 or (st & FLAG_FALLING) != 0:
+					return float(wy + 1)
+				sum += float(wy) + _level_height(sl, false)
 				count += 1
 	if count == 0:
 		return float(wy)
 	return sum / float(count)
-
-
-func _get_chunk(chunk_key: Vector3i) -> FluidChunk:
-	return _chunks.get(chunk_key)
-
-
-func _get_or_create_chunk(chunk_key: Vector3i) -> FluidChunk:
-	var chunk: FluidChunk = _chunks.get(chunk_key)
-	if chunk == null:
-		chunk = FluidChunk.new(chunk_key)
-		_chunks[chunk_key] = chunk
-	return chunk
-
-
-func _mark_chunk_dirty(chunk: FluidChunk) -> void:
-	var was_sleeping := not _active_chunks.has(chunk.key)
-	chunk.quiet_time = 0.0
-	_active_chunks[chunk.key] = true
-	if not chunk.dirty_mesh:
-		chunk.dirty_mesh = true
-		_dirty_chunks.append(chunk.key)
-	if was_sleeping:
-		for d: Vector3i in [
-			Vector3i(1, 0, 0), Vector3i(-1, 0, 0),
-			Vector3i(0, 1, 0), Vector3i(0, -1, 0),
-			Vector3i(0, 0, 1), Vector3i(0, 0, -1),
-		]:
-			_wake_chunk_key(chunk.key + d)
-
-
-func _wake_chunk_key(chunk_key: Vector3i) -> void:
-	var c: FluidChunk = _chunks.get(chunk_key)
-	if c != null and not _active_chunks.has(chunk_key):
-		c.quiet_time = 0.0
-		_active_chunks[chunk_key] = true
 
 
 func _queue_mesh_rebuild(chunk_key: Vector3i) -> void:
@@ -1250,45 +2065,29 @@ func _queue_mesh_rebuild(chunk_key: Vector3i) -> void:
 		_dirty_chunks.append(chunk_key)
 
 
-func _ensure_solid_cache(chunk: FluidChunk) -> void:
-	if chunk.solid_valid:
-		return
-	var base := chunk.key * CHUNK_SIZE
-	for ly in CHUNK_SIZE:
-		var wy := base.y + ly
-		for lz in CHUNK_SIZE:
-			var wz := base.z + lz
-			for lx in CHUNK_SIZE:
-				var idx := (ly << 8) | (lz << 4) | lx
-				chunk.solid_cache[idx] = 1 if _is_solid_cell(Vector3i(base.x + lx, wy, wz)) else 0
-	chunk.solid_valid = true
-
-
-func _is_solid_fast(chunk: FluidChunk, lx: int, ly: int, lz: int, wx: int, wy: int, wz: int) -> bool:
-	if lx >= 0 and lx < CHUNK_SIZE and ly >= 0 and ly < CHUNK_SIZE and lz >= 0 and lz < CHUNK_SIZE:
-		return chunk.solid_cache[(ly << 8) | (lz << 4) | lx] != 0
-	return _is_solid_cell(Vector3i(wx, wy, wz))
-
-
-func _expand_chunk_y(chunk: FluidChunk, ly: int) -> void:
-	if ly < chunk.min_ly:
-		chunk.min_ly = ly
-	if ly > chunk.max_ly:
-		chunk.max_ly = ly
-
-
 func _on_block_changed(cell: Vector3i, _item: int = -1, _orientation: int = 0) -> void:
-	var world_pos := Vector3(float(cell.x) + 0.5, float(cell.y) + 0.5, float(cell.z) + 0.5)
-	var fluid_cell := _world_to_cell(world_pos)
-	var chunk_key := _cell_to_chunk(fluid_cell)
-	for dy in range(-1, 3):
-		for dz in range(-1, 2):
-			for dx in range(-1, 2):
-				var nk := chunk_key + Vector3i(dx, dy, dz)
-				var chunk: FluidChunk = _chunks.get(nk)
-				if chunk != null:
-					chunk.solid_valid = false
-					_mark_chunk_dirty(chunk)
+	var fluid_cell: Vector3i
+	if is_equal_approx(cell_size, 1.0):
+		fluid_cell = cell
+	else:
+		var world_pos := Vector3(float(cell.x) + 0.5, float(cell.y) + 0.5, float(cell.z) + 0.5)
+		fluid_cell = _world_to_cell(world_pos)
+
+	# If a solid block was placed inside water, clear that water cell
+	if _is_solid_cell(fluid_cell) and _get_level(fluid_cell.x, fluid_cell.y, fluid_cell.z) > 0:
+		_set_state(fluid_cell.x, fluid_cell.y, fluid_cell.z, LEVEL_EMPTY, true)
+	else:
+		# Schedule only the edited cell and its 6 direct neighbors (0 chunk-wide rescans!)
+		_schedule_with_neighbors(fluid_cell)
+		# Rebuild mesh of any touched chunk that contains water (for shoreline foam / exposed sides)
+		var ck := _cell_to_chunk(fluid_cell)
+		_queue_mesh_rebuild(ck)
+		for d: Vector3i in NEIGHBOR_6:
+			var nck := _cell_to_chunk(fluid_cell + d)
+			if nck != ck:
+				_queue_mesh_rebuild(nck)
+	if _wake_initialized and fluid_cell.y == _wake_solid_y:
+		_refresh_wake_solids(_wake_solid_y)
 
 
 func _inject_ambient_ripple() -> void:
@@ -1351,6 +2150,31 @@ func _init_underwater_overlay() -> void:
 	_underwater_layer.add_child(_underwater_rect)
 	add_child(_underwater_layer)
 
+	var c_shader := ResourceLoader.load(UNDERWATER_CAUSTICS_SHADER_PATH) as Shader
+	if c_shader != null:
+		_caustics_material = ShaderMaterial.new()
+		_caustics_material.shader = c_shader
+		var q := QuadMesh.new()
+		q.size = Vector2(2.0, 2.0)
+		q.flip_faces = true
+		_caustics_quad = MeshInstance3D.new()
+		_caustics_quad.name = "UnderwaterCausticsQuad"
+		_caustics_quad.mesh = q
+		_caustics_quad.material_override = _caustics_material
+		_caustics_quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_caustics_quad.extra_cull_margin = 16384.0
+		_caustics_quad.visible = false
+		add_child(_caustics_quad)
+
+
+func _hide_underwater_fx() -> void:
+	if _underwater_rect != null:
+		_underwater_rect.visible = false
+	if _underwater_material != null:
+		_underwater_material.set_shader_parameter("water_active", false)
+	if _caustics_quad != null and is_instance_valid(_caustics_quad):
+		_caustics_quad.visible = false
+
 
 func _update_underwater_overlay() -> void:
 	if _underwater_material == null or _underwater_rect == null:
@@ -1358,20 +2182,18 @@ func _update_underwater_overlay() -> void:
 	var vp := get_viewport()
 	var cam := vp.get_camera_3d() if vp != null else null
 	if cam == null:
-		_underwater_rect.visible = false
+		_hide_underwater_fx()
 		return
 	var cam_pos := cam.global_position
 	var sample := sample_water(cam_pos)
 	if sample.is_empty():
 		sample = sample_water(cam_pos - Vector3.UP * 0.4)
 	if sample.is_empty():
-		_underwater_rect.visible = false
-		_underwater_material.set_shader_parameter("water_active", false)
+		_hide_underwater_fx()
 		return
 	var surface_y := float(sample.get("surface_y", cam_pos.y))
 	if cam_pos.y > surface_y + 0.35:
-		_underwater_rect.visible = false
-		_underwater_material.set_shader_parameter("water_active", false)
+		_hide_underwater_fx()
 		return
 	var vp_size := vp.get_visible_rect().size
 	var aspect := vp_size.x / maxf(vp_size.y, 1.0)
@@ -1379,6 +2201,10 @@ func _update_underwater_overlay() -> void:
 	_underwater_rect.visible = true
 	_underwater_material.set_shader_parameter("water_active", true)
 	_underwater_material.set_shader_parameter("water_surface_y", surface_y)
+	if _caustics_quad != null and is_instance_valid(_caustics_quad) and _caustics_material != null:
+		_caustics_quad.global_position = cam_pos
+		_caustics_quad.visible = true
+		_caustics_material.set_shader_parameter("water_surface_y", surface_y)
 	_underwater_material.set_shader_parameter("cam_pos", cam_pos)
 	_underwater_material.set_shader_parameter("cam_right", basis.x)
 	_underwater_material.set_shader_parameter("cam_up", basis.y)
@@ -1389,21 +2215,420 @@ func _update_underwater_overlay() -> void:
 
 
 func _create_splash_pool() -> void:
+	var splash_tex := ResourceLoader.load(SPLASH_TEXTURE_PATH) as Texture2D
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	mat.alpha_scissor_threshold = 0.25
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	mat.vertex_color_use_as_albedo = true
+	if splash_tex != null:
+		mat.albedo_texture = splash_tex
+	mat.albedo_color = Color(0.84, 0.96, 1.0, 1.0)
+
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.16, 0.16)
+	quad.material = mat
+
 	for i in SPLASH_POOL_SIZE:
 		var p := CPUParticles3D.new()
 		p.name = "Splash_%d" % i
 		p.one_shot = true
-		p.explosiveness = 0.9
-		p.lifetime = 0.45
-		p.amount = 10
+		p.explosiveness = 0.92
+		p.lifetime = 0.50
+		p.amount = 12
 		p.direction = Vector3.UP
-		p.spread = 45.0
+		p.spread = 48.0
 		p.initial_velocity_min = 2.0
-		p.initial_velocity_max = 4.5
-		p.gravity = Vector3(0.0, -12.0, 0.0)
+		p.initial_velocity_max = 4.6
+		p.gravity = Vector3(0.0, -13.0, 0.0)
+		p.scale_amount_min = 0.65
+		p.scale_amount_max = 1.35
 		p.emitting = false
-		var quad := BoxMesh.new()
-		quad.size = Vector3(0.08, 0.08, 0.08)
 		p.mesh = quad
 		add_child(p)
 		_splash_pool.append(p)
+
+
+func _spawn_droplet_burst(world_pos: Vector3, strength: float = 0.5) -> void:
+	if _splash_pool.is_empty():
+		return
+	var particles: CPUParticles3D = _splash_pool[_splash_cursor]
+	_splash_cursor = (_splash_cursor + 1) % _splash_pool.size()
+	particles.global_position = world_pos + Vector3.UP * 0.05
+	particles.amount = clampi(int(3.0 + strength * 6.0), 3, 10)
+	particles.initial_velocity_min = 1.1
+	particles.initial_velocity_max = 2.4
+	particles.restart()
+	particles.emitting = true
+
+
+# ---------------------------------------------------------------------------
+# Particular-Style Procedural Semi-3D Splash Crown Pool (Shape & Physics Driven)
+# ---------------------------------------------------------------------------
+
+func _get_cached_body_shapes(node: Node3D) -> Array:
+	var id: int = node.get_instance_id()
+	if _entity_shape_cache.has(id):
+		return _entity_shape_cache[id]
+
+	var entries: Array = []
+	for child in node.find_children("*", "CollisionShape3D", true, false):
+		var cs := child as CollisionShape3D
+		if cs == null or cs.disabled or cs.shape == null:
+			continue
+		var shape := cs.shape
+		var half_size := Vector3(0.35, 0.35, 0.35)
+		var sq := 0.0
+		if shape is BoxShape3D:
+			half_size = (shape as BoxShape3D).size * 0.5
+			sq = 1.0
+		elif shape is SphereShape3D:
+			var r: float = (shape as SphereShape3D).radius
+			half_size = Vector3(r, r, r)
+			sq = 0.0
+		elif shape is CapsuleShape3D:
+			var cap := shape as CapsuleShape3D
+			half_size = Vector3(cap.radius, cap.height * 0.5, cap.radius)
+			sq = 0.0
+		elif shape is CylinderShape3D:
+			var cyl := shape as CylinderShape3D
+			half_size = Vector3(cyl.radius, cyl.height * 0.5, cyl.radius)
+			sq = 0.0
+		else:
+			var dbg := shape.get_debug_mesh()
+			if dbg != null:
+				half_size = (dbg.get_aabb().size * 0.5).max(Vector3(0.2, 0.2, 0.2))
+				sq = 0.5
+		entries.append({
+			"node": cs,
+			"half_size": half_size,
+			"squareness": sq,
+		})
+	_entity_shape_cache[id] = entries
+	return entries
+
+
+func _inspect_body_footprint(node: Node3D) -> Dictionary:
+	var entries := _get_cached_body_shapes(node)
+	var pos := node.global_position
+	var mass_val := 65.0
+	if node is RigidBody3D:
+		mass_val = maxf((node as RigidBody3D).mass, 1.0)
+	elif node.is_in_group("sublevels"):
+		mass_val = 280.0
+
+	# Collect world-space projected half-axes from all valid CollisionShape3D children
+	var valid_shapes: Array = []
+	var best_axis := Vector2(1.0, 0.0)
+	var best_axis_len_sq := 0.0
+	var sq_accum := 0.0
+	var sq_weight := 0.0
+
+	for entry: Dictionary in entries:
+		var cs_var: Variant = entry["node"]
+		if not is_instance_valid(cs_var):
+			continue
+		var cs := cs_var as CollisionShape3D
+		if cs == null or cs.disabled:
+			continue
+		var hs: Vector3 = entry["half_size"]
+		var sq: float = float(entry["squareness"])
+		var gb: Basis = cs.global_basis
+		var ax := Vector2(gb.x.x * hs.x, gb.x.z * hs.x)
+		var ay := Vector2(gb.y.x * hs.y, gb.y.z * hs.y)
+		var az := Vector2(gb.z.x * hs.z, gb.z.z * hs.z)
+
+		# Pick the longest projected horizontal axis so non-square boxes align cleanly
+		# even when child CollisionShape3D is rotated or the body tumbles in 3D.
+		for a: Vector2 in [ax, ay, az]:
+			var lsq := a.length_squared()
+			if lsq > best_axis_len_sq:
+				best_axis_len_sq = lsq
+				best_axis = a
+
+		var area := maxf(ax.length() * az.length() + ax.length() * ay.length() + ay.length() * az.length(), 0.01)
+		sq_accum += sq * area
+		sq_weight += area
+		var c_pos := cs.global_position
+		valid_shapes.append({
+			"center": Vector2(c_pos.x, c_pos.z),
+			"ax": ax,
+			"ay": ay,
+			"az": az,
+		})
+
+	if valid_shapes.is_empty():
+		var fb_fp := Vector2(1.25, 1.25) if node.is_in_group("sublevels") else Vector2(0.42, 0.42)
+		var fb_sq := 1.0 if node.is_in_group("sublevels") else 0.0
+		var fb_x := Vector2(node.global_basis.x.x, node.global_basis.x.z)
+		var u_fb := fb_x.normalized() if fb_x.length_squared() > 0.0001 else Vector2(1.0, 0.0)
+		var v_fb := Vector2(-u_fb.y, u_fb.x)
+		return {
+			"footprint": fb_fp,
+			"squareness": fb_sq,
+			"mass": mass_val,
+			"yaw": atan2(-u_fb.y, u_fb.x),
+			"u_dir": u_fb,
+			"v_dir": v_fb,
+			"center_xz": Vector2(pos.x, pos.z),
+		}
+
+	var u_dir := best_axis.normalized() if best_axis_len_sq > 0.0001 else Vector2(1.0, 0.0)
+	var v_dir := Vector2(-u_dir.y, u_dir.x) # Exact Godot local +Z for yaw = atan2(-u_dir.y, u_dir.x)
+	var yaw := atan2(-u_dir.y, u_dir.x)
+
+	# Project all shapes onto the oriented (u_dir, v_dir) frame in XZ
+	var min_u := INF
+	var max_u := -INF
+	var min_v := INF
+	var max_v := -INF
+	for s: Dictionary in valid_shapes:
+		var c2: Vector2 = s["center"]
+		var ax: Vector2 = s["ax"]
+		var ay: Vector2 = s["ay"]
+		var az: Vector2 = s["az"]
+		var cu := c2.dot(u_dir)
+		var cv := c2.dot(v_dir)
+		var eu := absf(ax.dot(u_dir)) + absf(ay.dot(u_dir)) + absf(az.dot(u_dir))
+		var ev := absf(ax.dot(v_dir)) + absf(ay.dot(v_dir)) + absf(az.dot(v_dir))
+		min_u = minf(min_u, cu - eu)
+		max_u = maxf(max_u, cu + eu)
+		min_v = minf(min_v, cv - ev)
+		max_v = maxf(max_v, cv + ev)
+
+	var center_u := (min_u + max_u) * 0.5
+	var center_v := (min_v + max_v) * 0.5
+	var center_xz := u_dir * center_u + v_dir * center_v
+	var footprint := Vector2(
+		clampf((max_u - min_u) * 0.5, 0.16, 4.5),
+		clampf((max_v - min_v) * 0.5, 0.16, 4.5)
+	)
+	var squareness := clampf(sq_accum / maxf(sq_weight, 0.001), 0.0, 1.0)
+
+	return {
+		"footprint": footprint,
+		"squareness": squareness,
+		"mass": mass_val,
+		"yaw": yaw,
+		"u_dir": u_dir,
+		"v_dir": v_dir,
+		"center_xz": center_xz,
+	}
+
+
+func _build_splash_3d_mesh() -> ArrayMesh:
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var uv2s := PackedVector2Array()
+	var indices := PackedInt32Array()
+
+	# Unit 16-segment rings morphed dynamically in vertex shader by footprint + squareness:
+	#   UV2.x = 0.0 : Stage 1 outer flared splash crown
+	#   UV2.x = 0.5 : Stage 2 delayed central rebound plume (Worthington jet)
+	var segs := 16
+	for pid: float in [0.0, 0.5]:
+		var base_v := verts.size()
+		for i in range(segs + 1):
+			var u := float(i) / float(segs)
+			var ang := u * TAU
+			var ca := cos(ang)
+			var sa := sin(ang)
+			var nrm := Vector3(ca, 0.25, sa).normalized()
+			verts.append(Vector3(ca, 0.0, sa))
+			normals.append(nrm)
+			uvs.append(Vector2(u, 0.0))
+			uv2s.append(Vector2(pid, 0.0))
+
+			verts.append(Vector3(ca, 1.0, sa))
+			normals.append(nrm)
+			uvs.append(Vector2(u, 1.0))
+			uv2s.append(Vector2(pid, 0.0))
+		for i in segs:
+			var v0 := base_v + i * 2
+			indices.append_array([
+				v0, v0 + 2, v0 + 3,
+				v0, v0 + 3, v0 + 1,
+			])
+
+	# Unit flat surface expanding pixel-ripple quad (UV2.x = 1.0)
+	var fb := verts.size()
+	verts.append(Vector3(-1.0, 0.0, -1.0))
+	verts.append(Vector3(1.0, 0.0, -1.0))
+	verts.append(Vector3(1.0, 0.0, 1.0))
+	verts.append(Vector3(-1.0, 0.0, 1.0))
+	uvs.append(Vector2(0.0, 0.0))
+	uvs.append(Vector2(1.0, 0.0))
+	uvs.append(Vector2(1.0, 1.0))
+	uvs.append(Vector2(0.0, 1.0))
+	for _i in 4:
+		normals.append(Vector3.UP)
+		uv2s.append(Vector2(1.0, 0.0))
+	indices.append_array([fb, fb + 1, fb + 2, fb, fb + 2, fb + 3])
+
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_TEX_UV2] = uv2s
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+
+func _create_splash_3d_pool() -> void:
+	var shader := ResourceLoader.load(SPLASH_3D_SHADER_PATH) as Shader
+	if shader == null:
+		return
+	_splash_3d_mesh = _build_splash_3d_mesh()
+	for i in SPLASH_3D_POOL_SIZE:
+		var mi := MeshInstance3D.new()
+		mi.name = "Splash3D_%d" % i
+		mi.mesh = _splash_3d_mesh
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var mat := ShaderMaterial.new()
+		mat.shader = shader
+		mi.material_override = mat
+		mi.visible = false
+		add_child(mi)
+		_splash_3d_pool.append({
+			"node": mi,
+			"mat": mat,
+			"active": false,
+			"age": 0.0,
+			"duration": 0.45,
+		})
+
+
+func _spawn_splash_3d(
+	world_pos: Vector3,
+	strength: float,
+	footprint: Vector2,
+	squareness: float,
+	yaw: float,
+	entry_lean: Vector2,
+	water_depth: float,
+	mass_factor: float
+) -> void:
+	if _splash_3d_pool.is_empty():
+		return
+	var slot: Dictionary = _splash_3d_pool[_splash_3d_cursor]
+	_splash_3d_cursor = (_splash_3d_cursor + 1) % _splash_3d_pool.size()
+	var mi: MeshInstance3D = slot["node"]
+	var mat: ShaderMaterial = slot["mat"]
+
+	var fp := Vector2(clampf(footprint.x, 0.16, 4.5), clampf(footprint.y, 0.16, 4.5))
+	var size_avg := (fp.x + fp.y) * 0.5
+	var depth_fac := clampf((water_depth - 0.12) / 0.78, 0.0, 1.0)
+	var crown_h := clampf((0.42 + strength * 0.46) * clampf(0.75 + size_avg * 0.35, 0.7, 2.0), 0.35, 2.8)
+	var jet_h := clampf((0.55 + strength * 0.68) * mass_factor, 0.45, 3.6)
+
+	mi.global_position = world_pos
+	mi.rotation = Vector3(0.0, yaw, 0.0)
+	mi.scale = Vector3.ONE
+	mi.visible = true
+
+	mat.set_shader_parameter("progress", 0.0)
+	mat.set_shader_parameter("seed", randf() * 100.0)
+	mat.set_shader_parameter("footprint", fp)
+	mat.set_shader_parameter("squareness", clampf(squareness, 0.0, 1.0))
+	mat.set_shader_parameter("crown_height", crown_h)
+	mat.set_shader_parameter("jet_height", jet_h)
+	mat.set_shader_parameter("entry_lean", entry_lean)
+	mat.set_shader_parameter("depth_factor", depth_fac)
+
+	slot["active"] = true
+	slot["age"] = 0.0
+	slot["duration"] = clampf(0.38 + strength * 0.14 + size_avg * 0.08, 0.36, 0.85)
+
+
+func _update_splash_3d(delta: float) -> void:
+	for slot: Dictionary in _splash_3d_pool:
+		if not bool(slot["active"]):
+			continue
+		var age := float(slot["age"]) + delta
+		var dur := float(slot["duration"])
+		if age >= dur:
+			slot["active"] = false
+			(slot["node"] as MeshInstance3D).visible = false
+		else:
+			slot["age"] = age
+			(slot["mat"] as ShaderMaterial).set_shader_parameter("progress", age / dur)
+
+
+# ---------------------------------------------------------------------------
+# Particular-Style Waterfall Mist & Spray Pool (smoke_small.png)
+# ---------------------------------------------------------------------------
+
+func _create_mist_pool() -> void:
+	var mist_tex := ResourceLoader.load(MIST_TEXTURE_PATH) as Texture2D
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	mat.vertex_color_use_as_albedo = true
+	if mist_tex != null:
+		mat.albedo_texture = mist_tex
+	mat.albedo_color = Color(0.86, 0.95, 1.0, 0.42)
+
+	var quad := QuadMesh.new()
+	# Lock particle texels to exact 1/16 m block texel size
+	var tex_size := Vector2(mist_tex.get_size()) if mist_tex != null else Vector2(16.0, 16.0)
+	quad.size = tex_size * (1.0 / 16.0)
+	quad.material = mat
+
+	for i in MIST_POOL_SIZE:
+		var p := CPUParticles3D.new()
+		p.name = "WaterfallMist_%d" % i
+		p.one_shot = true
+		p.explosiveness = 0.65
+		p.lifetime = 0.85
+		p.amount = 5
+		p.direction = Vector3.UP
+		p.spread = 65.0
+		p.initial_velocity_min = 0.45
+		p.initial_velocity_max = 1.25
+		p.gravity = Vector3(0.0, 0.35, 0.0)
+		p.scale_amount_min = 1.0
+		p.scale_amount_max = 1.0
+		p.emitting = false
+		p.mesh = quad
+		add_child(p)
+		_mist_pool.append(p)
+
+
+func _update_waterfall_cascades(delta: float) -> void:
+	_cascade_accum += delta
+	if _cascade_accum < 0.22:
+		return
+	_cascade_accum = 0.0
+
+	var focus := _get_camera_or_player_pos()
+	var max_dist_sq := 28.0 * 28.0
+	var emitted := 0
+	for chunk: FluidChunk in _chunks.values():
+		if chunk.cascade_points.is_empty():
+			continue
+		for pt: Vector3 in chunk.cascade_points:
+			if pt.distance_squared_to(focus) > max_dist_sq:
+				continue
+			if randf() > 0.45:
+				continue
+			if not _mist_pool.is_empty():
+				var m: CPUParticles3D = _mist_pool[_mist_cursor]
+				_mist_cursor = (_mist_cursor + 1) % _mist_pool.size()
+				m.global_position = pt + Vector3(randf_range(-0.25, 0.25), 0.1, randf_range(-0.25, 0.25))
+				m.restart()
+				m.emitting = true
+			if wakes_enabled:
+				_inject_wake_ring(pt, 0.48, 0.14)
+			if randf() < 0.4:
+				_spawn_droplet_burst(pt, 0.45)
+			emitted += 1
+			if emitted >= 4:
+				return

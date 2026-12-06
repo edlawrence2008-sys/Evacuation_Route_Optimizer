@@ -46,6 +46,8 @@ const PLACEABLE_FOLDERS := [
 ## each scene owns a UseComponent that BuildController drives while selected.
 const USEABLE_SCENE_PATHS := [
 	"res://scenes/useables/water_tool.tscn",
+	"res://scenes/useables/water_flattener.tscn",
+	"res://scenes/useables/water_flood_fill.tscn",
 	"res://scenes/useables/gas_tool.tscn",
 	"res://scenes/useables/route_paint_tool.tscn",
 	"res://scenes/useables/physics_gun.tscn",
@@ -57,6 +59,7 @@ const USEABLE_SCENE_PATHS := [
 	"res://scenes/useables/hanging_wire_tool.tscn",
 	"res://scenes/useables/rope_tool.tscn",
 	"res://scenes/useables/camera_tablet.tscn",
+	"res://scenes/useables/flashlight.tscn",
 ]
 
 ## Property-tab row labels -> canonical BlockMaterials keys.

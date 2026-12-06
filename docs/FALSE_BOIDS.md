@@ -20,7 +20,8 @@ False boids split the two jobs:
   parented to the moving leaders; the director creates **one leader per
   emitter, capped at 10**, and each leader has a modest attractor that gathers
   its flock. The emitters use `Boid.png`'s three animation frames, ring
-  emission, a constant swirl, turbulence, and 60 FPS simulation.
+  emission, per-particle swirl, curl turbulence, per-bird facing, and
+  speed-reactive flapping/gliding at 60 FPS.
 - **Flocks are isolated by group and particle layer.** Every emitter exposes a
   `flock_group`. Emitters sharing a group share one particle visibility layer,
   and their leaders' `GPUParticlesAttractor3D.cull_mask` points at that layer,
@@ -134,14 +135,14 @@ during the alert state. Flight also updates the node yaw correctly
 (`atan2(-vx, -vz)`), so switching away from billboarding later will not require
 another pass.
 
-The emitted GPU particle cloud cannot mirror per bird: its draw pass always
-billboards to the camera and Godot does not expose per-particle velocity to the
-draw shader. Instead each `FalseBoidEmitter` keeps a normal and a horizontally
-mirrored draw pass and switches between them every 0.2 s based on the director's
-average leader heading relative to the camera (with a 0.5 s hold to stop a
-circling flock flickering). During migration this makes the whole cloud face
-the travel direction; during local swarming it is a best-effort average. The
-promoted birds retain accurate per-bird facing.
+The emitted GPU particle cloud uses custom shaders
+(`shaders/false_boid_particles.gdshader` and `shaders/false_boid_draw.gdshader`)
+to pass per-bird heading (`CUSTOM.xy`), speed (`CUSTOM.z`), and wing-flap phase
+(`CUSTOM.w`) into `INSTANCE_CUSTOM`. Each particle billboard dots
+`INSTANCE_CUSTOM.xy` against `INV_VIEW_MATRIX[0].xz` in the draw shader to
+mirror `UV.x` individually per bird, drives speed-reactive flapping from
+`INSTANCE_CUSTOM.z`, and enforces a soft altitude `floor_y` without a
+player-following collision box.
 
 The promoted birds, leader sprite, and particle draw material remain **shaded**,
 so they pick up the world sun/ambient. The texture is a dark silhouette; under
@@ -291,13 +292,10 @@ no nav mesh or collision is required.
 
 - The **emitted particle cloud** is still a GPU particle system, not a
   per-particle CPU boid simulation. The true boid steering covers the leaders
-  and the promoted `FalseBoid` sprites. Particles get their motion from the
-  emitter material, turbulence, and the leader attractor.
-- Particle sprites cannot be mirrored per bird: the draw pass is a camera
-  billboard and the draw shader has no per-particle velocity. Emitters mirror
-  the **whole cloud** based on the flock's average heading, so the cloud reads
-  as directional in flight/migration, while the promoted birds have accurate
-  per-bird facing.
+  and the promoted `FalseBoid` sprites. Particles get their motion from
+  `shaders/false_boid_particles.gdshader` (emitter swirl, trig-curl turbulence,
+  soft `floor_y`, and `ATTRACTOR_FORCE` from the leader attractor) and
+  per-bird facing + speed-reactive flapping from `shaders/false_boid_draw.gdshader`.
 - The density sampler is an analytic model of the cloud (attractors + emitters);
   GPU particle positions themselves cannot be read back.
 - Migration picks the farthest **active/loaded chunk**. On a map whose loaded

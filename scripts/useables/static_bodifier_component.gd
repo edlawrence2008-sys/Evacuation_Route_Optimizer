@@ -35,7 +35,8 @@ func use(actor: Node, origin: Vector3, direction: Vector3) -> void:
 	if hit.is_empty():
 		return
 
-	var sublevel := _find_sublevel(hit.get("collider"))
+	var collider: Object = hit.get("collider")
+	var sublevel := VoxelCellHost.find_sublevel(collider as Node) if collider is Node else null
 	if sublevel == null:
 		return
 
@@ -55,12 +56,3 @@ func use(actor: Node, origin: Vector3, direction: Vector3) -> void:
 	var converted: int = int(manager.call("staticify", sublevel))
 	if converted > 0:
 		print("Static Bodifier: converted %d cell(s) to world blocks." % converted)
-
-
-func _find_sublevel(node: Variant) -> SubLevel:
-	var current := node as Node
-	while current != null:
-		if current is SubLevel:
-			return current as SubLevel
-		current = current.get_parent()
-	return null

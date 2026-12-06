@@ -648,7 +648,7 @@ func split_disconnected(node: SubLevel) -> int:
 		for cell_value: Variant in component:
 			var cell: Vector3i = cell_value
 			node.cells.erase(cell)
-			node._burning_cells.erase(cell)
+			node.erase_burning_cell(cell)
 
 		var child := SUB_LEVEL.new()
 		child.name = "SubLevel"

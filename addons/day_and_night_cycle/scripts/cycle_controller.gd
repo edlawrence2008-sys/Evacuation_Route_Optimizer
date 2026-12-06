@@ -344,7 +344,11 @@ func _update_phase_lighting(day_progress: float, night_progress: float) -> void:
 		night_progress,
 		0.0
 	)
-	sun_light.light_energy = lerpf(day_energy, night_energy, _night_weight)
+	var base_sun_energy: float = lerpf(day_energy, night_energy, _night_weight)
+	# Fade out sun_light when it is below the horizon so it never shines upward
+	# through the terrain past the directional shadow cutoff.
+	var sun_up: float = smoothstep(-0.02, 0.12, sun_light.global_transform.basis.z.y)
+	sun_light.light_energy = base_sun_energy * sun_up
 
 	_phase_light_color = day_data.light_color.lerp(
 		night_data.light_color,

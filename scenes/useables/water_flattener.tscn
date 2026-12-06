@@ -1,0 +1,23 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/useables/water_flattener_component.gd" id="1_flat"]
+
+[sub_resource type="StandardMaterial3D" id="Mat_water_flattener"]
+albedo_color = Color(0.18, 0.72, 0.88, 1)
+metallic = 0.15
+roughness = 0.2
+
+[sub_resource type="BoxMesh" id="Mesh_water_flattener"]
+size = Vector3(0.22, 0.10, 0.40)
+material = SubResource("Mat_water_flattener")
+
+[node name="WaterFlattener" type="Node3D"]
+metadata/hand_size = 0.18
+
+[node name="Handle" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.08, -0.12)
+mesh = SubResource("Mesh_water_flattener")
+
+[node name="WaterFlattenerComponent" type="Node" parent="."]
+cooldown = 0.08
+script = ExtResource("1_flat")

@@ -26,6 +26,7 @@ const SUB_LEVEL_MANAGER = preload("res://scripts/world/sub_level_manager.gd")
 const FOLIAGE_BATCHER = preload("res://scripts/world/foliage_batcher.gd")
 const WORLD_FIRE = preload("res://scripts/world/world_fire.gd")
 const ASH_SETTLER = preload("res://scripts/world/ash_settler.gd")
+const BLOCK_BREAK_PARTICLES = preload("res://scripts/world/block_break_particles.gd")
 
 ## Body radius used for navigation clearance checks. The spawned NPC body is a
 ## 0.25 m sphere; matching it here keeps path validation honest.
@@ -158,6 +159,8 @@ var save_editor_world_action: Callable = save_editor_world
 ## Create the per-grid WaterSystem on _ready. Experiment fixtures disable it so
 ## a batch of disposable grids does not leave water systems behind.
 @export var enable_water_system: bool = true
+## Spawn 4x4x4 debris particles with voxel collision when blocks are removed.
+@export var enable_break_particles: bool = true
 @export var flow_field_max_cache: int = 32
 @export var flow_field_max_path_steps: int = 4096
 @export var flow_field_max_cells: int = 10000 # cap on cells per baked field
@@ -297,6 +300,7 @@ var _dirty_chunks: Dictionary = {}
 
 var _mesher: ChunkMesher = null
 var _water_system: WaterSystem = null
+var _break_particles: BLOCK_BREAK_PARTICLES = null
 var request_queue: Array[Dictionary] = []
 var _request_queue_head: int = 0
 
@@ -478,6 +482,14 @@ func _ready() -> void:
 		add_child(world_fire)
 		world_fire.setup(self)
 
+	if enable_break_particles:
+		_break_particles = BLOCK_BREAK_PARTICLES.new()
+		_break_particles.name = "BlockBreakParticles"
+		# Add as a sibling (not child) because ChunkMesher hides NavGridMap
+		# (`_grid.visible = false`), which would hide any visual children.
+		add_sibling.call_deferred(_break_particles)
+		_break_particles.setup(self)
+
 	if debug_show_paths:
 		_ensure_debug_mesh()
 
@@ -485,6 +497,10 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	if _mesher != null:
 		_mesher.stop()
+
+	if is_instance_valid(_break_particles):
+		_break_particles.queue_free()
+		_break_particles = null
 
 	if is_instance_valid(_debug_mesh_instance):
 		_debug_mesh_instance.queue_free()
@@ -2988,9 +3004,15 @@ func place_block(
 	return true
 
 
-func remove_block(cell: Vector3i) -> bool:
-	if get_block_item(cell) == GridMap.INVALID_CELL_ITEM:
+func get_break_particles() -> BLOCK_BREAK_PARTICLES:
+	return _break_particles
+
+
+func remove_block(cell: Vector3i, spawn_particles: bool = true) -> bool:
+	var item: int = get_block_item(cell)
+	if item == GridMap.INVALID_CELL_ITEM:
 		return false
+	var color_index: int = get_block_color(cell)
 
 	var before: Dictionary = {}
 	if stability_enabled and collapse_enabled and not _structural_busy:
@@ -3000,6 +3022,8 @@ func remove_block(cell: Vector3i) -> bool:
 	mark_chunk_dirty(cell_to_chunk(cell))
 	_refresh_nav_around(cell)
 	block_removed.emit(cell)
+	if spawn_particles and _break_particles != null:
+		_break_particles.spawn_block(cell, item, color_index)
 	_apply_structure_after_edit([cell], before)
 
 	return true
@@ -3097,16 +3121,26 @@ func add_step_slabs(item: int = 46) -> int:
 
 
 ## Removes every existing cell in `cells` with a single navigation refresh.
-func remove_blocks(cells: Array[Vector3i]) -> int:
+func remove_blocks(cells: Array[Vector3i], spawn_particles: bool = true) -> int:
 	var before: Dictionary = {}
 	if stability_enabled and collapse_enabled and not _structural_busy:
 		before = _structural_snapshot(cells)
 
 	var removed: Array[Vector3i] = []
+	var particle_entries: Array[Dictionary] = []
+	var collect_particles: bool = spawn_particles and _break_particles != null
 
 	for cell: Vector3i in cells:
-		if not has_block(cell):
+		var item: int = get_block_item(cell)
+		if item == GridMap.INVALID_CELL_ITEM:
 			continue
+
+		if collect_particles:
+			particle_entries.append({
+				"cell": cell,
+				"item": item,
+				"color": get_block_color(cell),
+			})
 
 		_untrack_cell(cell)
 		removed.append(cell)
@@ -3119,6 +3153,9 @@ func remove_blocks(cells: Array[Vector3i]) -> int:
 
 	for cell: Vector3i in removed:
 		block_removed.emit(cell)
+
+	if collect_particles and not particle_entries.is_empty():
+		_break_particles.spawn_blocks(particle_entries)
 
 	navigation_changed.emit(affected)
 	_apply_structure_after_edit(removed, before)

@@ -36,6 +36,101 @@ static func normal_ash_item(library: MeshLibrary) -> int:
 	return -1
 
 
+## Shared thin-ash pair-merging helper: collapses consecutive thin ash blocks
+## into normal ash blocks while preserving order and orientations.
+static func _merge_ash_column(
+	library: MeshLibrary,
+	items: Array[int],
+	orientations: Array[int],
+	normal: int
+) -> Dictionary:
+	var output_items: Array[int] = []
+	var output_orientations: Array[int] = []
+	var index := 0
+	while index < items.size():
+		if (
+			index + 1 < items.size()
+			and is_thin_ash_name(String(library.get_item_name(items[index])))
+			and is_thin_ash_name(
+				String(library.get_item_name(items[index + 1]))
+			)
+		):
+			output_items.append(normal)
+			output_orientations.append(0)
+			index += 2
+		else:
+			output_items.append(items[index])
+			output_orientations.append(orientations[index])
+			index += 1
+	return {
+		"items": output_items,
+		"orientations": output_orientations,
+	}
+
+
+## Host-agnostic compaction: compacts one vertical column starting at `bottom`
+## on any VoxelCellHost (world NavGridMap or SubLevel).
+static func compact_host_column(host: VoxelCellHost, bottom: Vector3i) -> void:
+	if host == null or not host.is_valid():
+		return
+	var library := host.mesh_library()
+	if library == null:
+		return
+	if host.has_cell(bottom):
+		var bottom_name := String(library.get_item_name(host.item_at(bottom)))
+		if not is_ash_name(bottom_name):
+			return
+
+	var items: Array[int] = []
+	var orientations: Array[int] = []
+	var ash_cells: Array[Vector3i] = []
+
+	for step in MAX_COLUMN_HEIGHT:
+		var cell := Vector3i(bottom.x, bottom.y + step, bottom.z)
+		var item: int = host.item_at(cell)
+		if item < 0:
+			continue
+		var item_name := String(library.get_item_name(item))
+		if not is_ash_name(item_name):
+			break
+		items.append(item)
+		orientations.append(host.orientation_at(cell))
+		ash_cells.append(cell)
+
+	if items.is_empty():
+		return
+
+	var normal := normal_ash_item(library)
+	if normal < 0:
+		return
+
+	var merged := _merge_ash_column(library, items, orientations, normal)
+	var output_items: Array[int] = merged["items"]
+	var output_orientations: Array[int] = merged["orientations"]
+
+	# Skip mutations/rebuilds if the column is already compact.
+	var unchanged := output_items.size() == ash_cells.size()
+	if unchanged:
+		for offset in output_items.size():
+			var expected_cell := Vector3i(bottom.x, bottom.y + offset, bottom.z)
+			if (
+				ash_cells[offset] != expected_cell
+				or items[offset] != output_items[offset]
+				or orientations[offset] != output_orientations[offset]
+			):
+				unchanged = false
+				break
+	if unchanged:
+		return
+
+	host.remove_cells(ash_cells)
+	for offset in output_items.size():
+		var cell := Vector3i(bottom.x, bottom.y + offset, bottom.z)
+		if host.has_cell(cell):
+			break
+		host.place_cell(cell, output_items[offset], output_orientations[offset])
+
+
 ## Settles an ash cell that was just placed manually: finds the lowest empty
 ## cell above a solid surface in its column, then compacts/merges there.
 static func settle_world_cell(grid: NavGridMap, cell: Vector3i) -> void:
@@ -63,83 +158,11 @@ static func settle_world_cell(grid: NavGridMap, cell: Vector3i) -> void:
 
 
 ## Compacts one world column starting at `bottom` (an empty cell above a solid
-## surface). Existing ash is gathered, thin pairs are merged into normal ash,
-## and the result is rewritten bottom-up.
+## surface).
 static func compact_world_column(grid: NavGridMap, bottom: Vector3i) -> void:
-	if grid == null or grid.mesh_library == null:
+	if grid == null:
 		return
-	if grid.has_block(bottom):
-		var bottom_name := String(
-			grid.mesh_library.get_item_name(grid.get_block_item(bottom))
-		)
-		if not is_ash_name(bottom_name):
-			return
-
-	var library := grid.mesh_library
-	var items: Array[int] = []
-	var orientations: Array[int] = []
-	var ash_cells: Array[Vector3i] = []
-
-	for step in MAX_COLUMN_HEIGHT:
-		var cell := Vector3i(bottom.x, bottom.y + step, bottom.z)
-		var item: int = grid.get_block_item(cell)
-		if item < 0:
-			continue
-		var item_name := String(library.get_item_name(item))
-		if not is_ash_name(item_name):
-			break
-		items.append(item)
-		orientations.append(grid.get_block_orientation(cell))
-		ash_cells.append(cell)
-
-	if items.is_empty():
-		return
-
-	var normal := normal_ash_item(library)
-	if normal < 0:
-		return
-
-	var output_items: Array[int] = []
-	var output_orientations: Array[int] = []
-	var index := 0
-	while index < items.size():
-		if (
-			index + 1 < items.size()
-			and is_thin_ash_name(String(library.get_item_name(items[index])))
-			and is_thin_ash_name(
-				String(library.get_item_name(items[index + 1]))
-			)
-		):
-			output_items.append(normal)
-			output_orientations.append(0)
-			index += 2
-		else:
-			output_items.append(items[index])
-			output_orientations.append(orientations[index])
-			index += 1
-
-	# Skip grid mutations and nav/chunk rebuilds if the column is already compact.
-	var unchanged := output_items.size() == ash_cells.size()
-	if unchanged:
-		for offset in output_items.size():
-			var expected_cell := Vector3i(bottom.x, bottom.y + offset, bottom.z)
-			if (
-				ash_cells[offset] != expected_cell
-				or items[offset] != output_items[offset]
-				or orientations[offset] != output_orientations[offset]
-			):
-				unchanged = false
-				break
-	if unchanged:
-		return
-
-	grid.remove_blocks(ash_cells)
-
-	for offset in output_items.size():
-		var cell := Vector3i(bottom.x, bottom.y + offset, bottom.z)
-		if grid.has_block(cell):
-			break
-		grid.place_block(cell, output_items[offset], output_orientations[offset])
+	compact_host_column(VoxelCellHost.new(grid), bottom)
 
 
 ## Settles all thin ash in a sub-level dictionary after a manual edit.
@@ -189,7 +212,7 @@ static func settle_cells_columns(cells: Dictionary, library: MeshLibrary) -> voi
 		compact_cells_column(cells, library, bottom)
 
 
-## Sub-level variant: operates directly on the local cell dictionary.
+## Sub-level dictionary variant: shares `_merge_ash_column` with the host path.
 static func compact_cells_column(
 	cells: Dictionary,
 	library: MeshLibrary,
@@ -234,24 +257,9 @@ static func compact_cells_column(
 	for cell: Vector3i in ash_cells:
 		cells.erase(cell)
 
-	var output_items: Array[int] = []
-	var output_orientations: Array[int] = []
-	var index := 0
-	while index < items.size():
-		if (
-			index + 1 < items.size()
-			and is_thin_ash_name(String(library.get_item_name(items[index])))
-			and is_thin_ash_name(
-				String(library.get_item_name(items[index + 1]))
-			)
-		):
-			output_items.append(normal)
-			output_orientations.append(0)
-			index += 2
-		else:
-			output_items.append(items[index])
-			output_orientations.append(orientations[index])
-			index += 1
+	var merged := _merge_ash_column(library, items, orientations, normal)
+	var output_items: Array[int] = merged["items"]
+	var output_orientations: Array[int] = merged["orientations"]
 
 	for offset in output_items.size():
 		var cell := Vector3i(bottom.x, bottom.y + offset, bottom.z)

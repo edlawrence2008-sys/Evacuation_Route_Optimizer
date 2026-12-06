@@ -10,3 +10,5 @@ __pycache__/
 
 # Reference shaderpack (not a Godot addon)
 addons/BSL shaders/
+addons/ARTSHADE/
+references/

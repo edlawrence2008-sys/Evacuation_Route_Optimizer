@@ -15,6 +15,8 @@ const TEXTURES_FOLDER := "res://textures/placeables/foilage/"
 const OUTPUT_FOLDER := "res://scenes/placeables/foilage/"
 const SCENE_PREFIX := "foliage_"
 const SWAY_SCRIPT: Script = preload("res://scripts/foliage_sway.gd")
+const LEAF_TEXTURE_PATH := "res://textures/particles/leaf.png"
+const TREE_MIN_HEIGHT := 2.2
 
 const UPDATE_EXISTING := true
 
@@ -104,6 +106,7 @@ static func _build_scene(
 	var is_billboard := scene_stem.to_lower().ends_with("_billboard")
 	_ensure_sprites(root, texture, is_billboard)
 	_ensure_selection_area(root, texture)
+	_ensure_leaf_emitter(root, texture, scene_stem)
 	_set_scene_owner(root, root)
 
 	var packed := PackedScene.new()
@@ -286,6 +289,122 @@ static func _ensure_selection_area(root: Node3D, texture: Texture2D) -> void:
 	box.size = Vector3(footprint, height, footprint)
 	shape_node.shape = box
 	shape_node.position = Vector3(0.0, height * 0.5, 0.0)
+
+
+static func _ensure_leaf_emitter(root: Node3D, texture: Texture2D, scene_stem: String) -> void:
+	var existing := root.get_node_or_null("TreeLeafEmitter")
+	var width := float(texture.get_width()) * PIXEL_SIZE
+	var height := float(texture.get_height()) * PIXEL_SIZE
+
+	if not scene_stem.to_lower().contains("tree") or height < TREE_MIN_HEIGHT:
+		if existing != null:
+			root.remove_child(existing)
+			existing.free()
+		return
+
+	var canopy := _estimate_green_canopy(texture)
+	if not bool(canopy["has_green"]):
+		if existing != null:
+			root.remove_child(existing)
+			existing.free()
+		return
+
+	var leaf_tex := ResourceLoader.load(LEAF_TEXTURE_PATH) as Texture2D
+	if leaf_tex == null:
+		return
+
+	var p := existing as CPUParticles3D
+	if p == null:
+		if existing != null:
+			root.remove_child(existing)
+			existing.free()
+		p = CPUParticles3D.new()
+		p.name = "TreeLeafEmitter"
+		root.add_child(p)
+
+	# Sprite is centered at y = height * 0.5, so image row v in [0..1] (top->bottom)
+	# maps to world y = (1.0 - v) * height.
+	var center_y := (1.0 - float(canopy["center_v"])) * height
+	var radius := clampf(float(canopy["radius_u"]) * width, 0.35, 5.0)
+	var half_h := clampf(float(canopy["height_v"]) * height * 0.5, 0.25, 4.0)
+
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	mat.alpha_scissor_threshold = 0.5
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	mat.albedo_texture = leaf_tex
+
+	var quad := QuadMesh.new()
+	quad.size = Vector2(leaf_tex.get_size()) * PIXEL_SIZE
+	quad.material = mat
+
+	p.position = Vector3(0.0, center_y, 0.0)
+	p.local_coords = false
+	# Very subtle: 1 leaf per tree (2 only for wide canopies) over a long lifetime
+	p.amount = 2 if radius > 2.2 else 1
+	p.lifetime = clampf(7.0 + height * 0.35, 7.5, 11.5)
+	p.lifetime_randomness = 0.45
+	p.preprocess = 2.0
+	p.randomness = 0.75
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	p.emission_box_extents = Vector3(radius, half_h, radius)
+	# Match foliage_sway.gdshader wind_direction (1.0, 0.35) so leaves sail on the breeze
+	var wind_dir := Vector3(1.0, 0.0, 0.35).normalized()
+	p.direction = (wind_dir + Vector3(0.0, -0.15, 0.0)).normalized()
+	p.spread = 28.0
+	p.initial_velocity_min = 1.2
+	p.initial_velocity_max = 2.5
+	p.gravity = Vector3(wind_dir.x * 1.15, -0.42, wind_dir.z * 1.15)
+	p.tangential_accel_min = -0.65
+	p.tangential_accel_max = 0.65
+	p.damping_min = 0.18
+	p.damping_max = 0.38
+	p.angular_velocity_min = -110.0
+	p.angular_velocity_max = 110.0
+	p.mesh = quad
+
+
+static func _estimate_green_canopy(texture: Texture2D) -> Dictionary:
+	var img := texture.get_image()
+	if img == null or img.is_empty():
+		return {"has_green": false, "center_v": 0.25, "radius_u": 0.35, "height_v": 0.4}
+	if img.is_compressed():
+		if img.decompress() != OK:
+			return {"has_green": false, "center_v": 0.25, "radius_u": 0.35, "height_v": 0.4}
+
+	var w := img.get_width()
+	var h := img.get_height()
+	var sum_v := 0.0
+	var count := 0.0
+	var min_u := 1.0
+	var max_u := 0.0
+	var min_v := 1.0
+	var max_v := 0.0
+	for y in h:
+		for x in w:
+			var c := img.get_pixel(x, y)
+			if c.a < 0.5:
+				continue
+			if c.g > maxf(c.r, c.b) + 0.04:
+				var u := float(x) / float(maxi(w, 1))
+				var v := float(y) / float(maxi(h, 1))
+				sum_v += v
+				count += 1.0
+				min_u = minf(min_u, u)
+				max_u = maxf(max_u, u)
+				min_v = minf(min_v, v)
+				max_v = maxf(max_v, v)
+
+	if count < 4.0:
+		return {"has_green": false, "center_v": 0.25, "radius_u": 0.35, "height_v": 0.4}
+	return {
+		"has_green": true,
+		"center_v": sum_v / count,
+		"radius_u": maxf((max_u - min_u) * 0.5, 0.2),
+		"height_v": maxf(max_v - min_v, 0.25),
+	}
 
 
 static func _set_scene_owner(node: Node, scene_root: Node) -> void:

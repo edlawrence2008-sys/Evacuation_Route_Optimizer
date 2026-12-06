@@ -178,6 +178,7 @@ func save_active() -> bool:
 	_flush_world()
 	_clear_dir(folder.path_join("chunks"))
 	_copy_dir(_live_chunks(), folder.path_join("chunks"))
+	_save_water(folder)
 	_write_thumbnail(folder)
 
 	var manifest := _build_manifest(display, world)
@@ -197,6 +198,7 @@ func save_as(save_name: String) -> String:
 	_flush_world()
 	_clear_dir(folder.path_join("chunks"))
 	_copy_dir(_live_chunks(), folder.path_join("chunks"))
+	_save_water(folder)
 	_write_thumbnail(folder)
 
 	_write_manifest(folder, _build_manifest(display, _current_world_metadata()))
@@ -975,6 +977,27 @@ func _write_thumbnail(folder: String) -> void:
 ## Undocked sub-level bodies are separate from the chunk store, so they need
 ## their own manifest entry. Auto-docked bodies are already world cells and are
 ## not collected here.
+func _save_water(folder: String) -> void:
+	var tree := get_tree()
+	if tree == null:
+		return
+	var ww := tree.get_first_node_in_group("water_world")
+	if ww != null and ww.has_method("save_to_file"):
+		ww.call("save_to_file", folder.path_join("water.bin"))
+
+
+func _load_water(folder: String) -> void:
+	var path := folder.path_join("water.bin")
+	if not FileAccess.file_exists(path):
+		return
+	var tree := get_tree()
+	if tree == null:
+		return
+	var ww := tree.get_first_node_in_group("water_world")
+	if ww != null and ww.has_method("load_from_file"):
+		ww.call("load_from_file", path)
+
+
 func _collect_sublevels() -> Array:
 	var grid := get_tree().get_first_node_in_group("grid_map")
 	if grid == null or not grid.has_method("get_sublevel_manager"):
@@ -1277,6 +1300,9 @@ func _apply_manifest(manifest: Dictionary) -> void:
 	var wire_net := get_node_or_null("/root/WireNetwork")
 	if wire_net != null and wire_net.has_method("restore_save_data"):
 		wire_net.call("restore_save_data", manifest.get("wires", {}))
+
+	if not active_slug.is_empty():
+		_load_water(SAVES_ROOT.path_join(active_slug))
 
 	if player != null:
 		if is_instance_valid(player):

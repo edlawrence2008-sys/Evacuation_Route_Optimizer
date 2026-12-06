@@ -61,6 +61,11 @@ var _chunk_faces: Dictionary = {}
 ## Chunk MeshInstance3D cache: Vector2i -> MeshInstance3D
 var _chunk_meshes: Dictionary = {}
 var _dirty_chunks: Dictionary = {}
+## Per-SubLevel painted wire surfaces:
+## int(sublevel.get_instance_id()) -> {"sublevel": SubLevel, "faces": Dictionary, "mesh_instance": MeshInstance3D, "dirty": bool}
+var _sublevel_surfaces: Dictionary = {}
+## [int(sub_id), cell: Vector3i, face: int, u: int, v: int] -> int(net_id)
+var _sublevel_texel_to_net: Dictionary = {}
 
 ## Hanging wires (conductive) and normal physical rope constraints in the active world.
 var _hanging_wires: Array = []
@@ -106,7 +111,7 @@ func _process(delta: float) -> void:
 	_device_scan_timer += delta
 	if _device_scan_timer >= DEVICE_SCAN_INTERVAL:
 		_device_scan_timer = 0.0
-		if not _faces.is_empty() or not _hanging_wires.is_empty():
+		if not _faces.is_empty() or not _hanging_wires.is_empty() or not _sublevel_surfaces.is_empty():
 			var placeable_count: int = get_tree().get_nodes_in_group("placeables").size()
 			if placeable_count != _last_placeable_count:
 				_last_placeable_count = placeable_count
@@ -126,6 +131,9 @@ func _process(delta: float) -> void:
 		_dirty_chunks.clear()
 		for chunk: Vector2i in chunks:
 			_rebuild_chunk_mesh(chunk)
+
+	if not _sublevel_surfaces.is_empty():
+		_rebuild_dirty_sublevel_meshes()
 
 
 func _physics_process(delta: float) -> void:
@@ -252,7 +260,7 @@ func raycast_surface(actor: Node, origin: Vector3, direction: Vector3, max_dist:
 	var query := PhysicsRayQueryParameters3D.create(origin, end)
 	query.collide_with_bodies = true
 	query.collide_with_areas = false
-	query.collision_mask = 1
+	query.collision_mask = 1 | SubLevel.SUBLEVEL_LAYER
 	if actor is CollisionObject3D:
 		query.exclude = [(actor as CollisionObject3D).get_rid()]
 
@@ -262,6 +270,33 @@ func raycast_surface(actor: Node, origin: Vector3, direction: Vector3, max_dist:
 
 	var hit_pos: Vector3 = hit["position"]
 	var hit_normal: Vector3 = (hit["normal"] as Vector3).normalized()
+	var collider: Object = hit.get("collider")
+	var sublevel := VoxelCellHost.find_sublevel(collider as Node) if collider is Node else null
+
+	if sublevel != null:
+		var host := VoxelCellHost.new(sublevel)
+		var local_normal: Vector3 = host.world_to_local_dir(hit_normal).normalized()
+		var face: int = _normal_to_face(local_normal)
+		if face < 0:
+			return {"valid": false}
+		var cell: Vector3i = host.hit_cell(hit_pos, hit_normal)
+		if not host.has_cell(cell):
+			return {"valid": false}
+		var cs: Vector3 = host.cell_size()
+		var rel_local: Vector3 = sublevel.to_local(hit_pos) - host.cell_center_local(cell)
+		var uv := _uv_from_rel(rel_local, cs, face)
+		return {
+			"valid": true,
+			"sublevel": sublevel,
+			"cell": cell,
+			"face": face,
+			"u": uv.x,
+			"v": uv.y,
+			"hit_pos": hit_pos,
+			"world_pos": texel_to_world_on_sublevel(sublevel, cell, face, uv.x, uv.y),
+			"normal": hit_normal,
+		}
+
 	var face: int = _normal_to_face(hit_normal)
 	if face < 0:
 		return {"valid": false}
@@ -275,27 +310,65 @@ func raycast_surface(actor: Node, origin: Vector3, direction: Vector3, max_dist:
 	var center_local: Vector3 = _grid.map_to_local(cell)
 	var rel_local: Vector3 = _grid.to_local(hit_pos) - center_local
 	var cs: Vector3 = _grid.cell_size
+	var uv := _uv_from_rel(rel_local, cs, face)
 
+	return {
+		"valid": true,
+		"sublevel": null,
+		"cell": cell,
+		"face": face,
+		"u": uv.x,
+		"v": uv.y,
+		"hit_pos": hit_pos,
+		"world_pos": texel_to_world(cell, face, uv.x, uv.y),
+		"normal": hit_normal,
+	}
+
+
+func _uv_from_rel(rel_local: Vector3, cs: Vector3, face: int) -> Vector2i:
 	var u_vec := Vector3(FACE_U_AXES[face])
 	var v_vec := Vector3(FACE_V_AXES[face])
 	var u_size: float = maxf(absf(u_vec.dot(cs)), 0.001)
 	var v_size: float = maxf(absf(v_vec.dot(cs)), 0.001)
-
 	var u_norm: float = clampf(rel_local.dot(u_vec) / u_size + 0.5, 0.0, 0.9999)
 	var v_norm: float = clampf(rel_local.dot(v_vec) / v_size + 0.5, 0.0, 0.9999)
-	var u: int = clampi(int(floor(u_norm * float(TEXELS_PER_BLOCK))), 0, TEXELS_PER_BLOCK - 1)
-	var v: int = clampi(int(floor(v_norm * float(TEXELS_PER_BLOCK))), 0, TEXELS_PER_BLOCK - 1)
+	return Vector2i(
+		clampi(int(floor(u_norm * float(TEXELS_PER_BLOCK))), 0, TEXELS_PER_BLOCK - 1),
+		clampi(int(floor(v_norm * float(TEXELS_PER_BLOCK))), 0, TEXELS_PER_BLOCK - 1)
+	)
 
-	return {
-		"valid": true,
-		"cell": cell,
-		"face": face,
-		"u": u,
-		"v": v,
-		"hit_pos": hit_pos,
-		"world_pos": texel_to_world(cell, face, u, v),
-		"normal": hit_normal,
-	}
+
+func texel_to_world_on_sublevel(
+	sublevel: SubLevel,
+	cell: Vector3i,
+	face: int,
+	u: int,
+	v: int
+) -> Vector3:
+	if sublevel == null or not is_instance_valid(sublevel):
+		return Vector3.ZERO
+	var cs: Vector3 = sublevel.block_size
+	var center_local: Vector3 = sublevel.cell_center_local(cell)
+	return sublevel.to_global(_texel_local_pos(center_local, cs, face, u, v, SURFACE_LIFT))
+
+
+func _texel_local_pos(
+	center_local: Vector3,
+	cs: Vector3,
+	face: int,
+	u: int,
+	v: int,
+	lift: float
+) -> Vector3:
+	var n_vec := Vector3(FACE_NORMALS[face])
+	var u_vec := Vector3(FACE_U_AXES[face])
+	var v_vec := Vector3(FACE_V_AXES[face])
+	var n_half: float = absf(n_vec.dot(cs)) * 0.5
+	var u_size: float = absf(u_vec.dot(cs))
+	var v_size: float = absf(v_vec.dot(cs))
+	var u_off: float = ((float(u) + 0.5) / float(TEXELS_PER_BLOCK) - 0.5) * u_size
+	var v_off: float = ((float(v) + 0.5) / float(TEXELS_PER_BLOCK) - 0.5) * v_size
+	return center_local + n_vec * (n_half + lift) + u_vec * u_off + v_vec * v_off
 
 
 func texel_to_world(cell: Vector3i, face: int, u: int, v: int) -> Vector3:
@@ -437,6 +510,185 @@ func is_texel_powered(cell: Vector3i, face: int, u: int, v: int) -> bool:
 	if net_id < 0 or net_id >= _net_powered.size():
 		return false
 	return _net_powered[net_id] != 0
+
+
+func _get_or_create_sublevel_surface(sublevel: SubLevel) -> Dictionary:
+	var sid: int = sublevel.get_instance_id()
+	if not _sublevel_surfaces.has(sid):
+		_sublevel_surfaces[sid] = {
+			"sublevel": sublevel,
+			"faces": {},
+			"mesh_instance": null,
+			"dirty": false,
+		}
+	return _sublevel_surfaces[sid]
+
+
+func paint_sublevel_texel(
+	sublevel: SubLevel,
+	cell: Vector3i,
+	face: int,
+	u: int,
+	v: int,
+	radius: int = 0
+) -> bool:
+	if sublevel == null or not is_instance_valid(sublevel) or face < 0 or face > 5:
+		return false
+	if not sublevel.has_block(cell):
+		return false
+	var surf: Dictionary = _get_or_create_sublevel_surface(sublevel)
+	var faces_map: Dictionary = surf["faces"]
+	var changed: bool = false
+	for dv in range(-radius, radius + 1):
+		for du in range(-radius, radius + 1):
+			var nu: int = u + du
+			var nv: int = v + dv
+			if nu < 0 or nu >= TEXELS_PER_BLOCK or nv < 0 or nv >= TEXELS_PER_BLOCK:
+				continue
+			if _set_texel_in_map(faces_map, cell, face, nu, nv, 1):
+				changed = true
+	if changed:
+		surf["dirty"] = true
+		_topology_dirty = true
+	return changed
+
+
+func paint_sublevel_line_on_face(
+	sublevel: SubLevel,
+	cell: Vector3i,
+	face: int,
+	u0: int,
+	v0: int,
+	u1: int,
+	v1: int,
+	radius: int = 0
+) -> bool:
+	if sublevel == null or not is_instance_valid(sublevel) or face < 0 or face > 5:
+		return false
+	if not sublevel.has_block(cell):
+		return false
+	var steps: int = maxi(absi(u1 - u0), absi(v1 - v0))
+	if steps == 0:
+		return paint_sublevel_texel(sublevel, cell, face, u0, v0, radius)
+	var surf: Dictionary = _get_or_create_sublevel_surface(sublevel)
+	var faces_map: Dictionary = surf["faces"]
+	var changed: bool = false
+	for i in range(steps + 1):
+		var t: float = float(i) / float(steps)
+		var cu: int = int(round(lerpf(float(u0), float(u1), t)))
+		var cv: int = int(round(lerpf(float(v0), float(v1), t)))
+		for dv in range(-radius, radius + 1):
+			for du in range(-radius, radius + 1):
+				var nu: int = cu + du
+				var nv: int = cv + dv
+				if nu < 0 or nu >= TEXELS_PER_BLOCK or nv < 0 or nv >= TEXELS_PER_BLOCK:
+					continue
+				if _set_texel_in_map(faces_map, cell, face, nu, nv, 1):
+					changed = true
+	if changed:
+		surf["dirty"] = true
+		_topology_dirty = true
+	return changed
+
+
+func erase_sublevel_texel(
+	sublevel: SubLevel,
+	cell: Vector3i,
+	face: int,
+	u: int,
+	v: int,
+	radius: int = 0
+) -> bool:
+	if sublevel == null or not is_instance_valid(sublevel) or face < 0 or face > 5:
+		return false
+	var sid: int = sublevel.get_instance_id()
+	if not _sublevel_surfaces.has(sid):
+		return false
+	var surf: Dictionary = _sublevel_surfaces[sid]
+	var faces_map: Dictionary = surf["faces"]
+	var changed: bool = false
+	for dv in range(-radius, radius + 1):
+		for du in range(-radius, radius + 1):
+			var nu: int = u + du
+			var nv: int = v + dv
+			if nu < 0 or nu >= TEXELS_PER_BLOCK or nv < 0 or nv >= TEXELS_PER_BLOCK:
+				continue
+			if _set_texel_in_map(faces_map, cell, face, nu, nv, 0):
+				changed = true
+	if changed:
+		surf["dirty"] = true
+		_topology_dirty = true
+	return changed
+
+
+func has_sublevel_wire_texel(
+	sublevel: SubLevel,
+	cell: Vector3i,
+	face: int,
+	u: int,
+	v: int
+) -> bool:
+	if sublevel == null or not is_instance_valid(sublevel):
+		return false
+	var sid: int = sublevel.get_instance_id()
+	if not _sublevel_surfaces.has(sid):
+		return false
+	return _has_texel_in_map((_sublevel_surfaces[sid] as Dictionary)["faces"], cell, face, u, v)
+
+
+func is_sublevel_texel_powered(
+	sublevel: SubLevel,
+	cell: Vector3i,
+	face: int,
+	u: int,
+	v: int
+) -> bool:
+	if sublevel == null or not is_instance_valid(sublevel):
+		return false
+	var key: Array = [sublevel.get_instance_id(), cell, face, u, v]
+	if not _sublevel_texel_to_net.has(key):
+		return false
+	var nid: int = int(_sublevel_texel_to_net[key])
+	return nid >= 0 and nid < _net_powered.size() and _net_powered[nid] != 0
+
+
+func _has_texel_in_map(faces_map: Dictionary, cell: Vector3i, face: int, u: int, v: int) -> bool:
+	if u < 0 or u >= TEXELS_PER_BLOCK or v < 0 or v >= TEXELS_PER_BLOCK or face < 0 or face > 5:
+		return false
+	var fkey: Array = [cell, face]
+	if not faces_map.has(fkey):
+		return false
+	var bytes: PackedByteArray = faces_map[fkey]
+	return bytes[v * TEXELS_PER_BLOCK + u] != 0
+
+
+func _set_texel_in_map(faces_map: Dictionary, cell: Vector3i, face: int, u: int, v: int, val: int) -> bool:
+	var fkey: Array = [cell, face]
+	var bytes: PackedByteArray
+	if faces_map.has(fkey):
+		bytes = faces_map[fkey]
+	else:
+		if val == 0:
+			return false
+		bytes = PackedByteArray()
+		bytes.resize(FACE_TEXEL_COUNT)
+		bytes.fill(0)
+		faces_map[fkey] = bytes
+
+	var idx: int = v * TEXELS_PER_BLOCK + u
+	if int(bytes[idx]) == val:
+		return false
+	bytes[idx] = val
+
+	if val == 0:
+		var any_set := false
+		for b in bytes:
+			if b != 0:
+				any_set = true
+				break
+		if not any_set:
+			faces_map.erase(fkey)
+	return true
 
 
 func _set_texel_raw(cell: Vector3i, face: int, u: int, v: int, val: int) -> bool:
@@ -974,6 +1226,8 @@ func _rebuild_nets() -> void:
 					hw_visited[j] = true
 					q.append(j)
 
+	next_net = _rebuild_sublevel_nets(next_net)
+
 	_net_powered.resize(next_net)
 	_net_powered.fill(0)
 
@@ -986,6 +1240,114 @@ func _rebuild_nets() -> void:
 		var was_on: bool = old_n >= 0 and old_n < old_net_powered.size() and old_net_powered[old_n] != 0
 		if was_on:
 			_mark_chunk_dirty(_cell_to_chunk(tkey[0]))
+
+
+func _rebuild_sublevel_nets(next_net: int) -> int:
+	_sublevel_texel_to_net.clear()
+	for sid_val: Variant in _sublevel_surfaces.keys():
+		var sid: int = int(sid_val)
+		var surf: Dictionary = _sublevel_surfaces[sid]
+		var sublevel: Variant = surf.get("sublevel")
+		if sublevel == null or not is_instance_valid(sublevel):
+			_sublevel_surfaces.erase(sid)
+			continue
+		var sub := sublevel as SubLevel
+		var faces_map: Dictionary = surf["faces"]
+		var all_sub_texels: Array = []
+		for fkey: Array in faces_map:
+			var cell: Vector3i = fkey[0]
+			var face: int = int(fkey[1])
+			var bytes: PackedByteArray = faces_map[fkey]
+			for idx in range(FACE_TEXEL_COUNT):
+				if bytes[idx] != 0:
+					@warning_ignore("integer_division")
+					var v: int = idx / TEXELS_PER_BLOCK
+					var u: int = idx % TEXELS_PER_BLOCK
+					all_sub_texels.append([cell, face, u, v])
+
+		for start_local: Array in all_sub_texels:
+			var full_start: Array = [sid, start_local[0], start_local[1], start_local[2], start_local[3]]
+			if _sublevel_texel_to_net.has(full_start):
+				continue
+			var net_id: int = next_net
+			next_net += 1
+			var queue: Array = [start_local]
+			_sublevel_texel_to_net[full_start] = net_id
+			while not queue.is_empty():
+				var cur: Array = queue.pop_front()
+				var neighbors := _get_sublevel_surface_neighbors(
+					sub,
+					faces_map,
+					cur[0],
+					int(cur[1]),
+					int(cur[2]),
+					int(cur[3])
+				)
+				for nb: Array in neighbors:
+					var full_nb: Array = [sid, nb[0], nb[1], nb[2], nb[3]]
+					if not _sublevel_texel_to_net.has(full_nb):
+						_sublevel_texel_to_net[full_nb] = net_id
+						queue.append(nb)
+	return next_net
+
+
+func _get_sublevel_surface_neighbors(
+	sublevel: SubLevel,
+	faces_map: Dictionary,
+	cell: Vector3i,
+	face: int,
+	u: int,
+	v: int
+) -> Array:
+	var result: Array = []
+	var n_i: Vector3i = FACE_NORMALS[face]
+	var u_i: Vector3i = FACE_U_AXES[face]
+	var v_i: Vector3i = FACE_V_AXES[face]
+	var n_f := Vector3(n_i)
+	var p_unit: Vector3 = (
+		Vector3(cell)
+		+ n_f * 0.5
+		+ Vector3(u_i) * ((float(u) + 0.5) / float(TEXELS_PER_BLOCK) - 0.5)
+		+ Vector3(v_i) * ((float(v) + 0.5) / float(TEXELS_PER_BLOCK) - 0.5)
+	)
+	var step_texel: float = 1.0 / float(TEXELS_PER_BLOCK)
+
+	for step in CARDINAL_2D:
+		var nu: int = u + step.x
+		var nv: int = v + step.y
+		if nu >= 0 and nu < TEXELS_PER_BLOCK and nv >= 0 and nv < TEXELS_PER_BLOCK:
+			if _has_texel_in_map(faces_map, cell, face, nu, nv):
+				result.append([cell, face, nu, nv])
+			continue
+
+		var step_i: Vector3i = u_i * step.x + v_i * step.y
+		var step_f := Vector3(step_i)
+
+		var inner_cell: Vector3i = cell + n_i + step_i
+		if sublevel.has_block(inner_cell):
+			var inner_face: int = _normal_to_face(-step_f)
+			var rel_inner: Vector3 = p_unit + n_f * (0.5 * step_texel) - Vector3(inner_cell)
+			var uv_inner: Vector2i = _project_rel_to_uv(rel_inner, inner_face)
+			if _has_texel_in_map(faces_map, inner_cell, inner_face, uv_inner.x, uv_inner.y):
+				result.append([inner_cell, inner_face, uv_inner.x, uv_inner.y])
+			continue
+
+		var flat_cell: Vector3i = cell + step_i
+		if sublevel.has_block(flat_cell) and not sublevel.has_block(flat_cell + n_i):
+			var rel_flat: Vector3 = p_unit + step_f * step_texel - Vector3(flat_cell)
+			var uv_flat: Vector2i = _project_rel_to_uv(rel_flat, face)
+			if _has_texel_in_map(faces_map, flat_cell, face, uv_flat.x, uv_flat.y):
+				result.append([flat_cell, face, uv_flat.x, uv_flat.y])
+			continue
+
+		if not sublevel.has_block(flat_cell):
+			var outer_face: int = _normal_to_face(step_f)
+			var rel_outer: Vector3 = p_unit - n_f * (0.5 * step_texel) - Vector3(cell)
+			var uv_outer: Vector2i = _project_rel_to_uv(rel_outer, outer_face)
+			if _has_texel_in_map(faces_map, cell, outer_face, uv_outer.x, uv_outer.y):
+				result.append([cell, outer_face, uv_outer.x, uv_outer.y])
+
+	return result
 
 
 func _collect_outlets() -> void:
@@ -1054,6 +1416,29 @@ func _bind_logic_devices(net_count: int, texels_in_cell: Dictionary = {}) -> voi
 
 		# Register in both the painted block's cell and the air cell in front of the face.
 		for target_cell: Vector3i in [cell, cell + FACE_NORMALS[face]]:
+			if not cell_to_nets.has(target_cell):
+				cell_to_nets[target_cell] = {}
+			var net_dict: Dictionary = cell_to_nets[target_cell]
+			if not net_dict.has(net_id):
+				net_dict[net_id] = []
+			(net_dict[net_id] as Array).append(wpos)
+
+	if _grid != null and is_instance_valid(_grid):
+		for stkey: Array in _sublevel_texel_to_net:
+			var sid: int = int(stkey[0])
+			var surf: Dictionary = _sublevel_surfaces.get(sid, {})
+			var sub := surf.get("sublevel") as SubLevel
+			if sub == null or not is_instance_valid(sub):
+				continue
+			var wpos: Vector3 = texel_to_world_on_sublevel(
+				sub,
+				stkey[1],
+				int(stkey[2]),
+				int(stkey[3]),
+				int(stkey[4])
+			)
+			var net_id: int = int(_sublevel_texel_to_net[stkey])
+			var target_cell: Vector3i = _grid.local_to_map(_grid.to_local(wpos))
 			if not cell_to_nets.has(target_cell):
 				cell_to_nets[target_cell] = {}
 			var net_dict: Dictionary = cell_to_nets[target_cell]
@@ -1329,12 +1714,18 @@ func _evaluate_power() -> void:
 					break
 		placeable.call("set_powered", outlet_on)
 
-	# Dirty chunks containing texels whose net power changed.
+	# Dirty chunks and sublevel surfaces containing texels whose net power changed.
 	if not changed_nets.is_empty():
 		for tkey: Array in _texel_to_net:
 			var nid: int = int(_texel_to_net[tkey])
 			if changed_nets.has(nid):
 				_mark_chunk_dirty(_cell_to_chunk(tkey[0]))
+		for stkey: Array in _sublevel_texel_to_net:
+			var nid: int = int(_sublevel_texel_to_net[stkey])
+			if changed_nets.has(nid):
+				var sid: int = int(stkey[0])
+				if _sublevel_surfaces.has(sid):
+					(_sublevel_surfaces[sid] as Dictionary)["dirty"] = true
 
 
 func _find_texels_near_endpoint(
@@ -1417,6 +1808,8 @@ func force_rebuild_dirty_meshes() -> void:
 	_dirty_chunks.clear()
 	for chunk: Vector2i in chunks:
 		_rebuild_chunk_mesh(chunk)
+	if not _sublevel_surfaces.is_empty():
+		_rebuild_dirty_sublevel_meshes()
 
 
 func _mark_chunk_dirty(chunk: Vector2i) -> void:
@@ -1433,18 +1826,108 @@ func _rebuild_chunk_mesh(chunk: Vector2i) -> void:
 				old_mi.queue_free()
 		return
 
+	var cs: Vector3 = _grid.cell_size if (_grid != null and is_instance_valid(_grid)) else Vector3.ONE
+	var face_dict: Dictionary = _chunk_faces[chunk]
+	var arr_mesh := _build_faces_mesh(
+		face_dict.keys(),
+		_faces,
+		cs,
+		func(cell: Vector3i) -> Vector3:
+			if _grid != null and is_instance_valid(_grid):
+				return _grid.to_global(_grid.map_to_local(cell))
+			return Vector3(cell) + Vector3(0.5, 0.5, 0.5),
+		Callable(self, "is_texel_powered")
+	)
+
+	if arr_mesh == null:
+		if _chunk_meshes.has(chunk):
+			var empty_mi: MeshInstance3D = _chunk_meshes[chunk]
+			_chunk_meshes.erase(chunk)
+			if is_instance_valid(empty_mi):
+				empty_mi.queue_free()
+		return
+
+	var mi: MeshInstance3D = _chunk_meshes.get(chunk)
+	if mi == null or not is_instance_valid(mi):
+		mi = MeshInstance3D.new()
+		mi.name = "WireChunk_%d_%d" % [chunk.x, chunk.y]
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.material_override = _wire_material
+		_visual_root.add_child(mi)
+		_chunk_meshes[chunk] = mi
+	mi.mesh = arr_mesh
+
+
+func _rebuild_dirty_sublevel_meshes() -> void:
+	_ensure_visual_root()
+	for sid_val: Variant in _sublevel_surfaces.keys():
+		var sid: int = int(sid_val)
+		var surf: Dictionary = _sublevel_surfaces[sid]
+		var sub := surf.get("sublevel") as SubLevel
+		if sub == null or not is_instance_valid(sub):
+			_sublevel_surfaces.erase(sid)
+			continue
+		if not bool(surf.get("dirty", false)):
+			continue
+		surf["dirty"] = false
+
+		var faces_map: Dictionary = surf["faces"]
+		for fkey: Array in faces_map.keys():
+			if not sub.has_block(fkey[0]):
+				faces_map.erase(fkey)
+
+		var existing_mi: Variant = surf.get("mesh_instance")
+		if faces_map.is_empty():
+			if existing_mi != null and is_instance_valid(existing_mi):
+				(existing_mi as Node).queue_free()
+			_sublevel_surfaces.erase(sid)
+			continue
+
+		var arr_mesh := _build_faces_mesh(
+			faces_map.keys(),
+			faces_map,
+			sub.block_size,
+			func(cell: Vector3i) -> Vector3:
+				return sub.cell_center_local(cell),
+			func(cell: Vector3i, face: int, u: int, v: int) -> bool:
+				return is_sublevel_texel_powered(sub, cell, face, u, v)
+		)
+		if arr_mesh == null:
+			if existing_mi != null and is_instance_valid(existing_mi):
+				(existing_mi as Node).queue_free()
+			surf["mesh_instance"] = null
+			continue
+
+		var mi: MeshInstance3D = existing_mi as MeshInstance3D
+		if mi == null or not is_instance_valid(mi):
+			mi = MeshInstance3D.new()
+			mi.name = "SubLevelPaintedWires"
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi.material_override = _wire_material
+			sub.add_child(mi)
+			surf["mesh_instance"] = mi
+		mi.mesh = arr_mesh
+
+
+## Shared 2D greedy micro-quad mesher used by both world wire chunks and
+## local SubLevel wire surfaces.
+func _build_faces_mesh(
+	face_keys: Array,
+	faces_map: Dictionary,
+	cs: Vector3,
+	cell_center_fn: Callable,
+	is_powered_fn: Callable
+) -> ArrayMesh:
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var colors := PackedColorArray()
 	var indices := PackedInt32Array()
 
-	var cs: Vector3 = _grid.cell_size if (_grid != null and is_instance_valid(_grid)) else Vector3.ONE
 	var visited := PackedByteArray()
 	visited.resize(FACE_TEXEL_COUNT)
 
-	var face_dict: Dictionary = _chunk_faces[chunk]
-	for fkey: Array in face_dict:
-		var bytes: PackedByteArray = _faces.get(fkey, PackedByteArray())
+	for fkey: Array in face_keys:
+		var bytes: PackedByteArray = faces_map.get(fkey, PackedByteArray())
 		if bytes.size() != FACE_TEXEL_COUNT:
 			continue
 		var cell: Vector3i = fkey[0]
@@ -1460,14 +1943,9 @@ func _rebuild_chunk_mesh(chunk: Vector2i) -> void:
 		var texel_u: float = u_size / float(TEXELS_PER_BLOCK)
 		var texel_v: float = v_size / float(TEXELS_PER_BLOCK)
 
-		var center_world: Vector3
-		if _grid != null and is_instance_valid(_grid):
-			center_world = _grid.to_global(_grid.map_to_local(cell))
-		else:
-			center_world = Vector3(cell) + Vector3(0.5, 0.5, 0.5)
-
+		var center_pos: Vector3 = cell_center_fn.call(cell)
 		var face_origin: Vector3 = (
-			center_world
+			center_pos
 			+ n_vec * (n_half + SURFACE_LIFT)
 			- u_vec * (0.5 * u_size)
 			- v_vec * (0.5 * v_size)
@@ -1482,19 +1960,17 @@ func _rebuild_chunk_mesh(chunk: Vector2i) -> void:
 					col += 1
 					continue
 
-				var powered_val: bool = is_texel_powered(cell, face, col, row)
+				var powered_val: bool = bool(is_powered_fn.call(cell, face, col, row))
 
-				# Expand width along +u
 				var w: int = 1
 				while col + w < TEXELS_PER_BLOCK:
 					var nidx: int = row * TEXELS_PER_BLOCK + (col + w)
 					if visited[nidx] != 0 or bytes[nidx] == 0:
 						break
-					if is_texel_powered(cell, face, col + w, row) != powered_val:
+					if bool(is_powered_fn.call(cell, face, col + w, row)) != powered_val:
 						break
 					w += 1
 
-				# Expand height along +v
 				var h: int = 1
 				while row + h < TEXELS_PER_BLOCK:
 					var row_ok: bool = true
@@ -1503,7 +1979,7 @@ func _rebuild_chunk_mesh(chunk: Vector2i) -> void:
 						if visited[ridx] != 0 or bytes[ridx] == 0:
 							row_ok = false
 							break
-						if is_texel_powered(cell, face, col + k, row + h) != powered_val:
+						if bool(is_powered_fn.call(cell, face, col + k, row + h)) != powered_val:
 							row_ok = false
 							break
 					if not row_ok:
@@ -1529,7 +2005,6 @@ func _rebuild_chunk_mesh(chunk: Vector2i) -> void:
 					normals.append(n_vec)
 					colors.append(COLOR_ON if powered_val else COLOR_OFF)
 
-				# Clockwise winding when viewed against +n (since u x v == +n).
 				indices.append_array(PackedInt32Array([
 					base_v, base_v + 2, base_v + 1,
 					base_v, base_v + 3, base_v + 2,
@@ -1538,12 +2013,7 @@ func _rebuild_chunk_mesh(chunk: Vector2i) -> void:
 				col += w
 
 	if verts.is_empty():
-		if _chunk_meshes.has(chunk):
-			var empty_mi: MeshInstance3D = _chunk_meshes[chunk]
-			_chunk_meshes.erase(chunk)
-			if is_instance_valid(empty_mi):
-				empty_mi.queue_free()
-		return
+		return null
 
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
@@ -1554,16 +2024,7 @@ func _rebuild_chunk_mesh(chunk: Vector2i) -> void:
 
 	var arr_mesh := ArrayMesh.new()
 	arr_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-
-	var mi: MeshInstance3D = _chunk_meshes.get(chunk)
-	if mi == null or not is_instance_valid(mi):
-		mi = MeshInstance3D.new()
-		mi.name = "WireChunk_%d_%d" % [chunk.x, chunk.y]
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.material_override = _wire_material
-		_visual_root.add_child(mi)
-		_chunk_meshes[chunk] = mi
-	mi.mesh = arr_mesh
+	return arr_mesh
 
 
 # ==============================================================================
@@ -1611,6 +2072,60 @@ func show_texel_preview(
 	var p10: Vector3 = face_origin + u_vec * (float(u_max + 1) * texel_u) + v_vec * (float(v_min) * texel_v)
 	var p11: Vector3 = face_origin + u_vec * (float(u_max + 1) * texel_u) + v_vec * (float(v_max + 1) * texel_v)
 	var p01: Vector3 = face_origin + u_vec * (float(u_min) * texel_u) + v_vec * (float(v_max + 1) * texel_v)
+
+	_preview_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
+	_preview_mesh.surface_set_color(preview_color)
+	for pair in [[p00, p10], [p10, p11], [p11, p01], [p01, p00]]:
+		_preview_mesh.surface_add_vertex(pair[0])
+		_preview_mesh.surface_add_vertex(pair[1])
+	_preview_mesh.surface_end()
+
+
+func show_sublevel_texel_preview(
+	sublevel: SubLevel,
+	cell: Vector3i,
+	face: int,
+	u: int,
+	v: int,
+	radius: int = 0,
+	status_text: String = "",
+	preview_color: Color = Color(1.0, 0.45, 0.2, 0.95)
+) -> void:
+	if sublevel == null or not is_instance_valid(sublevel):
+		hide_preview()
+		return
+	_ensure_preview_mesh()
+	_preview_mesh_instance.visible = true
+	_preview_mesh.clear_surfaces()
+	_update_status_badge(status_text, preview_color)
+
+	var cs: Vector3 = sublevel.block_size
+	var center_local: Vector3 = sublevel.cell_center_local(cell)
+	var n_vec := Vector3(FACE_NORMALS[face])
+	var u_vec := Vector3(FACE_U_AXES[face])
+	var v_vec := Vector3(FACE_V_AXES[face])
+
+	var n_half: float = absf(n_vec.dot(cs)) * 0.5
+	var u_size: float = absf(u_vec.dot(cs))
+	var v_size: float = absf(v_vec.dot(cs))
+	var texel_u: float = u_size / float(TEXELS_PER_BLOCK)
+	var texel_v: float = v_size / float(TEXELS_PER_BLOCK)
+
+	var u_min: int = maxi(0, u - radius)
+	var u_max: int = mini(TEXELS_PER_BLOCK - 1, u + radius)
+	var v_min: int = maxi(0, v - radius)
+	var v_max: int = mini(TEXELS_PER_BLOCK - 1, v + radius)
+
+	var face_origin: Vector3 = (
+		center_local
+		+ n_vec * (n_half + SURFACE_LIFT * 2.0)
+		- u_vec * (0.5 * u_size)
+		- v_vec * (0.5 * v_size)
+	)
+	var p00: Vector3 = sublevel.to_global(face_origin + u_vec * (float(u_min) * texel_u) + v_vec * (float(v_min) * texel_v))
+	var p10: Vector3 = sublevel.to_global(face_origin + u_vec * (float(u_max + 1) * texel_u) + v_vec * (float(v_min) * texel_v))
+	var p11: Vector3 = sublevel.to_global(face_origin + u_vec * (float(u_max + 1) * texel_u) + v_vec * (float(v_max + 1) * texel_v))
+	var p01: Vector3 = sublevel.to_global(face_origin + u_vec * (float(u_min) * texel_u) + v_vec * (float(v_max + 1) * texel_v))
 
 	_preview_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
 	_preview_mesh.surface_set_color(preview_color)
@@ -1729,6 +2244,14 @@ func clear_all() -> void:
 		if is_instance_valid(mi):
 			mi.queue_free()
 	_chunk_meshes.clear()
+
+	for sid_val: Variant in _sublevel_surfaces:
+		var surf: Dictionary = _sublevel_surfaces[sid_val]
+		var smi: Variant = surf.get("mesh_instance")
+		if smi != null and is_instance_valid(smi):
+			(smi as Node).queue_free()
+	_sublevel_surfaces.clear()
+	_sublevel_texel_to_net.clear()
 
 	for hw in _hanging_wires:
 		if is_instance_valid(hw):

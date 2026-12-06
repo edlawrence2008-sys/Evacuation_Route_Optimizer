@@ -1,0 +1,70 @@
+[gd_scene load_steps=9 format=3]
+
+[ext_resource type="Script" path="res://scripts/useables/flashlight_component.gd" id="1_flash"]
+
+[sub_resource type="StandardMaterial3D" id="Mat_body"]
+albedo_color = Color(0.14, 0.15, 0.17, 1)
+metallic = 0.75
+roughness = 0.32
+
+[sub_resource type="StandardMaterial3D" id="Mat_bezel"]
+albedo_color = Color(0.24, 0.25, 0.28, 1)
+metallic = 0.85
+roughness = 0.22
+
+[sub_resource type="StandardMaterial3D" id="Mat_lens"]
+albedo_color = Color(1, 0.96, 0.85, 1)
+roughness = 0.15
+emission_enabled = false
+emission = Color(1, 0.94, 0.78, 1)
+emission_energy_multiplier = 3.0
+
+[sub_resource type="CylinderMesh" id="Mesh_handle"]
+top_radius = 0.042
+bottom_radius = 0.042
+height = 0.34
+material = SubResource("Mat_body")
+
+[sub_resource type="CylinderMesh" id="Mesh_head"]
+top_radius = 0.068
+bottom_radius = 0.045
+height = 0.12
+material = SubResource("Mat_bezel")
+
+[sub_resource type="CylinderMesh" id="Mesh_lens"]
+top_radius = 0.06
+bottom_radius = 0.06
+height = 0.015
+material = SubResource("Mat_lens")
+
+[node name="Flashlight" type="Node3D"]
+metadata/hand_size = 0.22
+
+[node name="Handle" type="MeshInstance3D" parent="."]
+rotation = Vector3(1.5708, 0, 0)
+mesh = SubResource("Mesh_handle")
+
+[node name="Head" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0, -0.22)
+rotation = Vector3(1.5708, 0, 0)
+mesh = SubResource("Mesh_head")
+
+[node name="Lens" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0, -0.282)
+rotation = Vector3(1.5708, 0, 0)
+mesh = SubResource("Mesh_lens")
+
+[node name="BeamLight" type="SpotLight3D" parent="."]
+position = Vector3(0, 0, -0.3)
+visible = false
+light_color = Color(1, 0.95, 0.84, 1)
+light_energy = 5.5
+shadow_enabled = true
+spot_range = 44.0
+spot_attenuation = 1.4
+spot_angle = 36.0
+spot_angle_attenuation = 0.65
+
+[node name="FlashlightComponent" type="Node" parent="."]
+cooldown = 0.18
+script = ExtResource("1_flash")

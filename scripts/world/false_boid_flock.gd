@@ -22,9 +22,9 @@ const CLOUD_SAMPLE_COUNT: int = 28
 ## Radius and strength are deliberately much smaller than the old map-scale
 ## attractor. A huge, strong attractor crushed every particle into a tight ball
 ## under the leader and made the whole flock read as a hovering UFO.
-@export var attractor_radius: float = 180.0
-@export var attractor_strength: float = 12.0
-@export var attractor_attenuation: float = 0.6
+@export var attractor_radius: float = 65.0
+@export var attractor_strength: float = 8.0
+@export var attractor_attenuation: float = 1.2
 ## Keep the flock near the player instead of perches; perching is disabled
 ## while this is on.
 @export var follow_player: bool = false
@@ -108,8 +108,8 @@ const CLOUD_SAMPLE_COUNT: int = 28
 @export_range(0.0, 1.0, 0.01) var hotspot_chance: float = 0.22
 @export var hotspot_radius: float = 18.0
 ## Negative attractor strength used when a leader is in an over-dense cluster.
-@export var repel_strength: float = 25.0
-@export var repel_duration: float = 1.5
+@export var repel_strength: float = 10.0
+@export var repel_duration: float = 1.0
 
 var flock_group: StringName = &"default"
 var _flock_layer: int = 1
@@ -119,6 +119,7 @@ var _leader: Node3D = null
 var _leader_sprite: Sprite3D = null
 var _leader_frame_time: float = 0.0
 var _attractor: GPUParticlesAttractorSphere3D = null
+var _inner_repulsor: GPUParticlesAttractorSphere3D = null
 var _velocity: Vector3 = Vector3.ZERO
 var _repel_timer: float = 0.0
 var _perches: Array[Node] = []
@@ -233,6 +234,8 @@ func set_flock_layer(layer: int) -> void:
 	_flock_layer = maxi(layer, 1)
 	if _attractor != null and is_instance_valid(_attractor):
 		_attractor.cull_mask = _flock_layer
+	if _inner_repulsor != null and is_instance_valid(_inner_repulsor):
+		_inner_repulsor.cull_mask = _flock_layer
 
 
 func _ready() -> void:
@@ -335,6 +338,19 @@ func _ensure_attractor() -> void:
 	_attractor.strength = attractor_strength
 	_attractor.attenuation = attractor_attenuation
 	_attractor.cull_mask = _flock_layer
+
+	# Inner repulsor (matching the original c9a5e40 nested setup) deflects
+	# birds before they collapse linearly onto the leader point.
+	_inner_repulsor = get_node_or_null("Leader/InnerRepulsor") as GPUParticlesAttractorSphere3D
+	if _inner_repulsor == null:
+		_inner_repulsor = GPUParticlesAttractorSphere3D.new()
+		_inner_repulsor.name = "InnerRepulsor"
+		_leader.add_child(_inner_repulsor)
+
+	_inner_repulsor.radius = 14.0
+	_inner_repulsor.strength = -16.0
+	_inner_repulsor.attenuation = 1.0
+	_inner_repulsor.cull_mask = _flock_layer
 
 
 ## Called by the director when this leader is in an over-dense cluster. The
@@ -1216,6 +1232,9 @@ func get_flock_layer() -> int:
 
 
 func get_source_emitter() -> Node:
+	if not is_instance_valid(_source_emitter):
+		_source_emitter = null
+		return null
 	return _source_emitter
 
 

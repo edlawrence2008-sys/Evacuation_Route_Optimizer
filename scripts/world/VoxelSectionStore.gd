@@ -1646,3 +1646,94 @@ static func decompress_blob(data: PackedByteArray) -> PackedByteArray:
 		return PackedByteArray()
 
 	return data.slice(4).decompress(size, FileAccess.COMPRESSION_ZSTD)
+
+
+## Returns every occupied cell across all columns in the store.
+func get_all_cells() -> Array[Vector3i]:
+	var result: Array[Vector3i] = []
+	for column: Vector2i in get_column_chunks():
+		result.append_array(get_column_cell_list(column))
+	return result
+
+
+## Populates the store from a legacy `{Vector3i: {"item", "orientation", "color"}}`
+## dictionary, clearing any previous contents.
+func from_cell_dict(data: Dictionary) -> void:
+	clear()
+	for cell_value: Variant in data:
+		var cell: Vector3i = cell_value
+		var entry: Dictionary = data[cell]
+		var item: int = int(entry.get("item", INVALID))
+		if item < 0:
+			continue
+		set_cell(
+			cell,
+			item,
+			int(entry.get("orientation", 0)),
+			int(entry.get("color", -1))
+		)
+
+
+## Exports all occupied cells as `{Vector3i: {"item", "orientation", "color"}}`.
+func to_cell_dict() -> Dictionary:
+	var result: Dictionary = {}
+	for column: Vector2i in get_column_chunks():
+		for entry: Dictionary in get_column_entries(column):
+			var pos: Vector3i = entry["position"]
+			result[pos] = {
+				"item": int(entry["item"]),
+				"orientation": int(entry["orientation"]),
+				"color": int(entry.get("color", -1)),
+			}
+	return result
+
+
+## JSON-safe section-based snapshot: one ZSTD-compressed VXL1 blob per column.
+func serialize_store() -> Array:
+	var out: Array = []
+	var columns: Array[Vector2i] = get_column_chunks()
+	columns.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		return a.x < b.x if a.x != b.x else a.y < b.y
+	)
+	for column: Vector2i in columns:
+		var blob: PackedByteArray = serialize_column_compressed(column)
+		if blob.is_empty():
+			continue
+		out.append({
+			"col": [column.x, column.y],
+			"blob": Marshalls.raw_to_base64(blob),
+		})
+	return out
+
+
+## Imports a snapshot produced by `serialize_store()`, replacing current contents.
+func import_store(entries: Array) -> int:
+	clear()
+	var total: int = 0
+	for entry_value: Variant in entries:
+		if not entry_value is Dictionary:
+			continue
+		var entry: Dictionary = entry_value
+		var col_raw: Variant = entry.get("col", [])
+		var blob_b64: String = String(entry.get("blob", ""))
+		if not (col_raw is Array) or (col_raw as Array).size() < 2 or blob_b64.is_empty():
+			continue
+		var col_arr: Array = col_raw
+		var column := Vector2i(int(col_arr[0]), int(col_arr[1]))
+		var blob: PackedByteArray = Marshalls.base64_to_raw(blob_b64)
+		if blob.is_empty():
+			continue
+		var decoded: Array[Dictionary] = decode_column_compressed(column, blob)
+		for row: Dictionary in decoded:
+			var cell: Vector3i = row["position"]
+			var item: int = int(row.get("item", INVALID))
+			if item < 0:
+				continue
+			set_cell(
+				cell,
+				item,
+				int(row.get("orientation", 0)),
+				int(row.get("color", -1))
+			)
+			total += 1
+	return total
