@@ -156,9 +156,8 @@ var save_editor_world_action: Callable = save_editor_world
 @export_group("Baked Flow Fields")
 @export var enable_flow_fields: bool = true
 
-## Create the per-grid WaterSystem on _ready. Experiment fixtures disable it so
-## a batch of disposable grids does not leave water systems behind.
-@export var enable_water_system: bool = true
+## Legacy grid WaterSystem toggle (disabled by default; WaterWorld is active).
+@export var enable_water_system: bool = false
 ## Spawn 4x4x4 debris particles with voxel collision when blocks are removed.
 @export var enable_break_particles: bool = true
 @export var flow_field_max_cache: int = 32
@@ -3012,11 +3011,17 @@ func remove_block(cell: Vector3i, spawn_particles: bool = true) -> bool:
 	var item: int = get_block_item(cell)
 	if item == GridMap.INVALID_CELL_ITEM:
 		return false
+	var orientation: int = get_block_orientation(cell)
 	var color_index: int = get_block_color(cell)
 
-	var before: Dictionary = {}
+	var removed_restore: Array[Dictionary] = []
 	if stability_enabled and collapse_enabled and not _structural_busy:
-		before = _structural_snapshot([cell])
+		removed_restore.append({
+			"cell": cell,
+			"item": item,
+			"orientation": orientation,
+			"color": color_index,
+		})
 
 	_untrack_cell(cell)
 	mark_chunk_dirty(cell_to_chunk(cell))
@@ -3024,7 +3029,7 @@ func remove_block(cell: Vector3i, spawn_particles: bool = true) -> bool:
 	block_removed.emit(cell)
 	if spawn_particles and _break_particles != null:
 		_break_particles.spawn_block(cell, item, color_index)
-	_apply_structure_after_edit([cell], before)
+	_apply_structure_after_edit([cell], {}, false, removed_restore)
 
 	return true
 
@@ -3287,7 +3292,8 @@ func get_stability_field(cells: Array[Vector3i]) -> Dictionary:
 func _apply_structure_after_edit(
 	seeds: Array[Vector3i],
 	before: Dictionary = {},
-	placement: bool = false
+	placement: bool = false,
+	removed_restore: Array[Dictionary] = []
 ) -> void:
 	_stability_overlay_dirty = true
 
@@ -3299,6 +3305,16 @@ func _apply_structure_after_edit(
 		return
 	if seeds.is_empty():
 		return
+	if not placement and not removed_restore.is_empty() and removed_restore.size() == seeds.size():
+		var stability := get_structural_stability()
+		var can_skip: bool = true
+		for entry: Dictionary in removed_restore:
+			var cell: Vector3i = entry["cell"]
+			if stability.reach_of(int(entry["item"])) > 1 or has_block(cell + Vector3i(0, 1, 0)):
+				can_skip = false
+				break
+		if can_skip:
+			return
 
 	var placed: Dictionary = {}
 	if placement:
@@ -3321,8 +3337,15 @@ func _apply_structure_after_edit(
 			get_structural_stability().decision_radius()
 		)
 
+		var candidate_unsupported: Array[Vector3i] = []
+		var decision_r: int = get_structural_stability().decision_radius()
 		for center: Vector3i in centers:
-			var result: Dictionary = get_structural_stability().evaluate_around(center)
+			var extra_seeds: Array[Vector3i] = []
+			if placement and pass_index == 0 and pending.size() > 1:
+				for p_cell: Vector3i in pending:
+					if absi(p_cell.x - center.x) + absi(p_cell.z - center.z) <= decision_r:
+						extra_seeds.append(p_cell)
+			var result: Dictionary = get_structural_stability().evaluate_around(center, extra_seeds)
 			if bool(result.get("aborted", false)):
 				continue
 
@@ -3338,6 +3361,21 @@ func _apply_structure_after_edit(
 					if placed.has(cell):
 						unsupported[cell] = true
 					continue
+				candidate_unsupported.append(cell)
+
+		if not placement and not candidate_unsupported.is_empty():
+			if pass_index == 0 and previous.is_empty() and not removed_restore.is_empty():
+				for entry: Dictionary in removed_restore:
+					_sections.set_cell(
+						entry["cell"],
+						int(entry["item"]),
+						int(entry["orientation"]),
+						int(entry["color"])
+					)
+				previous = _structural_snapshot(seeds)
+				for entry: Dictionary in removed_restore:
+					_sections.remove_cell(entry["cell"])
+			for cell: Vector3i in candidate_unsupported:
 				if int(previous.get(cell, 0)) > 0:
 					unsupported[cell] = true
 
@@ -4275,6 +4313,8 @@ func get_chunk_lod_stats() -> Dictionary:
 
 
 func _ensure_water_system() -> WaterSystem:
+	if not enable_water_system:
+		return null
 	if _water_system == null or not is_instance_valid(_water_system):
 		_water_system = WaterSystem.new()
 		_water_system.name = "WaterSystem"
@@ -4290,6 +4330,8 @@ func _ensure_water_system() -> WaterSystem:
 
 
 func get_water_system() -> WaterSystem:
+	if not enable_water_system:
+		return null
 	return _ensure_water_system()
 
 

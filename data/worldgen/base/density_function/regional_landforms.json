@@ -1,0 +1,81 @@
+{
+  "type": "lerp",
+  "t": {
+    "type": "spline",
+    "coordinate": "erosion_signed",
+    "points": [
+      { "location": -0.12, "value": 0.0, "derivative": 0.0 },
+      { "location":  0.12, "value": 1.0, "derivative": 0.0 }
+    ]
+  },
+  "a": {
+    "type": "lerp",
+    "t": {
+      "type": "spline",
+      "coordinate": "region_selector",
+      "points": [
+        { "location": -0.15, "value": 0.0, "derivative": 0.0 },
+        { "location":  0.15, "value": 1.0, "derivative": 0.0 }
+      ]
+    },
+    "a": {
+      "type": "spline",
+      "coordinate": "ridges_folded",
+      "points": [
+        { "location": 0.0,  "value": -0.08, "derivative": 1.0 },
+        { "location": 0.08, "value": 0.06,  "derivative": 1.4 },
+        { "location": 0.18, "value": 0.24,  "derivative": 0.2 },
+        { "location": 0.45, "value": 0.28,  "derivative": 0.4 },
+        { "location": 0.65, "value": 0.42,  "derivative": 0.1 },
+        { "location": 1.0,  "value": 0.44,  "derivative": 0.0 }
+      ]
+    },
+    "b": {
+      "type": "mul",
+      "argument1": 0.14,
+      "argument2": {
+        "type": "noise_2d",
+        "noise": "surface_jitter",
+        "xz_scale": 0.45
+      }
+    }
+  },
+  "b": {
+    "type": "lerp",
+    "t": {
+      "type": "spline",
+      "coordinate": "region_selector",
+      "points": [
+        { "location": -0.15, "value": 0.0, "derivative": 0.0 },
+        { "location":  0.15, "value": 1.0, "derivative": 0.0 }
+      ]
+    },
+    "a": {
+      "type": "spline",
+      "coordinate": "ridges_folded",
+      "points": [
+        { "location": 0.0,  "value": -0.10, "derivative": 1.2 },
+        { "location": 0.12, "value": 0.10,  "derivative": 1.0 },
+        { "location": 0.35, "value": 0.22,  "derivative": 0.2 },
+        { "location": 0.65, "value": 0.34,  "derivative": 0.2 },
+        { "location": 1.0,  "value": 0.38,  "derivative": 0.0 }
+      ]
+    },
+    "b": {
+      "type": "add",
+      "argument1": -0.04,
+      "argument2": {
+        "type": "mul",
+        "argument1": -0.09,
+        "argument2": {
+          "type": "abs",
+          "argument": {
+            "type": "noise_2d",
+            "noise": "surface_jitter",
+            "xz_scale": 0.85
+          }
+        }
+      }
+    }
+  }
+}

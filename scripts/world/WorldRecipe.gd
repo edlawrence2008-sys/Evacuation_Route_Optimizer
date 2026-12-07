@@ -111,17 +111,73 @@ func prepare_for_threads() -> void:
 		scenario.prepare_for_threads()
 
 
+## True when this recipe can supply direct coarse LOD1-LOD4 samples without
+## blocking on full per-chunk generation (even when LOD-aware overlays exist).
+func supports_direct_lod() -> bool:
+	if generator == null or not generator.has_method("sample_lod_region_mip"):
+		return false
+	if scenario != null:
+		return false
+	for overlay in overlays:
+		if overlay == null:
+			continue
+		if overlay.has_method("apply_lod_region_mip"):
+			continue
+		if overlay.has_method("is_lod_compatible") and bool(overlay.is_lod_compatible()):
+			continue
+		return false
+	return true
+
+
+## Unified LOD1 sampler across the base generator and any LOD-aware overlays.
+func sample_lod1_mip(chunk: Vector2i, context: Dictionary = {}) -> Dictionary:
+	if generator == null or not generator.has_method("sample_lod1_mip"):
+		return {}
+	var mip: Dictionary = generator.sample_lod1_mip(chunk, context)
+	for overlay in overlays:
+		if overlay != null and overlay.has_method("apply_lod1_mip"):
+			overlay.apply_lod1_mip(chunk, mip, context)
+	return mip
+
+
+## Unified LOD3/LOD4 region sampler across the base generator and overlays.
+func sample_lod_region_mip(
+	region_origin_chunk: Vector2i,
+	span_chunks: int,
+	step: int,
+	active_mask: PackedByteArray = PackedByteArray()
+) -> Dictionary:
+	if generator == null or not generator.has_method("sample_lod_region_mip"):
+		return {}
+	var mip: Dictionary = generator.sample_lod_region_mip(
+		region_origin_chunk,
+		span_chunks,
+		step,
+		active_mask
+	)
+	if mip.is_empty():
+		return mip
+	for overlay in overlays:
+		if overlay != null and overlay.has_method("apply_lod_region_mip"):
+			overlay.apply_lod_region_mip(region_origin_chunk, span_chunks, step, mip)
+	return mip
+
+
 ## Builds one chunk into a fresh VoxelSectionStore and returns its raw section
 ## map (`{sy: Section}`) + `min_y`, avoiding a ZSTD compress/decompress cycle
 ## when ChunkStreamer loads procedurally generated chunks directly.
 func generate_chunk_sections(chunk: Vector2i) -> Dictionary:
 	var store = VoxelSectionStoreScript.new()
+	var fluid_cells: Array = []
+	var flow_vectors: Dictionary = {}
 	var context: Dictionary = {
 		"chunk_size": VoxelSectionStoreScript.SIZE,
 		"min_y": min_y,
 		"max_y": max_y,
 		"water_level": water_level,
 		"recipe": get_recipe_id(),
+		"fluid_cells": fluid_cells,
+		"flow_vectors": flow_vectors,
 	}
 
 	_apply_stage(generator, chunk, context, store)
@@ -131,25 +187,40 @@ func generate_chunk_sections(chunk: Vector2i) -> Dictionary:
 
 	_apply_stage(scenario, chunk, context, store)
 
-	if store.get_column_cell_count(chunk) == 0:
+	if store.get_column_cell_count(chunk) == 0 and fluid_cells.is_empty():
 		return {}
 
-	return {
+	var result: Dictionary = {
 		"sections": store.extract_column_sections(chunk),
 		"min_y": store.get_column_min_y(chunk),
 	}
+	if not fluid_cells.is_empty():
+		result["fluid_cells"] = fluid_cells
+	if not flow_vectors.is_empty():
+		result["flow_vectors"] = flow_vectors
+	var water_bundle: Variant = context.get("water_bundle", null)
+	if water_bundle is Dictionary and not (water_bundle as Dictionary).is_empty():
+		result["water_bundle"] = water_bundle
+	var foliage_spawns: Variant = context.get("foliage_spawns", null)
+	if foliage_spawns is Array and not (foliage_spawns as Array).is_empty():
+		result["foliage_spawns"] = foliage_spawns
+	return result
 
 
 ## Builds one chunk in the current on-disk format (version 2: compressed 3D
 ## sections). Returns an empty dictionary when the recipe produces nothing.
 func generate_chunk_data(chunk: Vector2i) -> Dictionary:
 	var store = VoxelSectionStoreScript.new()
+	var fluid_cells: Array = []
+	var flow_vectors: Dictionary = {}
 	var context: Dictionary = {
 		"chunk_size": VoxelSectionStoreScript.SIZE,
 		"min_y": min_y,
 		"max_y": max_y,
 		"water_level": water_level,
 		"recipe": get_recipe_id(),
+		"fluid_cells": fluid_cells,
+		"flow_vectors": flow_vectors,
 	}
 
 	_apply_stage(generator, chunk, context, store)

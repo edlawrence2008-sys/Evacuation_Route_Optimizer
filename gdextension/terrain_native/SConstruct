@@ -7,6 +7,11 @@ import sys
 env = SConscript("godot-cpp/SConstruct")
 
 env.Append(CPPPATH=["src/"])
+if env.get("use_mingw", False) or env["platform"] == "linux":
+    opt_flag = "-O3" if env["target"] == "template_release" else "-O2"
+    env.Append(CCFLAGS=[opt_flag])
+elif env.get("is_msvc", False):
+    env.Append(CCFLAGS=["/O2"])
 sources = Glob("src/*.cpp")
 
 target_name = "libterrain_native.{}.{}.{}".format(

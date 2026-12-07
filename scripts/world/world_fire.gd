@@ -604,6 +604,7 @@ func _ensure_fire_visual() -> void:
 	_visual.multimesh = _multimesh
 	_material = ShaderMaterial.new()
 	_material.shader = FIRE_SHADER
+	_material.render_priority = 2
 	_material.set_shader_parameter("fire_texture", FIRE_TEXTURE)
 	_material.set_shader_parameter("frame_count", fire_frame_count())
 	_material.set_shader_parameter("frames_per_second", 14.0)

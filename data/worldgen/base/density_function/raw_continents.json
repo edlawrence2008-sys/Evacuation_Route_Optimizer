@@ -1,0 +1,36 @@
+{
+  "type": "cache_2d",
+  "argument": {
+    "type": "spline",
+    "coordinate": {
+      "type": "abs",
+      "argument": {
+        "type": "domain_warp",
+        "scale": 18.0,
+        "argument": {
+          "type": "noise_2d",
+          "noise": "continents",
+          "xz_scale": 1.0
+        },
+        "shift_x": {
+          "type": "noise_2d",
+          "noise": "ridges",
+          "xz_scale": 0.6
+        },
+        "shift_z": {
+          "type": "noise_2d",
+          "noise": "humidity",
+          "xz_scale": 0.6
+        }
+      }
+    },
+    "points": [
+      { "location": 0.0,  "value": -0.55, "derivative": 1.5 },
+      { "location": 0.14, "value": -0.18, "derivative": 2.2 },
+      { "location": 0.24, "value": 0.12,  "derivative": 1.6 },
+      { "location": 0.45, "value": 0.38,  "derivative": 0.8 },
+      { "location": 0.75, "value": 0.58,  "derivative": 0.5 },
+      { "location": 1.0,  "value": 0.72,  "derivative": 0.3 }
+    ]
+  }
+}

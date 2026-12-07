@@ -1,0 +1,9 @@
+{
+  "noise_type": "simplex",
+  "fractal_type": "fbm",
+  "frequency": 0.0055,
+  "octaves": 3,
+  "lacunarity": 2.0,
+  "gain": 0.5,
+  "salt": 303
+}

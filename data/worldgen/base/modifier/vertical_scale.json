@@ -1,0 +1,15 @@
+{
+  "priority": 5,
+  "load_predicate": {
+    "type": "config_number",
+    "key": "vertical_scale",
+    "not_equals": 1.0
+  },
+  "type": "wrap_density_function",
+  "target": "mountain_ridges",
+  "wrapper": {
+    "type": "mul",
+    "argument1": "$original",
+    "argument2": "$config:vertical_scale"
+  }
+}

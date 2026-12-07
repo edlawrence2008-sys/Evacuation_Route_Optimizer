@@ -31,6 +31,7 @@ $tests = @(
     @{ Name = "voxel_lod";            Mode = "script"; Path = "res://tests/voxel_lod_test.gd" },
     @{ Name = "voxel_color";          Mode = "script"; Path = "res://tests/voxel_color_test.gd" },
     @{ Name = "heightmap_generator";  Mode = "script"; Path = "res://tests/heightmap_generator_test.gd" },
+    @{ Name = "tectonic_worldgen";    Mode = "script"; Path = "res://tests/tectonic_worldgen_test.gd" },
     @{ Name = "png_map_generator";    Mode = "script"; Path = "res://tests/png_map_generator_test.gd" },
     @{ Name = "hazard";               Mode = "script"; Path = "res://tests/hazard_test.gd" },
     @{ Name = "optimizer_feedback";   Mode = "scene";  Path = "res://tests/optimizer_feedback_test.tscn" },

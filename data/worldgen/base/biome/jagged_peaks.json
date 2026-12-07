@@ -1,0 +1,15 @@
+{
+  "display_name": "Jagged Peaks",
+  "tags": ["is_mountain", "is_cold"],
+  "default_surface": "grass_rockier",
+  "default_subsurface": "dirt_rough_rock_1",
+  "climate": {
+    "temperature": [-1.0, 0.35],
+    "humidity": [-1.0, 1.0],
+    "continentalness": [0.04, 1.0],
+    "erosion": [0.0, 0.12],
+    "ridges": [0.0, 1.0],
+    "depth": [-1.0, 1.0],
+    "offset": 0.0
+  }
+}

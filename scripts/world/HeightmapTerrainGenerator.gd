@@ -267,6 +267,14 @@ func sample_column(x: int, z: int) -> Dictionary:
 	}
 
 
+func _ensure_native_gen() -> Variant:
+	if not _native_checked:
+		_native_checked = true
+		if ClassDB.class_exists(&"TerrainNative"):
+			_native_gen = ClassDB.instantiate(&"TerrainNative")
+	return _native_gen
+
+
 func prepare_for_threads() -> void:
 	super.prepare_for_threads()
 	_surface_item_id()
@@ -276,7 +284,9 @@ func prepare_for_threads() -> void:
 		BLOCK_IDS.id_for_name(mid_block)
 		BLOCK_IDS.id_for_name(rock_block)
 		BLOCK_IDS.id_for_name(peak_block)
-	if not _use_continuous_sampling():
+	if _use_continuous_sampling():
+		_ensure_native_gen()
+	else:
 		_ensure_coarse()
 
 
@@ -309,12 +319,9 @@ func generate_into_store(
 	var span: int = chunk_size + 2
 	var heights := PackedInt32Array()
 	if _use_continuous_sampling():
-		if not _native_checked:
-			_native_checked = true
-			if ClassDB.class_exists(&"TerrainNative"):
-				_native_gen = ClassDB.instantiate(&"TerrainNative")
-		if _native_gen != null:
-			heights = _native_gen.generate_span_heights(
+		var native_gen: Variant = _ensure_native_gen()
+		if native_gen != null:
+			heights = native_gen.generate_span_heights(
 				origin.x - 1,
 				origin.y - 1,
 				span,
@@ -535,12 +542,9 @@ func generate_column(
 	var span: int = chunk_size + 2
 	var heights := PackedInt32Array()
 	if _use_continuous_sampling():
-		if not _native_checked:
-			_native_checked = true
-			if ClassDB.class_exists(&"TerrainNative"):
-				_native_gen = ClassDB.instantiate(&"TerrainNative")
-		if _native_gen != null:
-			heights = _native_gen.generate_span_heights(
+		var native_gen: Variant = _ensure_native_gen()
+		if native_gen != null:
+			heights = native_gen.generate_span_heights(
 				origin.x - 1,
 				origin.y - 1,
 				span,
@@ -685,15 +689,45 @@ func sample_lod1_mip(chunk: Vector2i, _context: Dictionary = {}) -> Dictionary:
 
 	var origin: Vector2i = chunk * SIZE_CHUNK
 	var coarse_depths := PackedInt32Array()
-	coarse_depths.resize(100) # 10 x 10 grid (8x8 interior + 1-coarse border)
-	coarse_depths.fill(-1000000)
+	if _use_continuous_sampling():
+		var native_gen: Variant = _ensure_native_gen()
+		if native_gen != null and native_gen.has_method("generate_stepped_heights"):
+			coarse_depths = native_gen.generate_stepped_heights(
+				origin.x - 1,
+				origin.y - 1,
+				10,
+				2,
+				noise_seed,
+				base_height,
+				amplitude,
+				scale,
+				octaves,
+				persistence,
+				lacunarity,
+				ridge_amount,
+				warp_strength,
+				mountain_boost,
+				terrace_steps,
+				enforce_walkable_slope
+			)
+			if not _is_unbounded() and coarse_depths.size() == 100:
+				for gx: int in 10:
+					for gz: int in 10:
+						var wx: int = origin.x + (gx - 1) * 2 + 1
+						var wz: int = origin.y + (gz - 1) * 2 + 1
+						if not covers(wx, wz):
+							coarse_depths[gx + gz * 10] = -1000000
 
-	for gx: int in 10:
-		for gz: int in 10:
-			var wx: int = origin.x + (gx - 1) * 2 + 1
-			var wz: int = origin.y + (gz - 1) * 2 + 1
-			if covers(wx, wz):
-				coarse_depths[gx + gz * 10] = _height_at(wx, wz)
+	if coarse_depths.size() != 100:
+		coarse_depths.resize(100) # 10 x 10 grid (8x8 interior + 1-coarse border)
+		coarse_depths.fill(-1000000)
+
+		for gx: int in 10:
+			for gz: int in 10:
+				var wx: int = origin.x + (gx - 1) * 2 + 1
+				var wz: int = origin.y + (gz - 1) * 2 + 1
+				if covers(wx, wz):
+					coarse_depths[gx + gz * 10] = _height_at(wx, wz)
 
 	var min_layers: int = maxi(1, ceili(float(maxi(1, column_depth)) * 0.5))
 	var cx_base: int = chunk.x * 8
@@ -733,7 +767,7 @@ func sample_lod1_mip(chunk: Vector2i, _context: Dictionary = {}) -> Dictionary:
 			var bottom_cy: int = mini(top_cy - min_layers + 1, min_nb_cy)
 			if world_depth_enabled:
 				var plane_cy: int = floori(float(world_depth_y) * 0.5)
-				bottom_cy = mini(bottom_cy, plane_cy)
+				bottom_cy = maxi(bottom_cy, plane_cy)
 
 			for cy: int in range(bottom_cy, top_cy + 1):
 				out[Vector3i(cx_base + lx, cy, cz_base + lz)] = (
@@ -777,17 +811,47 @@ func sample_lod_region_mip(
 	var coarse_per_side: int = maxi(1, (span_chunks * SIZE_CHUNK) / step)
 	var grid_span: int = coarse_per_side + 2
 	var origin_world: Vector2i = region_origin_chunk * SIZE_CHUNK
-	var heights := PackedInt32Array()
-	heights.resize(grid_span * grid_span)
-	heights.fill(-1000000)
-
 	var half_step: int = step >> 1
-	for gx in grid_span:
-		for gz in grid_span:
-			var wx: int = origin_world.x + (gx - 1) * step + half_step
-			var wz: int = origin_world.y + (gz - 1) * step + half_step
-			if covers(wx, wz):
-				heights[gx + gz * grid_span] = _height_at(wx, wz)
+	var heights := PackedInt32Array()
+	if _use_continuous_sampling():
+		var native_gen: Variant = _ensure_native_gen()
+		if native_gen != null and native_gen.has_method("generate_stepped_heights"):
+			heights = native_gen.generate_stepped_heights(
+				origin_world.x - step + half_step,
+				origin_world.y - step + half_step,
+				grid_span,
+				step,
+				noise_seed,
+				base_height,
+				amplitude,
+				scale,
+				octaves,
+				persistence,
+				lacunarity,
+				ridge_amount,
+				warp_strength,
+				mountain_boost,
+				terrace_steps,
+				enforce_walkable_slope
+			)
+			if not _is_unbounded() and heights.size() == grid_span * grid_span:
+				for gx in grid_span:
+					for gz in grid_span:
+						var wx: int = origin_world.x + (gx - 1) * step + half_step
+						var wz: int = origin_world.y + (gz - 1) * step + half_step
+						if not covers(wx, wz):
+							heights[gx + gz * grid_span] = -1000000
+
+	if heights.size() != grid_span * grid_span:
+		heights.resize(grid_span * grid_span)
+		heights.fill(-1000000)
+
+		for gx in grid_span:
+			for gz in grid_span:
+				var wx: int = origin_world.x + (gx - 1) * step + half_step
+				var wz: int = origin_world.y + (gz - 1) * step + half_step
+				if covers(wx, wz):
+					heights[gx + gz * grid_span] = _height_at(wx, wz)
 
 	var min_layers: int = maxi(1, ceili(float(maxi(1, column_depth)) / float(step)))
 	var plane_cy: int = floori(float(world_depth_y) / float(step))
@@ -857,7 +921,7 @@ func sample_lod_region_mip(
 			var min_nb_cy: int = floori(float(min_nb_h) / float(step))
 			var bottom_cy: int = mini(top_cy - min_layers + 1, min_nb_cy)
 			if world_depth_enabled:
-				bottom_cy = mini(bottom_cy, plane_cy)
+				bottom_cy = maxi(bottom_cy, plane_cy)
 
 			col_top[gidx] = top_cy
 			col_bot[gidx] = bottom_cy

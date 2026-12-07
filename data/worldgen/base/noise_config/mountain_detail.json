@@ -1,0 +1,9 @@
+{
+  "noise_type": "simplex",
+  "fractal_type": "ridged",
+  "frequency": 0.018,
+  "octaves": 3,
+  "lacunarity": 2.1,
+  "gain": 0.5,
+  "salt": 707
+}

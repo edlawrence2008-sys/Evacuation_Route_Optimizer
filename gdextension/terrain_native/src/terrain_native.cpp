@@ -120,6 +120,26 @@ void TerrainNative::_bind_methods() {
 			&TerrainNative::generate_span_heights);
 
 	ClassDB::bind_method(
+			D_METHOD("generate_stepped_heights",
+					"origin_x",
+					"origin_z",
+					"span",
+					"step",
+					"seed",
+					"base_height",
+					"amplitude",
+					"scale",
+					"octaves",
+					"persistence",
+					"lacunarity",
+					"ridge_amount",
+					"warp_strength",
+					"mountain_boost",
+					"terrace_steps",
+					"enforce_walkable_slope"),
+			&TerrainNative::generate_stepped_heights);
+
+	ClassDB::bind_method(
 			D_METHOD("build_chunk_sections",
 					"heights",
 					"min_y",
@@ -182,8 +202,44 @@ PackedInt32Array TerrainNative::generate_span_heights(
 		float mountain_boost,
 		int32_t terrace_steps,
 		bool enforce_walkable_slope) const {
+	return generate_stepped_heights(
+			origin_x,
+			origin_z,
+			span,
+			1,
+			seed,
+			base_height,
+			amplitude,
+			scale,
+			octaves,
+			persistence,
+			lacunarity,
+			ridge_amount,
+			warp_strength,
+			mountain_boost,
+			terrace_steps,
+			enforce_walkable_slope);
+}
+
+PackedInt32Array TerrainNative::generate_stepped_heights(
+		int32_t origin_x,
+		int32_t origin_z,
+		int32_t span,
+		int32_t step,
+		int32_t seed,
+		int32_t base_height,
+		float amplitude,
+		float scale,
+		int32_t octaves,
+		float persistence,
+		float lacunarity,
+		float ridge_amount,
+		float warp_strength,
+		float mountain_boost,
+		int32_t terrace_steps,
+		bool enforce_walkable_slope) const {
 	PackedInt32Array heights;
-	if (span <= 0) {
+	if (span <= 0 || step <= 0) {
 		return heights;
 	}
 	heights.resize(span * span);
@@ -194,6 +250,7 @@ PackedInt32Array TerrainNative::generate_span_heights(
 	const float warp_scale = scale * 1.4f;
 	const float warp_inv = 1.0f / std::max(1.0f, warp_scale);
 	const float warp_amp = scale * 0.55f * warp_strength;
+	const float warp_gain = (warp_strength > 0.0f) ? (1.0f + warp_amp * 3.0f * warp_inv) : 1.0f;
 	const float cont_inv = 1.0f / std::max(1.0f, scale * 2.5f);
 
 	// Precompute fbm_deriv once per chunk instead of per column.
@@ -212,7 +269,6 @@ PackedInt32Array TerrainNative::generate_span_heights(
 			oct_amp *= pers;
 			freq *= lac;
 		}
-		const float warp_gain = (warp_strength > 0.0f) ? (1.0f + warp_amp * 3.0f * warp_inv) : 1.0f;
 		fbm_deriv = (deriv_sum / std::max(amp_norm, 0.0001f)) * (1.0f + ridge_amount) * warp_gain;
 		if (terrace_steps >= 2) {
 			fbm_deriv *= 1.5f;
@@ -220,9 +276,9 @@ PackedInt32Array TerrainNative::generate_span_heights(
 	}
 
 	for (int32_t z = 0; z < span; ++z) {
-		const int32_t wz = origin_z + z;
+		const int32_t wz = origin_z + z * step;
 		for (int32_t x = 0; x < span; ++x) {
-			const int32_t wx = origin_x + x;
+			const int32_t wx = origin_x + x * step;
 			float sx = static_cast<float>(wx);
 			float sz = static_cast<float>(wz);
 
@@ -263,7 +319,7 @@ PackedInt32Array TerrainNative::generate_span_heights(
 			}
 
 			const float h = static_cast<float>(base_height) + (n - 0.5f) * 2.0f * eff_amp * mask;
-			ptr[x + z * span] = static_cast<int32_t>(std::round(h));
+			ptr[x + z * span] = static_cast<int32_t>(std::floor(h));
 		}
 	}
 

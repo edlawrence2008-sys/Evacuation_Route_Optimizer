@@ -1,5 +1,6 @@
 #include "register_types.h"
 #include "terrain_native.h"
+#include "worldgen_native.h"
 
 #include <gdextension_interface.h>
 #include <godot_cpp/core/defs.hpp>
@@ -12,6 +13,7 @@ void initialize_terrain_native_module(ModuleInitializationLevel p_level) {
 		return;
 	}
 	GDREGISTER_CLASS(TerrainNative);
+	GDREGISTER_CLASS(WorldgenNative);
 }
 
 void uninitialize_terrain_native_module(ModuleInitializationLevel p_level) {

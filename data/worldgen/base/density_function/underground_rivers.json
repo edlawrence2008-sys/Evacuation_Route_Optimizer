@@ -1,0 +1,42 @@
+{
+  "type": "range_choice",
+  "input": "base_terrain",
+  "min_inclusive": 0.34,
+  "max_exclusive": 100.0,
+  "when_out_of_range": 0.0,
+  "when_in_range": {
+    "type": "range_choice",
+    "input": "raw_continents",
+    "min_inclusive": 0.0,
+    "max_exclusive": 2.0,
+    "when_out_of_range": 0.0,
+    "when_in_range": {
+      "type": "range_choice",
+      "input": "erosion_folded",
+      "min_inclusive": 0.0,
+      "max_exclusive": 0.28,
+      "when_out_of_range": 0.0,
+      "when_in_range": {
+        "type": "range_choice",
+        "input": "ridges_folded",
+        "min_inclusive": 0.0,
+        "max_exclusive": 0.06,
+        "when_out_of_range": 0.0,
+        "when_in_range": {
+          "type": "range_choice",
+          "input": {
+            "type": "y_clamped_gradient",
+            "from_y": -10.0,
+            "to_y": 14.0,
+            "from_value": -1.0,
+            "to_value": 1.0
+          },
+          "min_inclusive": -0.85,
+          "max_exclusive": 0.85,
+          "when_in_range": -1.5,
+          "when_out_of_range": 0.0
+        }
+      }
+    }
+  }
+}

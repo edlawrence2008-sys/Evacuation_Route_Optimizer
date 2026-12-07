@@ -760,6 +760,7 @@ func _make_multimesh(color: Color) -> MultiMesh:
 	var material := StandardMaterial3D.new()
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.render_priority = 2
 	material.vertex_color_use_as_albedo = true
 	material.albedo_color = color
 	box.material = material

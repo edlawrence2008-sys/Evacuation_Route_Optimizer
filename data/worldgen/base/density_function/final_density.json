@@ -1,0 +1,9 @@
+{
+  "type": "add",
+  "argument1": {
+    "type": "min",
+    "argument1": "base_terrain",
+    "argument2": "caves"
+  },
+  "argument2": "underground_rivers"
+}

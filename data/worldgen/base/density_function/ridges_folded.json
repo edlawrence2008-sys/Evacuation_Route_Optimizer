@@ -1,0 +1,11 @@
+{
+  "type": "cache_2d",
+  "argument": {
+    "type": "abs",
+    "argument": {
+      "type": "noise_2d",
+      "noise": "ridges",
+      "xz_scale": 1.0
+    }
+  }
+}

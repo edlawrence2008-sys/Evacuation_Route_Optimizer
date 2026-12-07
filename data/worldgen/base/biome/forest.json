@@ -1,0 +1,15 @@
+{
+  "display_name": "Forest",
+  "tags": ["is_forest", "is_wet"],
+  "default_surface": "grass_dirty",
+  "default_subsurface": "dirt_normal",
+  "climate": {
+    "temperature": [-0.45, 0.55],
+    "humidity": [0.2, 1.0],
+    "continentalness": [0.05, 1.0],
+    "erosion": [0.28, 1.0],
+    "ridges": [0.0, 1.0],
+    "depth": [-1.0, 1.0],
+    "offset": 0.0
+  }
+}

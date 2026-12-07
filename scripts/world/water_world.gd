@@ -22,8 +22,8 @@ const SHADER_PATH := "res://shaders/water_surface.gdshader"
 const SPLASH_3D_SHADER_PATH := "res://shaders/water_splash_3d.gdshader"
 const UNDERWATER_SHADER_PATH := "res://shaders/underwater_overlay.gdshader"
 const UNDERWATER_CAUSTICS_SHADER_PATH := "res://shaders/underwater_caustics.gdshader"
-const EDGE_SHADER_PATH := "res://addons/legacy_water/shaders/legacy_water_edge.gdshader"
-const EDGE_FOAM_TEXTURE_PATH := "res://addons/legacy_water/textures/sea_foam.png"
+const EDGE_SHADER_PATH := "res://scripts/world/water_edge.gdshader"
+const EDGE_FOAM_TEXTURE_PATH := "res://textures/particles/sea_foam.png"
 const SPLASH_TEXTURE_PATH := "res://textures/particles/splash_small.png"
 const MIST_TEXTURE_PATH := "res://textures/particles/smoke_large.png"
 const EDGE_FOAM_WIDTH := 5.0 / 16.0
@@ -132,6 +132,7 @@ var _material: ShaderMaterial = null
 var _edge_material: ShaderMaterial = null
 var _chunks: Dictionary = {} # Vector3i -> FluidChunk
 var _dirty_chunks: Array[Vector3i] = []
+var _baked_flow: Dictionary = {} # Vector2i(wx, wz) -> Vector2 downstream river current
 
 # Event-driven scheduled tick queue (O(1) head pointer + dedup set)
 var _tick_queue: Array[Vector3i] = []
@@ -161,6 +162,7 @@ var _entity_shape_cache: Dictionary = {} # instance_id -> {footprint: Vector2, s
 var _ambient_accum: float = 0.0
 var _cascade_accum: float = 0.0
 var _wave_active: bool = false
+var _wake_needs_clear_upload: bool = false
 
 # Splash particle pool (splash_small.png billboards)
 var _splash_pool: Array[CPUParticles3D] = []
@@ -370,12 +372,44 @@ func clear_all() -> void:
 			chunk.edge_mesh_instance.queue_free()
 	_chunks.clear()
 	_dirty_chunks.clear()
+	_baked_flow.clear()
 	_tick_queue.clear()
 	_tick_head = 0
 	_tick_queued.clear()
-	_sim_accum = 0.0
-	_entity_last_pos.clear()
-	_wake_sleeping_bodies()
+
+
+## Returns true when any fluid chunk in the (cx, cz) terrain column already holds water.
+func has_chunk_column(cx: int, cz: int) -> bool:
+	for key: Vector3i in _chunks.keys():
+		if key.x == cx and key.z == cz:
+			var chunk: FluidChunk = _chunks.get(key)
+			if chunk != null and chunk.wet_count > 0:
+				return true
+	return false
+
+
+## Unloads all fluid chunks in the given 2D (cx, cz) terrain chunk column so
+## WaterWorld stays in lockstep with ChunkStreamer unloads and never leaks.
+func unload_chunk_column(cx: int, cz: int) -> int:
+	var removed_keys: Array[Vector3i] = []
+	for key: Vector3i in _chunks.keys():
+		if key.x == cx and key.z == cz:
+			removed_keys.append(key)
+	for key: Vector3i in removed_keys:
+		var chunk: FluidChunk = _chunks.get(key)
+		if chunk != null:
+			if chunk.mesh_instance != null and is_instance_valid(chunk.mesh_instance):
+				chunk.mesh_instance.queue_free()
+			if chunk.edge_mesh_instance != null and is_instance_valid(chunk.edge_mesh_instance):
+				chunk.edge_mesh_instance.queue_free()
+		_chunks.erase(key)
+	if not _baked_flow.is_empty():
+		var ox: int = cx * CHUNK_SIZE
+		var oz: int = cz * CHUNK_SIZE
+		for lz in CHUNK_SIZE:
+			for lx in CHUNK_SIZE:
+				_baked_flow.erase(Vector2i(ox + lx, oz + lz))
+	return removed_keys.size()
 
 
 func _wake_sleeping_bodies() -> void:
@@ -554,6 +588,74 @@ func stamp_water_column(
 			placed += 1
 			if wake:
 				_schedule_cell(c)
+	return placed
+
+
+## Records a persistent downstream current vector for worldgen river columns.
+func set_baked_flow(wx: int, wz: int, flow: Vector2) -> void:
+	_baked_flow[Vector2i(wx, wz)] = flow
+
+
+## Stamps a packed worldgen water bundle (`{columns, surface_levels,
+## falling_columns, sloped_cells, flow_coords, flow_vecs}`) without waking simulation ticks.
+func stamp_worldgen_water(bundle: Dictionary) -> int:
+	if bundle.is_empty():
+		return 0
+	var cols: PackedInt32Array = bundle.get("columns", PackedInt32Array())
+	var placed: int = 0
+	var i: int = 0
+	var n: int = cols.size()
+	while i + 3 < n:
+		placed += stamp_water_column(cols[i], cols[i + 1], cols[i + 2], cols[i + 3], false, false)
+		i += 4
+
+	var surf: PackedInt32Array = bundle.get("surface_levels", PackedInt32Array())
+	var ui: int = 0
+	var un: int = surf.size()
+	while ui + 3 < un:
+		var sx: int = surf[ui]
+		var sy: int = surf[ui + 1]
+		var sz: int = surf[ui + 2]
+		var slvl: int = clampi(surf[ui + 3], 1, LEVEL_SOURCE)
+		if not _is_solid_cell(Vector3i(sx, sy, sz)):
+			if _set_state(sx, sy, sz, slvl, false):
+				placed += 1
+		ui += 4
+
+	var fall_cols: PackedInt32Array = bundle.get("falling_columns", PackedInt32Array())
+	var fi: int = 0
+	var fn: int = fall_cols.size()
+	var fall_state: int = LEVEL_FLOW_MAX | FLAG_FALLING
+	while fi + 3 < fn:
+		var fx: int = fall_cols[fi]
+		var fy0: int = fall_cols[fi + 1]
+		var fy1: int = fall_cols[fi + 2]
+		var fz: int = fall_cols[fi + 3]
+		for wy in range(fy0, fy1 + 1):
+			var c := Vector3i(fx, wy, fz)
+			if _is_solid_cell(c):
+				continue
+			if _set_state(fx, wy, fz, fall_state, false):
+				placed += 1
+		fi += 4
+
+	var sloped: PackedInt32Array = bundle.get("sloped_cells", PackedInt32Array())
+	var si: int = 0
+	var sn: int = sloped.size()
+	while si + 2 < sn:
+		var sx: int = sloped[si]
+		var sy: int = sloped[si + 1]
+		var sz: int = sloped[si + 2]
+		if not _is_solid_cell(Vector3i(sx, sy, sz)):
+			_set_state(sx, sy, sz, LEVEL_FLOW_MAX, false)
+		si += 3
+
+	var fcoords: PackedInt32Array = bundle.get("flow_coords", PackedInt32Array())
+	var fvecs: PackedVector2Array = bundle.get("flow_vecs", PackedVector2Array())
+	var fcount: int = mini(fcoords.size() >> 1, fvecs.size())
+	for j in fcount:
+		_baked_flow[Vector2i(fcoords[j * 2], fcoords[j * 2 + 1])] = fvecs[j]
+
 	return placed
 
 
@@ -1262,59 +1364,170 @@ func _rebuild_chunk_mesh(chunk: FluidChunk) -> void:
 					above_st = 0
 				var above_lvl := above_st & LEVEL_MASK
 				var above_solid := false if above_lvl > 0 else _is_solid_cell(Vector3i(wx, wy + 1, wz))
-				var is_surface := above_lvl == 0 and not above_solid and not is_fall
 
 				var x0 := float(wx) * cs
 				var x1 := x0 + cs
 				var z0 := float(wz) * cs
 				var z1 := z0 + cs
 				var y0 := float(wy) * cs
-				var cell_h := _level_height(lvl, above_lvl > 0 or is_fall)
-				var y1 := y0 + cell_h * cs
 
-				# Check 4 cardinal neighbors for: flat-merge eligibility, side quads, and shore foam
-				var can_greedy_flat := is_surface and lvl == LEVEL_SOURCE
-
-				# +X, -X, +Z, -Z
+				# Check 4 cardinal + 4 diagonal neighbors for: flat-merge eligibility, side quads, and shore foam.
+				# Keep river cells (present in _baked_flow) on the smooth per-corner path so
+				# sub-block levels interpolate seamlessly across chunk and level boundaries.
+				var n_states: Array[int] = [0, 0, 0, 0]
+				var n_levels: Array[int] = [0, 0, 0, 0]
+				var n_solids: Array[bool] = [false, false, false, false]
+				var has_nonfall_cardinal := false
 				for dir_i in 4:
 					var dx_i: int = 1 if dir_i == 0 else (-1 if dir_i == 1 else 0)
 					var dz_i: int = 1 if dir_i == 2 else (-1 if dir_i == 3 else 0)
-					var nx := wx + dx_i
-					var nz := wz + dz_i
-
 					var n_st := _sample_neighbor_state(state, lx + dx_i, ly, lz + dz_i, c_px, c_nx, c_pz, c_nz)
 					var n_lvl := n_st & LEVEL_MASK
+					n_states[dir_i] = n_st
+					n_levels[dir_i] = n_lvl
+					if n_lvl > 0 and (n_st & FLAG_FALLING) == 0:
+						has_nonfall_cardinal = true
+					if n_lvl == 0 and _is_solid_cell(Vector3i(wx + dx_i, wy, wz + dz_i)):
+						n_solids[dir_i] = true
 
-					if n_lvl == 0 and _is_solid_cell(Vector3i(nx, wy, nz)):
+				# A waterfall's top lip cell fed by a horizontal river renders a smooth
+				# downward-sloping top cap instead of an open hollow tube sticking up to wy+1.
+				var is_waterfall_lip := is_fall and above_lvl == 0 and not above_solid and has_nonfall_cardinal
+				var is_surface := above_lvl == 0 and not above_solid and ((not is_fall) or is_waterfall_lip)
+				var cell_h := _level_height(lvl, above_lvl > 0 or (is_fall and not is_waterfall_lip))
+				var y1 := y0 + cell_h * cs
+
+				var can_greedy_flat := is_surface and (not is_fall) and lvl == LEVEL_SOURCE and not _baked_flow.has(Vector2i(wx, wz))
+				if can_greedy_flat:
+					for dir_i in 4:
+						var dx_i: int = 1 if dir_i == 0 else (-1 if dir_i == 1 else 0)
+						var dz_i: int = 1 if dir_i == 2 else (-1 if dir_i == 3 else 0)
+						var nx := wx + dx_i
+						var nz := wz + dz_i
+						if (
+							(n_levels[dir_i] != LEVEL_SOURCE and not n_solids[dir_i])
+							or (n_states[dir_i] & FLAG_FALLING) != 0
+							or _baked_flow.has(Vector2i(nx, nz))
+							or _get_level(nx, wy + 1, nz) > 0
+						):
+							can_greedy_flat = false
+							break
+				if can_greedy_flat:
+					for ddx: int in [-1, 1]:
+						for ddz: int in [-1, 1]:
+							var dnx := wx + ddx
+							var dnz := wz + ddz
+							var dst := _get_state(dnx, wy, dnz)
+							var dlvl := dst & LEVEL_MASK
+							if (
+								(dlvl != LEVEL_SOURCE and not _is_solid_cell(Vector3i(dnx, wy, dnz)))
+								or (dst & FLAG_FALLING) != 0
+								or _baked_flow.has(Vector2i(dnx, dnz))
+								or _get_level(dnx, wy + 1, dnz) > 0
+							):
+								can_greedy_flat = false
+								break
+						if not can_greedy_flat:
+							break
+
+				var y00 := y1
+				var y10 := y1
+				var y11 := y1
+				var y01 := y1
+				if is_surface and not can_greedy_flat:
+					y00 = _corner_surface_y(wx, wy, wz, 0, 0) * cs
+					y10 = _corner_surface_y(wx, wy, wz, 1, 0) * cs
+					y11 = _corner_surface_y(wx, wy, wz, 1, 1) * cs
+					y01 = _corner_surface_y(wx, wy, wz, 0, 1) * cs
+
+				# +X, -X, +Z, -Z
+				for dir_i in 4:
+					var n_st := n_states[dir_i]
+					var n_lvl := n_levels[dir_i]
+
+					if n_solids[dir_i]:
 						# Emit shoreline edge foam strip on exposed top surface
 						if _edge_material != null and is_surface:
 							var fw := EDGE_FOAM_WIDTH
-							var fy := y1 + EDGE_SURFACE_OFFSET
+							var t_fw := clampf(fw / maxf(cs, 0.001), 0.0, 1.0)
+							var bias := EDGE_SURFACE_OFFSET + (0.001 if dir_i >= 2 else 0.0)
 							var u_span := cs * 16.0 / EDGE_FOAM_TEXTURE_WIDTH
 							var eb := e_verts.size()
 							if dir_i == 0: # +X
-								e_verts.append_array([Vector3(x1 - fw, fy, z0), Vector3(x1, fy, z0), Vector3(x1, fy, z1), Vector3(x1 - fw, fy, z1)])
-								e_uvs.append_array([Vector2(0.0, 0.0), Vector2(0.0, 1.0), Vector2(u_span, 1.0), Vector2(u_span, 0.0)])
+								var u0 := float(wz) * u_span
+								var u1 := float(wz + 1) * u_span
+								var fy_in_z0 := lerpf(y10, y00, t_fw) + bias
+								var fy_out_z0 := y10 + bias
+								var fy_in_z1 := lerpf(y11, y01, t_fw) + bias
+								var fy_out_z1 := y11 + bias
+								e_verts.append_array([Vector3(x1 - fw, fy_in_z0, z0), Vector3(x1, fy_out_z0, z0), Vector3(x1, fy_out_z1, z1), Vector3(x1 - fw, fy_in_z1, z1)])
+								e_uvs.append_array([Vector2(u0, 0.0), Vector2(u0, 1.0), Vector2(u1, 1.0), Vector2(u1, 0.0)])
 							elif dir_i == 1: # -X
-								e_verts.append_array([Vector3(x0, fy, z0), Vector3(x0 + fw, fy, z0), Vector3(x0 + fw, fy, z1), Vector3(x0, fy, z1)])
-								e_uvs.append_array([Vector2(0.0, 1.0), Vector2(0.0, 0.0), Vector2(u_span, 0.0), Vector2(u_span, 1.0)])
+								var u0 := float(wz) * u_span
+								var u1 := float(wz + 1) * u_span
+								var fy_out_z0 := y00 + bias
+								var fy_in_z0 := lerpf(y00, y10, t_fw) + bias
+								var fy_out_z1 := y01 + bias
+								var fy_in_z1 := lerpf(y01, y11, t_fw) + bias
+								e_verts.append_array([Vector3(x0, fy_out_z0, z0), Vector3(x0 + fw, fy_in_z0, z0), Vector3(x0 + fw, fy_in_z1, z1), Vector3(x0, fy_out_z1, z1)])
+								e_uvs.append_array([Vector2(u0, 1.0), Vector2(u0, 0.0), Vector2(u1, 0.0), Vector2(u1, 1.0)])
 							elif dir_i == 2: # +Z
-								e_verts.append_array([Vector3(x0, fy, z1 - fw), Vector3(x1, fy, z1 - fw), Vector3(x1, fy, z1), Vector3(x0, fy, z1)])
-								e_uvs.append_array([Vector2(0.0, 0.0), Vector2(u_span, 0.0), Vector2(u_span, 1.0), Vector2(0.0, 1.0)])
+								var u0 := float(wx) * u_span
+								var u1 := float(wx + 1) * u_span
+								var fy_in_x0 := lerpf(y01, y00, t_fw) + bias
+								var fy_out_x0 := y01 + bias
+								var fy_in_x1 := lerpf(y11, y10, t_fw) + bias
+								var fy_out_x1 := y11 + bias
+								e_verts.append_array([Vector3(x0, fy_in_x0, z1 - fw), Vector3(x1, fy_in_x1, z1 - fw), Vector3(x1, fy_out_x1, z1), Vector3(x0, fy_out_x0, z1)])
+								e_uvs.append_array([Vector2(u0, 0.0), Vector2(u1, 0.0), Vector2(u1, 1.0), Vector2(u0, 1.0)])
 							else: # -Z
-								e_verts.append_array([Vector3(x0, fy, z0), Vector3(x1, fy, z0), Vector3(x1, fy, z0 + fw), Vector3(x0, fy, z0 + fw)])
-								e_uvs.append_array([Vector2(0.0, 1.0), Vector2(u_span, 1.0), Vector2(u_span, 0.0), Vector2(0.0, 0.0)])
+								var u0 := float(wx) * u_span
+								var u1 := float(wx + 1) * u_span
+								var fy_out_x0 := y00 + bias
+								var fy_in_x0 := lerpf(y00, y01, t_fw) + bias
+								var fy_out_x1 := y10 + bias
+								var fy_in_x1 := lerpf(y10, y11, t_fw) + bias
+								e_verts.append_array([Vector3(x0, fy_out_x0, z0), Vector3(x1, fy_out_x1, z0), Vector3(x1, fy_in_x1, z0 + fw), Vector3(x0, fy_in_x0, z0 + fw)])
+								e_uvs.append_array([Vector2(u0, 1.0), Vector2(u1, 1.0), Vector2(u1, 0.0), Vector2(u0, 0.0)])
 							for _i in 4:
 								e_normals.append(Vector3.UP)
 							e_indices.append_array([eb, eb + 1, eb + 2, eb, eb + 2, eb + 3])
 						continue
 
-					if n_lvl != LEVEL_SOURCE:
-						can_greedy_flat = false
-
-					# Emit side / waterfall quad on waterfalls or open drop-offs
-					if is_fall or n_lvl == 0:
-						if y1 - y0 >= 0.02:
+					# Emit side / waterfall quad toward open air or where a waterfall wall borders
+					# a lower non-falling river/pool OR an angled waterfall lip (never cull against angled water).
+					var emit_open_side := (n_lvl == 0)
+					var nx := wx + (1 if dir_i == 0 else (-1 if dir_i == 1 else 0))
+					var nz := wz + (1 if dir_i == 2 else (-1 if dir_i == 3 else 0))
+					var nb_above_l := _get_level(nx, wy + 1, nz)
+					var nb_is_fall := (n_st & FLAG_FALLING) != 0
+					var nb_is_mid_fall := nb_is_fall and nb_above_l > 0
+					var emit_waterfall_step := (
+						(not emit_open_side)
+						and is_fall
+						and not nb_is_mid_fall
+						and (
+							(not nb_is_fall and nb_above_l == 0)
+							or (above_lvl > 0 and nb_is_fall and nb_above_l == 0)
+						)
+					)
+					if emit_open_side or emit_waterfall_step:
+						# When bordering angled/sloped water or a waterfall lip, extend down to y0
+						# so the vertical waterfall curtain never leaves an exposed gap underneath.
+						var nb_sloped := nb_is_fall or n_lvl < LEVEL_SOURCE or _baked_flow.has(Vector2i(nx, nz))
+						var sy0 := y0 if (emit_open_side or nb_sloped) else (y0 + _level_height(n_lvl, false) * cs)
+						var ty0 := y1
+						var ty1 := y1
+						if emit_open_side or is_surface:
+							if dir_i == 0:
+								ty0 = y10; ty1 = y11
+							elif dir_i == 1:
+								ty0 = y01; ty1 = y00
+							elif dir_i == 2:
+								ty0 = y11; ty1 = y01
+							else:
+								ty0 = y00; ty1 = y10
+						if maxf(ty0, ty1) - sy0 >= 0.02:
 							var b0: Vector3
 							var b1: Vector3
 							var t1: Vector3
@@ -1322,32 +1535,31 @@ func _rebuild_chunk_mesh(chunk: FluidChunk) -> void:
 							var nrm: Vector3
 							if dir_i == 0:
 								nrm = Vector3(1, 0, 0)
-								b0 = Vector3(x1, y0, z0); b1 = Vector3(x1, y0, z1)
-								t1 = Vector3(x1, y1, z1); t0 = Vector3(x1, y1, z0)
+								b0 = Vector3(x1, sy0, z0); b1 = Vector3(x1, sy0, z1)
+								t1 = Vector3(x1, ty1, z1); t0 = Vector3(x1, ty0, z0)
 							elif dir_i == 1:
 								nrm = Vector3(-1, 0, 0)
-								b0 = Vector3(x0, y0, z1); b1 = Vector3(x0, y0, z0)
-								t1 = Vector3(x0, y1, z0); t0 = Vector3(x0, y1, z1)
+								b0 = Vector3(x0, sy0, z1); b1 = Vector3(x0, sy0, z0)
+								t1 = Vector3(x0, ty1, z0); t0 = Vector3(x0, ty0, z1)
 							elif dir_i == 2:
 								nrm = Vector3(0, 0, 1)
-								b0 = Vector3(x1, y0, z1); b1 = Vector3(x0, y0, z1)
-								t1 = Vector3(x0, y1, z1); t0 = Vector3(x1, y1, z1)
+								b0 = Vector3(x1, sy0, z1); b1 = Vector3(x0, sy0, z1)
+								t1 = Vector3(x0, ty1, z1); t0 = Vector3(x1, ty0, z1)
 							else:
 								nrm = Vector3(0, 0, -1)
-								b0 = Vector3(x0, y0, z0); b1 = Vector3(x1, y0, z0)
-								t1 = Vector3(x1, y1, z0); t0 = Vector3(x0, y1, z0)
+								b0 = Vector3(x0, sy0, z0); b1 = Vector3(x1, sy0, z0)
+								t1 = Vector3(x1, ty1, z0); t0 = Vector3(x0, ty0, z0)
 
 							var base_v := verts.size()
 							verts.append(b0)
 							verts.append(b1)
 							verts.append(t1)
 							verts.append(t0)
-							var side_mode := 1.0 if (is_fall or lvl >= 3) else 0.0
 							var depth_val := cell_h * cs
 							for _i in 4:
 								normals.append(nrm)
 								uvs.append(Vector2(0.0, -2.5))
-								uv2s.append(Vector2(depth_val, side_mode))
+								uv2s.append(Vector2(depth_val, 1.0))
 							indices.append_array([
 								base_v, base_v + 1, base_v + 2,
 								base_v, base_v + 2, base_v + 3,
@@ -1357,20 +1569,27 @@ func _rebuild_chunk_mesh(chunk: FluidChunk) -> void:
 					if can_greedy_flat:
 						flat_mask[mask_row | lx] = 1
 					else:
-						# Sloped / flowing top surface quad with smooth corners
-						var y00 := _corner_surface_y(wx, wy, wz, 0, 0) * cs
-						var y10 := _corner_surface_y(wx, wy, wz, 1, 0) * cs
-						var y11 := _corner_surface_y(wx, wy, wz, 1, 1) * cs
-						var y01 := _corner_surface_y(wx, wy, wz, 0, 1) * cs
+						# Sloped / flowing top surface quad with smooth corners and true face normal
+						var p0 := Vector3(x0, y00, z0)
+						var p1 := Vector3(x1, y10, z0)
+						var p2 := Vector3(x1, y11, z1)
+						var p3 := Vector3(x0, y01, z1)
+						var top_nrm := (p3 - p0).cross(p1 - p0)
+						if top_nrm.length_squared() > 0.00001:
+							top_nrm = top_nrm.normalized()
+							if top_nrm.y < 0.0:
+								top_nrm = -top_nrm
+						else:
+							top_nrm = Vector3.UP
 						var flow := _compute_flow_vector(wx, wy, wz, lvl)
 						var base_v := verts.size()
-						verts.append(Vector3(x0, y00, z0))
-						verts.append(Vector3(x1, y10, z0))
-						verts.append(Vector3(x1, y11, z1))
-						verts.append(Vector3(x0, y01, z1))
+						verts.append(p0)
+						verts.append(p1)
+						verts.append(p2)
+						verts.append(p3)
 						var depth_val := cell_h * cs
 						for _i in 4:
-							normals.append(Vector3.UP)
+							normals.append(top_nrm)
 							uvs.append(flow)
 							uv2s.append(Vector2(depth_val, 0.0))
 						indices.append_array([
@@ -1589,6 +1808,19 @@ func _init_wake_buffer() -> void:
 
 func _recenter_wake_grid() -> void:
 	var focus := _get_camera_or_player_pos()
+	var sample_y := int(floor(focus.y / cell_size))
+	var w_sample := sample_water(focus)
+	if w_sample.is_empty():
+		w_sample = sample_water(Vector3(focus.x, focus.y - 2.0, focus.z))
+	if w_sample.is_empty() and is_inside_tree():
+		var player := get_tree().get_first_node_in_group("player") as Node3D
+		if player != null:
+			w_sample = sample_water(player.global_position)
+	if not w_sample.is_empty():
+		sample_y = int(floor((float(w_sample.get("surface_y", focus.y)) - 0.1) / cell_size))
+	elif ocean_enabled:
+		sample_y = int(floor(ocean_level / cell_size))
+
 	var half_span := float(WAKE_GRID_SIZE) * WAKE_CELL_SIZE * 0.5
 	var new_origin := Vector2(
 		floorf((focus.x - half_span) / WAKE_CELL_SIZE) * WAKE_CELL_SIZE,
@@ -1597,7 +1829,7 @@ func _recenter_wake_grid() -> void:
 	if not _wake_initialized:
 		_wake_origin = new_origin
 		_wake_initialized = true
-		_refresh_wake_solids(int(floor(focus.y / cell_size)))
+		_refresh_wake_solids(sample_y)
 		return
 
 	var delta_cells := Vector2i(
@@ -1631,7 +1863,9 @@ func _recenter_wake_grid() -> void:
 			_wave_curr = new_curr
 			_wave_prev = new_prev
 		_wake_origin = new_origin
-		_refresh_wake_solids(int(floor(focus.y / cell_size)))
+		_refresh_wake_solids(sample_y)
+	elif sample_y != _wake_solid_y:
+		_refresh_wake_solids(sample_y)
 
 
 func _refresh_wake_solids(sample_y: int) -> void:
@@ -1857,13 +2091,15 @@ func _step_waves() -> void:
 	_wave_next = tmp
 	if max_amp < 0.002:
 		_wave_active = false
+		_wake_needs_clear_upload = true
 		_wave_curr.fill(0.0)
 		_wave_prev.fill(0.0)
 
 
 func _upload_wake_texture() -> void:
-	if not _wave_active or _wake_image == null or _wake_texture == null or _material == null:
+	if (not _wave_active and not _wake_needs_clear_upload) or _wake_image == null or _wake_texture == null or _material == null:
 		return
+	_wake_needs_clear_upload = false
 	var count := WAKE_GRID_SIZE * WAKE_GRID_SIZE
 	for i in count:
 		_wake_bytes[i] = clampi(int((_wave_curr[i] * 0.5 + 0.5) * 255.0), 0, 255)
@@ -1893,6 +2129,9 @@ func _level_height(lvl: int, covered_or_falling: bool) -> float:
 
 
 func _compute_flow_vector(wx: int, wy: int, wz: int, lvl: int) -> Vector2:
+	var baked: Variant = _baked_flow.get(Vector2i(wx, wz), null)
+	if baked is Vector2 and (baked as Vector2).length_squared() > 0.0001:
+		return baked as Vector2
 	if lvl == LEVEL_SOURCE:
 		# Sources only push toward adjacent lower flowing cells
 		var fx := 0.0
@@ -2019,15 +2258,15 @@ func _set_state(wx: int, wy: int, wz: int, new_state: int, schedule: bool) -> bo
 		chunk.wet_count = maxi(0, chunk.wet_count - 1)
 
 	_queue_mesh_rebuild(ck)
-	# Also rebuild adjacent chunk meshes when editing a chunk boundary cell
-	if lx == 0:
-		_queue_mesh_rebuild(ck + Vector3i(-1, 0, 0))
-	elif lx == CHUNK_MASK:
-		_queue_mesh_rebuild(ck + Vector3i(1, 0, 0))
-	if lz == 0:
-		_queue_mesh_rebuild(ck + Vector3i(0, 0, -1))
-	elif lz == CHUNK_MASK:
-		_queue_mesh_rebuild(ck + Vector3i(0, 0, 1))
+	# Also rebuild adjacent chunk meshes (including diagonal corners) when editing a boundary cell
+	var dx_b := -1 if lx == 0 else (1 if lx == CHUNK_MASK else 0)
+	var dz_b := -1 if lz == 0 else (1 if lz == CHUNK_MASK else 0)
+	if dx_b != 0:
+		_queue_mesh_rebuild(ck + Vector3i(dx_b, 0, 0))
+	if dz_b != 0:
+		_queue_mesh_rebuild(ck + Vector3i(0, 0, dz_b))
+	if dx_b != 0 and dz_b != 0:
+		_queue_mesh_rebuild(ck + Vector3i(dx_b, 0, dz_b))
 	if ly == 0:
 		_queue_mesh_rebuild(ck + Vector3i(0, -1, 0))
 	elif ly == CHUNK_MASK:
@@ -2048,13 +2287,35 @@ func _corner_surface_y(wx: int, wy: int, wz: int, cx: int, cz: int) -> float:
 			var st := _get_state(sx, wy, sz)
 			var sl := st & LEVEL_MASK
 			if sl > 0:
-				var above_l := _get_level(sx, wy + 1, sz)
-				if above_l > 0 or (st & FLAG_FALLING) != 0:
-					return float(wy + 1)
-				sum += float(wy) + _level_height(sl, false)
-				count += 1
+				var nb_fall := (st & FLAG_FALLING) != 0
+				var above_st := _get_state(sx, wy + 1, sz)
+				var above_l := above_st & LEVEL_MASK
+				if above_l > 0:
+					# Tall waterfall column next to a plunge pool: do not pull the pool upward.
+					if nb_fall or (above_st & FLAG_FALLING) != 0 or _get_level(sx, wy + 2, sz) > 0:
+						continue
+					# Gentle 1-block river ramp: bridge smoothly to the cell 1 block above.
+					sum += float(wy + 1) + _level_height(above_l, false)
+					count += 1
+				elif nb_fall:
+					# Top lip of a waterfall: slope DOWN toward wy (or low flow height), never UP to wy+1.
+					var below_fall := (_get_state(sx, wy - 1, sz) & FLAG_FALLING) != 0
+					sum += float(wy) if below_fall else (float(wy) + _level_height(1, false))
+					count += 1
+				else:
+					sum += float(wy) + _level_height(sl, false)
+					count += 1
+			elif not _is_solid_cell(Vector3i(sx, wy, sz)):
+				var below_st := _get_state(sx, wy - 1, sz)
+				var below_l := below_st & LEVEL_MASK
+				if below_l > 0:
+					if (below_st & FLAG_FALLING) != 0:
+						sum += float(wy)
+					else:
+						sum += float(wy - 1) + _level_height(below_l, false)
+					count += 1
 	if count == 0:
-		return float(wy)
+		return float(wy) + SURFACE_HEIGHT
 	return sum / float(count)
 
 
@@ -2116,6 +2377,7 @@ func _make_material() -> ShaderMaterial:
 	var shader := load(SHADER_PATH) as Shader
 	var mat := ShaderMaterial.new()
 	mat.shader = shader
+	mat.render_priority = 0
 	return mat
 
 
@@ -2126,6 +2388,7 @@ func _make_edge_material() -> ShaderMaterial:
 		return null
 	var mat := ShaderMaterial.new()
 	mat.shader = shader
+	mat.render_priority = 1
 	mat.set_shader_parameter("foam_texture", tex)
 	mat.set_shader_parameter("texture_width", EDGE_FOAM_TEXTURE_WIDTH)
 	mat.set_shader_parameter("scroll_speed", 3.0)
@@ -2154,6 +2417,7 @@ func _init_underwater_overlay() -> void:
 	if c_shader != null:
 		_caustics_material = ShaderMaterial.new()
 		_caustics_material.shader = c_shader
+		_caustics_material.render_priority = -1
 		var q := QuadMesh.new()
 		q.size = Vector2(2.0, 2.0)
 		q.flip_faces = true
@@ -2220,6 +2484,7 @@ func _create_splash_pool() -> void:
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	mat.render_priority = 2
 	mat.alpha_scissor_threshold = 0.25
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	mat.vertex_color_use_as_albedo = true
@@ -2489,9 +2754,11 @@ func _create_splash_3d_pool() -> void:
 		var mi := MeshInstance3D.new()
 		mi.name = "Splash3D_%d" % i
 		mi.mesh = _splash_3d_mesh
+		mi.custom_aabb = AABB(Vector3(-8.0, -1.0, -8.0), Vector3(16.0, 6.0, 16.0))
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var mat := ShaderMaterial.new()
 		mat.shader = shader
+		mat.render_priority = 2
 		mi.material_override = mat
 		mi.visible = false
 		add_child(mi)
@@ -2570,6 +2837,7 @@ func _create_mist_pool() -> void:
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.render_priority = 2
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	mat.vertex_color_use_as_albedo = true
 	if mist_tex != null:

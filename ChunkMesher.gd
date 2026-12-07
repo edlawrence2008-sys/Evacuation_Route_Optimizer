@@ -74,7 +74,7 @@ const NEIGHBOR_CHUNKS: Array[Vector2i] = [
 @export var lod3_radius_chunks: int = 22
 ## Shadow casting toggles for LOD1 and LOD2 super-chunks.
 ## Pinned as future user settings.
-@export var lod1_cast_shadows: bool = true
+@export var lod1_cast_shadows: bool = false
 @export var lod2_cast_shadows: bool = false
 ## Far-LOD super-chunk regions built per frame in addition to LOD0 chunks.
 @export var max_lod_builds_per_frame: int = 4
@@ -411,7 +411,9 @@ func process() -> void:
 				break
 
 	# Transition dirty LOD1/2 chunks into super-chunk region queues, then drain
-	# and dispatch threaded super-chunk region builds.
+	# and dispatch threaded super-chunk region builds — respecting shared frame budget.
+	if Time.get_ticks_usec() - start_usec >= build_budget_usec:
+		return
 	var lod_start: int = Time.get_ticks_usec()
 	while not _dirty.is_empty():
 		var chunk: Vector2i = _nearest_dirty_chunk(false)
@@ -3234,6 +3236,10 @@ func _drop_lod0_node(chunk: Vector2i) -> void:
 
 func _has_chunk_for_lod(chunk: Vector2i) -> bool:
 	return _grid.get_chunk_cell_count(chunk) > 0 or _cached_lod_chunks.has(chunk)
+
+
+func has_chunk_mesh(chunk: Vector2i) -> bool:
+	return _chunk_nodes.has(chunk)
 
 
 func _assign_chunk_to_lod_region(chunk: Vector2i, lod: int) -> void:

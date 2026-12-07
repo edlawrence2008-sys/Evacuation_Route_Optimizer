@@ -1,0 +1,11 @@
+{
+  "priority": 10,
+  "load_predicate": {
+    "type": "config_bool",
+    "key": "caves_enabled",
+    "equals": false
+  },
+  "type": "wrap_density_function",
+  "target": "caves",
+  "wrapper": 1.0
+}

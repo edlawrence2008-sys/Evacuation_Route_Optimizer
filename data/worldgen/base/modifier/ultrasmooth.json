@@ -1,0 +1,14 @@
+{
+  "priority": 20,
+  "load_predicate": {
+    "type": "config_bool",
+    "key": "ultrasmooth",
+    "equals": true
+  },
+  "type": "wrap_density_function",
+  "target": "base_terrain",
+  "wrapper": {
+    "type": "squeeze",
+    "argument": "$original"
+  }
+}

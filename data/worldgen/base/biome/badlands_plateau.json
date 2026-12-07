@@ -1,0 +1,15 @@
+{
+  "display_name": "Badlands Plateau",
+  "tags": ["is_dry", "is_badlands"],
+  "default_surface": "dirt_rough",
+  "default_subsurface": "dirt_rough_rock",
+  "climate": {
+    "temperature": [0.15, 1.0],
+    "humidity": [-1.0, 0.15],
+    "continentalness": [0.18, 1.0],
+    "erosion": [0.18, 0.34],
+    "ridges": [0.0, 1.0],
+    "depth": [-1.0, 1.0],
+    "offset": 0.02
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "priority": 15,
+  "tags": ["is_mountain"],
+  "biomes": ["alpine_slopes", "jagged_peaks"],
+  "bed": "dirt_rough_rock",
+  "waterline": "dirt_rough_rock",
+  "bank": "dirt_rough_rock_1",
+  "top_bank": "grass_rocky",
+  "cliff_override": "dirt_rough_rock_1",
+  "waterline_reach": 0.35,
+  "bank_reach": 0.9,
+  "top_bank_reach": 1.5
+}

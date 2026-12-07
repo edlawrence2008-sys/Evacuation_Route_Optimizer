@@ -53,6 +53,25 @@ public:
 			int32_t terrace_steps,
 			bool enforce_walkable_slope) const;
 
+	/// Stepped coarse grid sampling for LOD1-LOD4 mip generation.
+	PackedInt32Array generate_stepped_heights(
+			int32_t origin_x,
+			int32_t origin_z,
+			int32_t span,
+			int32_t step,
+			int32_t seed,
+			int32_t base_height,
+			float amplitude,
+			float scale,
+			int32_t octaves,
+			float persistence,
+			float lacunarity,
+			float ridge_amount,
+			float warp_strength,
+			float mountain_boost,
+			int32_t terrace_steps,
+			bool enforce_walkable_slope) const;
+
 	/// Builds packed MODE_DENSE 16x16x16 section payloads from an 18x18 heights array.
 	/// Returns Array of [sy, bits, count, PackedInt32Array palette, PackedByteArray indices].
 	Array build_chunk_sections(

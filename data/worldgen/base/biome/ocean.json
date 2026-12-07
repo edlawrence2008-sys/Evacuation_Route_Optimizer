@@ -1,0 +1,15 @@
+{
+  "display_name": "Ocean",
+  "tags": ["is_ocean", "is_wet"],
+  "default_surface": "dirt_flat",
+  "default_subsurface": "dirt_rough",
+  "climate": {
+    "temperature": [-1.0, 1.0],
+    "humidity": [-1.0, 1.0],
+    "continentalness": [-1.0, -0.06],
+    "erosion": [0.0, 1.0],
+    "ridges": [0.0, 1.0],
+    "depth": [-1.0, 1.0],
+    "offset": 0.0
+  }
+}

@@ -97,7 +97,8 @@ func _build_layers() -> void:
 		primary_thickness,
 		primary_speed,
 		primary_color,
-		0
+		0,
+		-10
 	)
 	_add_layer(
 		"SecondaryClouds",
@@ -108,7 +109,8 @@ func _build_layers() -> void:
 		secondary_thickness,
 		secondary_speed,
 		secondary_color,
-		7919
+		7919,
+		-11
 	)
 
 
@@ -137,7 +139,8 @@ func _add_layer(
 	thickness: float,
 	speed: float,
 	base_color: Color,
-	seed_offset: int
+	seed_offset: int,
+	priority: int = -10
 ) -> void:
 	var size: int = maxi(grid_cells, 4)
 	var mask: PackedByteArray = _build_cloud_mask(
@@ -199,6 +202,7 @@ func _add_layer(
 
 	var material := ShaderMaterial.new()
 	material.shader = CLOUD_SHADER
+	material.render_priority = priority
 	material.set_shader_parameter("cloud_color", base_color)
 	material.set_shader_parameter("distance_fade_start", distance_fade_start)
 	material.set_shader_parameter("distance_fade_end", distance_fade_end)

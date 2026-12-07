@@ -1,0 +1,11 @@
+{
+  "priority": 10,
+  "load_predicate": {
+    "type": "config_bool",
+    "key": "underground_rivers_enabled",
+    "equals": false
+  },
+  "type": "wrap_density_function",
+  "target": "underground_rivers",
+  "wrapper": 0.0
+}

@@ -1,0 +1,15 @@
+{
+  "display_name": "Beach",
+  "tags": ["is_coast", "is_sandy"],
+  "default_surface": "dirt_flat",
+  "default_subsurface": "dirt_normal",
+  "climate": {
+    "temperature": [-0.6, 1.0],
+    "humidity": [-1.0, 1.0],
+    "continentalness": [-0.06, 0.05],
+    "erosion": [0.22, 1.0],
+    "ridges": [0.0, 1.0],
+    "depth": [-1.0, 1.0],
+    "offset": 0.0
+  }
+}

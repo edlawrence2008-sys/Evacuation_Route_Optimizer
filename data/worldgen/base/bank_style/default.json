@@ -1,0 +1,13 @@
+{
+  "priority": 0,
+  "tags": [],
+  "biomes": [],
+  "bed": "dirt_rough",
+  "waterline": "dirt_flat",
+  "bank": "dirt_normal",
+  "top_bank": "grass_dirty",
+  "cliff_override": "dirt_rough_rock",
+  "waterline_reach": 0.35,
+  "bank_reach": 0.9,
+  "top_bank_reach": 1.7
+}

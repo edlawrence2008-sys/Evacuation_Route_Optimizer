@@ -1,0 +1,16 @@
+{
+  "type": "erosion_filter",
+  "input": "macro_elevation",
+  "output": "ridge",
+  "scale": 0.0085,
+  "strength": 0.08,
+  "octaves": 3,
+  "lacunarity": 2.0,
+  "gain": 0.45,
+  "grad_step": 4.0,
+  "slope_fade": 0.0020,
+  "ridge_rounding": 0.20,
+  "crease_rounding": 0.25,
+  "branch_strength": 0.65,
+  "salt": 911
+}

@@ -1,0 +1,15 @@
+{
+  "display_name": "Plains",
+  "tags": ["is_plains"],
+  "default_surface": "grass_normal",
+  "default_subsurface": "dirt_normal",
+  "climate": {
+    "temperature": [-0.35, 0.45],
+    "humidity": [-0.5, 0.2],
+    "continentalness": [0.05, 1.0],
+    "erosion": [0.28, 1.0],
+    "ridges": [0.0, 1.0],
+    "depth": [-1.0, 1.0],
+    "offset": 0.0
+  }
+}

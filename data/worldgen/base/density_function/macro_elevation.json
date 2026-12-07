@@ -1,0 +1,47 @@
+{
+  "type": "cache_2d",
+  "argument": {
+    "type": "add",
+    "argument1": {
+      "type": "spline",
+      "coordinate": "raw_continents",
+      "points": [
+        { "location": -0.80, "value": -0.35, "derivative": 0.2 },
+        { "location": -0.25, "value": -0.18, "derivative": 0.7 },
+        { "location": -0.05, "value": -0.02, "derivative": 1.1 },
+        { "location": 0.05,  "value": 0.05,  "derivative": 0.4 },
+        { "location": 0.35,  "value": 0.11,  "derivative": 0.15 },
+        { "location": 0.85,  "value": 0.18,  "derivative": 0.12 }
+      ]
+    },
+    "argument2": {
+      "type": "mul",
+      "argument1": {
+        "type": "spline",
+        "coordinate": "raw_continents",
+        "points": [
+          { "location": -0.10, "value": 0.0, "derivative": 0.0 },
+          { "location": 0.06,  "value": 1.0, "derivative": 0.0 },
+          { "location": 1.0,   "value": 1.0, "derivative": 0.0 }
+        ]
+      },
+      "argument2": {
+        "type": "add",
+        "argument1": "mountain_ridges",
+        "argument2": {
+          "type": "add",
+          "argument1": {
+            "type": "mul",
+            "argument1": 0.04,
+            "argument2": "ridges_folded"
+          },
+          "argument2": {
+            "type": "mul",
+            "argument1": 0.18,
+            "argument2": "regional_landforms"
+          }
+        }
+      }
+    }
+  }
+}

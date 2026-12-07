@@ -1,0 +1,29 @@
+{
+  "type": "quarter_negative",
+  "argument": {
+    "type": "add",
+    "argument1": {
+      "type": "y_clamped_gradient",
+      "from_y": -128.0,
+      "to_y": 256.0,
+      "from_value": 1.0,
+      "to_value": -2.0
+    },
+    "argument2": {
+      "type": "erosion_filter",
+      "input": "macro_elevation",
+      "output": "height",
+      "scale": 0.0085,
+      "strength": 0.08,
+      "octaves": 3,
+      "lacunarity": 2.0,
+      "gain": 0.45,
+      "grad_step": 4.0,
+      "slope_fade": 0.0020,
+      "ridge_rounding": 0.20,
+      "crease_rounding": 0.25,
+      "branch_strength": 0.65,
+      "salt": 911
+    }
+  }
+}

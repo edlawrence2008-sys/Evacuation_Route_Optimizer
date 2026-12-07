@@ -1,0 +1,9 @@
+{
+  "noise_type": "cellular",
+  "fractal_type": "none",
+  "distance_function": "euclidean",
+  "return_type": "cell_value",
+  "frequency": 0.0008,
+  "jitter": 0.85,
+  "salt": 404
+}

@@ -301,27 +301,14 @@ func apply_all() -> void:
 				2000 if quality == 0 else (3000 if quality == 1 else 4000)
 			)
 
-		var water = grid.get_water_system()
-		if water != null:
-			var waves_changed: bool = (
-				not is_equal_approx(water.wave_step, water_wave_step)
-				or water.wave_max_samples != water_wave_samples
-				or water.wake_style != water_wake_style
-			)
-			water.flow_interval = water_flow_interval
-			water.global_equalize_interval = water_equalize_interval
-			water.max_updates_per_tick = water_update_budget
-			water.mesh_rebuild_interval = water_mesh_interval
-			water.wave_step = water_wave_step
-			water.wave_max_samples = water_wave_samples
-			water.wake_style = water_wake_style
-			water.waves_enabled = water_effects and water_waves
-			water.splashes_enabled = water_effects and water_splashes
-			water.surface_particles_enabled = (
-				water_effects and water_surface_particles
-			)
-			if waves_changed and water.has_method("refresh_wave_settings"):
-				water.refresh_wave_settings()
+	var ww := tree.get_first_node_in_group("water_world")
+	if ww != null:
+		ww.set("tick_interval", water_flow_interval)
+		ww.set("max_updates_per_tick", water_update_budget)
+		ww.set("wakes_enabled", water_effects and water_waves)
+		ww.set("splash_particles_enabled", water_effects and water_splashes)
+		ww.set("splash_3d_enabled", water_effects and water_splashes)
+		ww.set("waterfall_mist_enabled", water_effects and water_surface_particles)
 
 	var streamer := tree.get_first_node_in_group("chunk_streamer")
 	if streamer != null:

@@ -14,9 +14,12 @@ void fragment() {
 	vec2 uv = vec2(UV.x + scroll / texture_width, UV.y);
 	vec4 tex = texture(foam_texture, uv);
 
-	ALBEDO = tex.rgb;
 	// Keep the foam either fully present or fully discarded so the texture
-	// holes stay voxel-pixel shaped.
-	ALPHA = step(0.5, tex.a);
-	ALPHA_SCISSOR_THRESHOLD = 0.5;
+	// holes stay voxel-pixel shaped while staying in the transparent pass
+	// (honoring render_priority = 1 above the water surface).
+	if (tex.a < 0.5) {
+		discard;
+	}
+	ALBEDO = tex.rgb;
+	ALPHA = 1.0;
 }

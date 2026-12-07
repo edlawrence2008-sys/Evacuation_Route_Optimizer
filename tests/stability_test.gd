@@ -288,6 +288,36 @@ func _test_long_drag() -> void:
 			not _grid.has_block(Vector3i(x, 1, 0))
 		)
 
+	# Regression 1: dragging a floating 6x6 platform of reach==1 blocks (DIRT) in mid-air
+	# must collapse ALL 36 cells, not just a '+' around the bucket center.
+	var dirt_drag: Array[Vector3i] = []
+	for x in range(0, 6):
+		for z in range(4, 10):
+			dirt_drag.append(Vector3i(x, 5, z))
+	_grid.place_blocks(dirt_drag, GRASS, 0)
+	var leftover_dirt: int = 0
+	for c: Vector3i in dirt_drag:
+		if _grid.has_block(c):
+			leftover_dirt += 1
+	_expect("long drag: floating 6x6 dirt platform fully collapses", leftover_dirt == 0, "leftover=%d" % leftover_dirt)
+
+	# Regression 2: dragging a beam across a wide anchored cliff (x=0..2) so bucket center
+	# sits on anchored ground must still collapse all unsupported cells past reach.
+	for x in range(0, 3):
+		_place(Vector3i(x, 0, 14), ANCHOR)
+	var cliff_beam: Array[Vector3i] = []
+	for x in range(0, 14):
+		cliff_beam.append(Vector3i(x, 1, 14))
+	_grid.place_blocks(cliff_beam, CONCRETE, 0)
+	var cliff_ok: bool = true
+	for x in range(0, 10):
+		if not _grid.has_block(Vector3i(x, 1, 14)):
+			cliff_ok = false
+	for x in range(10, 14):
+		if _grid.has_block(Vector3i(x, 1, 14)):
+			cliff_ok = false
+	_expect("long drag: beam over wide anchored cliff collapses exact unsupported tip", cliff_ok)
+
 	_grid.free()
 
 

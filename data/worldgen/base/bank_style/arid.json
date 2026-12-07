@@ -1,0 +1,13 @@
+{
+  "priority": 10,
+  "tags": ["is_dry", "is_sandy"],
+  "biomes": ["desert_dunes", "badlands_plateau", "beach"],
+  "bed": "dirt_flat",
+  "waterline": "dirt_flat",
+  "bank": "dirt_rough",
+  "top_bank": "dirt_rough_rock",
+  "cliff_override": "dirt_rough_rock",
+  "waterline_reach": 0.4,
+  "bank_reach": 1.0,
+  "top_bank_reach": 1.8
+}

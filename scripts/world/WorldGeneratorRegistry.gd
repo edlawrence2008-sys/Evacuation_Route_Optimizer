@@ -11,6 +11,9 @@ const FLAT_GENERATOR = preload("res://scripts/world/FlatGenerator.gd")
 const HEIGHTMAP_GENERATOR = preload(
 	"res://scripts/world/HeightmapTerrainGenerator.gd"
 )
+const TECTONIC_GENERATOR = preload(
+	"res://scripts/world/TectonicWorldGenerator.gd"
+)
 const PNG_MAP_GENERATOR = preload(
 	"res://scripts/world/PngMapGenerator.gd"
 )
@@ -36,6 +39,13 @@ const ENTRIES: Array[Dictionary] = [
 		"id": "heightmap_v1",
 		"label": "Heightmap Terrain",
 		"description": "Bounded FBM/ridge terrain with a hard one-block slope and half-step risers.",
+		"sizes": true,
+		"default_size": "medium",
+	},
+	{
+		"id": "tectonic_v1",
+		"label": "Tectonic 3D Terrain",
+		"description": "Bounded 3D density-graph continents, folded mountain chains, biomes, strata, caves, and underground rivers.",
 		"sizes": true,
 		"default_size": "medium",
 	},
@@ -106,6 +116,8 @@ static func create(generator_id: String) -> WorldGenerator:
 			return FLAT_GENERATOR.new()
 		"heightmap_v1":
 			return HEIGHTMAP_GENERATOR.new()
+		"tectonic_v1":
+			return TECTONIC_GENERATOR.new()
 		"wrap_world_v1":
 			return WRAP_GENERATOR.new()
 		"upright_cube_v1":

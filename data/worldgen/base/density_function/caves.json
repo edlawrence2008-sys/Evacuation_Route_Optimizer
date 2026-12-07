@@ -1,0 +1,47 @@
+{
+  "type": "range_choice",
+  "input": "base_terrain",
+  "min_inclusive": 0.30,
+  "max_exclusive": 100.0,
+  "when_out_of_range": 1.0,
+  "when_in_range": {
+    "type": "add",
+    "argument1": {
+      "type": "y_clamped_gradient",
+      "from_y": 28.0,
+      "to_y": 52.0,
+      "from_value": 0.0,
+      "to_value": 0.5
+    },
+    "argument2": {
+      "type": "add",
+      "argument1": -0.08,
+      "argument2": {
+        "type": "min",
+        "argument1": {
+          "type": "add",
+          "argument1": {
+            "type": "noise_3d",
+            "noise": "cave_cheese",
+            "xz_scale": 1.0,
+            "y_scale": 1.6
+          },
+          "argument2": 0.34
+        },
+        "argument2": {
+          "type": "add",
+          "argument1": {
+            "type": "abs",
+            "argument": {
+              "type": "noise_3d",
+              "noise": "cave_spaghetti",
+              "xz_scale": 1.0,
+              "y_scale": 1.3
+            }
+          },
+          "argument2": -0.055
+        }
+      }
+    }
+  }
+}

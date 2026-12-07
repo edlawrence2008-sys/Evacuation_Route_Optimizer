@@ -24,6 +24,10 @@ func _initialize() -> void:
 	ok = _test_large_lake_and_greedy_mesh() and ok
 	ok = _test_finite_pool_draining() and ok
 	ok = _test_infinite_body_waterfall() and ok
+	ok = _test_waterfall_no_internal_walls() and ok
+	ok = _test_waterfall_lip_and_pool_corners() and ok
+	ok = _test_diagonal_flowing_corner_seam() and ok
+	ok = _test_no_legacy_water() and ok
 	print("water_world_test: %s" % ("PASS" if ok else "FAIL"))
 	quit(0 if ok else 1)
 
@@ -182,4 +186,151 @@ func _test_infinite_body_waterfall() -> bool:
 		return false
 
 	_cleanup(pair)
+	return true
+
+
+func _test_waterfall_no_internal_walls() -> bool:
+	var pair := _make_world()
+	var ww: WaterWorld = pair[1]
+
+	var fall_st := WaterWorld.LEVEL_FLOW_MAX | WaterWorld.FLAG_FALLING
+	ww._set_state(2, 1, 2, fall_st, false)
+	ww._set_state(3, 1, 2, fall_st, false)
+	var chunk = ww._chunks.get(Vector3i(0, 0, 0))
+	ww._rebuild_chunk_mesh(chunk)
+
+	var vert_count := 0
+	if chunk != null and chunk.mesh_instance != null and chunk.mesh_instance.mesh != null:
+		var arrs: Array = chunk.mesh_instance.mesh.surface_get_arrays(0)
+		vert_count = (arrs[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+
+	print("Waterfall 2-col verts=%d" % vert_count)
+	if vert_count != 24:
+		push_error("Expected 24 verts (6 outer side faces, 0 internal walls) for 2-column waterfall, got %d" % vert_count)
+		_cleanup(pair)
+		return false
+
+	_cleanup(pair)
+	return true
+
+
+func _test_waterfall_lip_and_pool_corners() -> bool:
+	var pair := _make_world()
+	var grid: MockGrid = pair[0]
+	var ww: WaterWorld = pair[1]
+
+	# Clifftop river at (1, 10, 2) flowing into waterfall column at (2, 10..6, 2) -> plunge pool at (3, 6, 2).
+	grid.solids[Vector3i(1, 9, 2)] = true
+	ww._set_state(1, 10, 2, WaterWorld.LEVEL_SOURCE, false)
+	var fall_st := WaterWorld.LEVEL_FLOW_MAX | WaterWorld.FLAG_FALLING
+	for wy in range(6, 11):
+		ww._set_state(2, wy, 2, fall_st, false)
+	ww._set_state(3, 6, 2, WaterWorld.LEVEL_SOURCE, false)
+
+	# 1. Clifftop river edge facing waterfall must slope DOWN (< 10.875), never UP to 11.0.
+	var river_up_y := ww._corner_surface_y(1, 10, 2, 0, 0)
+	var river_lip_y := ww._corner_surface_y(1, 10, 2, 1, 0)
+	# 2. Waterfall lip's upstream edge matches river_lip_y, downstream edge drops to 10.0.
+	var lip_up_y := ww._corner_surface_y(2, 10, 2, 0, 0)
+	var lip_down_y := ww._corner_surface_y(2, 10, 2, 1, 0)
+	# 3. Plunge pool corner touching the waterfall column stays flat at 6.875 (never pulled up to 7.0).
+	var pool_y := ww._corner_surface_y(3, 6, 2, 0, 0)
+
+	print("Waterfall lip corners: river_up=%.3f river_lip=%.3f lip_up=%.3f lip_down=%.3f pool=%.3f" % [
+		river_up_y, river_lip_y, lip_up_y, lip_down_y, pool_y
+	])
+	var ok := (
+		river_lip_y < river_up_y
+		and is_equal_approx(river_lip_y, lip_up_y)
+		and lip_down_y < lip_up_y
+		and lip_down_y <= 10.01
+		and is_equal_approx(pool_y, 6.875)
+	)
+	if not ok:
+		push_error("Waterfall lip/pool corner smoothing invalid")
+
+	# 4. Mid-fall waterfall wall at (2, 8, 2) bordering an angled waterfall lip at (2, 8, 3)
+	# must still emit its vertical +Z face (not culled by the angled lip).
+	ww._set_state(1, 8, 3, WaterWorld.LEVEL_SOURCE, false)
+	ww._set_state(2, 8, 3, fall_st, false)
+	var ck := ww._cell_to_chunk(Vector3i(2, 8, 2))
+	var chunk = ww._chunks.get(ck)
+	ww._rebuild_chunk_mesh(chunk)
+	var has_plus_z_wall := false
+	if chunk != null and chunk.mesh_instance != null and chunk.mesh_instance.mesh != null:
+		var arrs: Array = chunk.mesh_instance.mesh.surface_get_arrays(0)
+		var vs: PackedVector3Array = arrs[Mesh.ARRAY_VERTEX]
+		var ns: PackedVector3Array = arrs[Mesh.ARRAY_NORMAL]
+		for i in vs.size():
+			if ns[i].z > 0.9 and is_equal_approx(vs[i].z, 3.0) and vs[i].y >= 8.5 and vs[i].y <= 9.01 and vs[i].x >= 2.0 and vs[i].x <= 3.0:
+				has_plus_z_wall = true
+				break
+	if not has_plus_z_wall:
+		push_error("Mid-fall waterfall wall was culled next to angled waterfall lip")
+		ok = false
+
+	_cleanup(pair)
+	return ok
+
+
+func _test_diagonal_flowing_corner_seam() -> bool:
+	var pair := _make_world()
+	var grid: MockGrid = pair[0]
+	var ww: WaterWorld = pair[1]
+
+	# Surround (1, 1, 1) cardinally with sources or solids so only diagonal (2, 1, 2) is flowing.
+	grid.solids[Vector3i(0, 1, 1)] = true
+	grid.solids[Vector3i(1, 1, 0)] = true
+	ww._set_state(1, 1, 1, WaterWorld.LEVEL_SOURCE, false)
+	ww._set_state(2, 1, 1, WaterWorld.LEVEL_SOURCE, false)
+	ww._set_state(1, 1, 2, WaterWorld.LEVEL_SOURCE, false)
+	ww._set_state(2, 1, 2, 2, false)
+
+	var chunk = ww._chunks.get(Vector3i(0, 0, 0))
+	ww._rebuild_chunk_mesh(chunk)
+
+	var seam_ys: Array[float] = []
+	if chunk != null and chunk.mesh_instance != null and chunk.mesh_instance.mesh != null:
+		var arrs: Array = chunk.mesh_instance.mesh.surface_get_arrays(0)
+		var verts: PackedVector3Array = arrs[Mesh.ARRAY_VERTEX]
+		for v: Vector3 in verts:
+			if is_equal_approx(v.x, 2.0) and is_equal_approx(v.z, 2.0) and v.y > 1.05:
+				seam_ys.append(v.y)
+
+	print("Diagonal seam top Ys at (2, 2): %s" % str(seam_ys))
+	if seam_ys.is_empty():
+		push_error("Expected vertices at diagonal seam (2, 2)")
+		_cleanup(pair)
+		return false
+
+	var first_y := seam_ys[0]
+	if first_y >= 1.87:
+		push_error("Expected source block diagonally adjacent to flowing cell not to stay flat at 1.875 (got %.4f)" % first_y)
+		_cleanup(pair)
+		return false
+
+	for y_val: float in seam_ys:
+		if not is_equal_approx(y_val, first_y):
+			push_error("Mismatched corner Ys at diagonal seam: %.4f vs %.4f" % [first_y, y_val])
+			_cleanup(pair)
+			return false
+
+	_cleanup(pair)
+	return true
+
+
+func _test_no_legacy_water() -> bool:
+	if WaterWorld.EDGE_SHADER_PATH.contains("legacy_water") or WaterWorld.EDGE_FOAM_TEXTURE_PATH.contains("legacy_water"):
+		push_error("WaterWorld still references addons/legacy_water")
+		return false
+
+	var nav_grid := NavGridMap.new()
+	var enabled := bool(nav_grid.enable_water_system)
+	var ws := nav_grid.get_water_system()
+	nav_grid.free()
+
+	if enabled or ws != null:
+		push_error("Expected NavGridMap legacy WaterSystem to be disabled and null by default")
+		return false
+
 	return true

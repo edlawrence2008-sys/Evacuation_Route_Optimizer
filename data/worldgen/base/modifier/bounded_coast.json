@@ -1,0 +1,26 @@
+{
+  "priority": 2,
+  "load_predicate": {
+    "type": "config_bool",
+    "key": "bounded",
+    "equals": true
+  },
+  "type": "wrap_density_function",
+  "target": "raw_continents",
+  "wrapper": {
+    "type": "cache_2d",
+    "argument": {
+      "type": "add",
+      "argument1": "$original",
+      "argument2": {
+        "type": "radial_falloff",
+        "center_x": "$config:world_center_x",
+        "center_z": "$config:world_center_z",
+        "inner_radius": "$config:coast_inner_radius",
+        "outer_radius": "$config:coast_outer_radius",
+        "inner_value": 0.28,
+        "outer_value": -0.78
+      }
+    }
+  }
+}

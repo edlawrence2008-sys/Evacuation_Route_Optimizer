@@ -243,6 +243,11 @@ func load_save(slug: String) -> void:
 		tree.reload_current_scene()
 
 	await tree.process_frame
+	var early_player := tree.get_first_node_in_group("Player") as Node3D
+	if early_player != null:
+		early_player.set_physics_process(false)
+		if early_player is CharacterBody3D:
+			(early_player as CharacterBody3D).velocity = Vector3.ZERO
 	await tree.process_frame
 	await _apply_manifest(manifest)
 	var settings = get_node_or_null("/root/PerformanceSettings")
@@ -545,6 +550,7 @@ func new_blank_map(map_name: String, world_options: Dictionary = {}) -> String:
 			if player is CharacterBody3D:
 				(player as CharacterBody3D).velocity = Vector3.ZERO
 
+			await _wait_for_spawn_collision(player)
 			player.set_physics_process(true)
 
 	await tree.create_timer(0.35).timeout
@@ -554,6 +560,7 @@ func new_blank_map(map_name: String, world_options: Dictionary = {}) -> String:
 	DirAccess.make_dir_recursive_absolute(folder)
 	_clear_dir(folder.path_join("chunks"))
 	_copy_dir(_live_chunks(), folder.path_join("chunks"))
+	_save_water(folder)
 	_write_thumbnail(folder)
 
 	var manifest := _build_manifest(display, world)
@@ -762,6 +769,30 @@ func _generator_params(world: Dictionary) -> Dictionary:
 			"subsurface_block": "dirt_normal",
 			"bedrock_enabled": true,
 			"bedrock_block": "bedrock",
+		}
+	elif generator_id == "tectonic_v1":
+		var size_name := String(world.get("size", "medium"))
+		var extent := Vector2i(512, 512)
+		match size_name:
+			"small":
+				extent = Vector2i(256, 256)
+			"medium":
+				extent = Vector2i(512, 512)
+			"large":
+				extent = Vector2i(1024, 1024)
+			"huge":
+				extent = Vector2i(2048, 2048)
+			"massive":
+				extent = Vector2i(4096, 4096)
+
+		params = {
+			"noise_seed": int(world.get("seed", 0)),
+			"unbounded": false,
+			"footprint_origin": [
+				-int(extent.x * 0.5),
+				-int(extent.y * 0.5),
+			],
+			"footprint_size": [extent.x, extent.y],
 		}
 	elif generator_id == "cubic_v1":
 		var size_name := String(world.get("size", "medium"))

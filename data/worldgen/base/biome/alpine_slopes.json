@@ -1,0 +1,15 @@
+{
+  "display_name": "Alpine Slopes",
+  "tags": ["is_mountain", "is_cold"],
+  "default_surface": "grass_rocky",
+  "default_subsurface": "dirt_rough_rock",
+  "climate": {
+    "temperature": [-1.0, 0.25],
+    "humidity": [-1.0, 1.0],
+    "continentalness": [0.04, 1.0],
+    "erosion": [0.12, 0.28],
+    "ridges": [0.0, 1.0],
+    "depth": [-1.0, 1.0],
+    "offset": 0.0
+  }
+}

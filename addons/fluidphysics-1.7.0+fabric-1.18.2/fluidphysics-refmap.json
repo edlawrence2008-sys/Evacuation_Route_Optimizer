@@ -1,0 +1,72 @@
+{
+  "mappings": {
+    "de/lolhens/minecraft/fluidphysics/mixin/BiomeColorsMixin": {
+      "getWaterColor": "Lnet/minecraft/class_1163;method_4961(Lnet/minecraft/class_1920;Lnet/minecraft/class_2338;)I"
+    },
+    "de/lolhens/minecraft/fluidphysics/mixin/AbstractBlockStateMixin": {
+      "getPistonBehavior": "Lnet/minecraft/class_4970$class_4971;method_26223()Lnet/minecraft/class_3619;"
+    },
+    "de/lolhens/minecraft/fluidphysics/mixin/FlowableFluidMixin": {
+      "canFlow": "Lnet/minecraft/class_3609;method_15738(Lnet/minecraft/class_1922;Lnet/minecraft/class_2338;Lnet/minecraft/class_2680;Lnet/minecraft/class_2350;Lnet/minecraft/class_2338;Lnet/minecraft/class_2680;Lnet/minecraft/class_3610;Lnet/minecraft/class_3611;)Z",
+      "method_15736": "Lnet/minecraft/class_3609;method_15736(Lnet/minecraft/class_1922;Lnet/minecraft/class_3611;Lnet/minecraft/class_2338;Lnet/minecraft/class_2680;Lnet/minecraft/class_2338;Lnet/minecraft/class_2680;)Z",
+      "getUpdatedState": "Lnet/minecraft/class_3609;method_15727(Lnet/minecraft/class_4538;Lnet/minecraft/class_2338;Lnet/minecraft/class_2680;)Lnet/minecraft/class_3610;",
+      "flow": "Lnet/minecraft/class_3609;method_15745(Lnet/minecraft/class_1936;Lnet/minecraft/class_2338;Lnet/minecraft/class_2680;Lnet/minecraft/class_2350;Lnet/minecraft/class_3610;)V"
+    },
+    "de/lolhens/minecraft/fluidphysics/mixin/FlowableFluidAccessor": {
+      "beforeBreakingBlock": "method_15730(Lnet/minecraft/class_1936;Lnet/minecraft/class_2338;Lnet/minecraft/class_2680;)V"
+    },
+    "de/lolhens/minecraft/fluidphysics/mixin/SpringFeatureMixin": {
+      "generate": "Lnet/minecraft/class_3185;method_13151(Lnet/minecraft/class_5821;)Z"
+    },
+    "de/lolhens/minecraft/fluidphysics/mixin/WaterFluidMixin": {
+      "isInfinite": "Lnet/minecraft/class_3621;method_15737()Z"
+    },
+    "de/lolhens/minecraft/fluidphysics/mixin/PistonBlockMixin": {
+      "move": "Lnet/minecraft/class_2665;method_11481(Lnet/minecraft/class_1937;Lnet/minecraft/class_2338;Lnet/minecraft/class_2350;Z)Z",
+      "isMovable": "Lnet/minecraft/class_2665;method_11484(Lnet/minecraft/class_2680;Lnet/minecraft/class_1937;Lnet/minecraft/class_2338;Lnet/minecraft/class_2350;ZLnet/minecraft/class_2350;)Z"
+    },
+    "de/lolhens/minecraft/fluidphysics/mixin/ThreadedAnvilChunkStorageAccessor": {
+      "entryIterator": "method_17264()Ljava/lang/Iterable;"
+    },
+    "de/lolhens/minecraft/fluidphysics/mixin/TrapdoorBlockMixin": {
+      "onUse": "Lnet/minecraft/class_2533;method_9534(Lnet/minecraft/class_2680;Lnet/minecraft/class_1937;Lnet/minecraft/class_2338;Lnet/minecraft/class_1657;Lnet/minecraft/class_1268;Lnet/minecraft/class_3965;)Lnet/minecraft/class_1269;",
+      "neighborUpdate": "Lnet/minecraft/class_2533;method_9612(Lnet/minecraft/class_2680;Lnet/minecraft/class_1937;Lnet/minecraft/class_2338;Lnet/minecraft/class_2248;Lnet/minecraft/class_2338;Z)V"
+    }
+  },
+  "data": {
+    "named:intermediary": {
+      "de/lolhens/minecraft/fluidphysics/mixin/BiomeColorsMixin": {
+        "getWaterColor": "Lnet/minecraft/class_1163;method_4961(Lnet/minecraft/class_1920;Lnet/minecraft/class_2338;)I"
+      },
+      "de/lolhens/minecraft/fluidphysics/mixin/AbstractBlockStateMixin": {
+        "getPistonBehavior": "Lnet/minecraft/class_4970$class_4971;method_26223()Lnet/minecraft/class_3619;"
+      },
+      "de/lolhens/minecraft/fluidphysics/mixin/FlowableFluidMixin": {
+        "canFlow": "Lnet/minecraft/class_3609;method_15738(Lnet/minecraft/class_1922;Lnet/minecraft/class_2338;Lnet/minecraft/class_2680;Lnet/minecraft/class_2350;Lnet/minecraft/class_2338;Lnet/minecraft/class_2680;Lnet/minecraft/class_3610;Lnet/minecraft/class_3611;)Z",
+        "method_15736": "Lnet/minecraft/class_3609;method_15736(Lnet/minecraft/class_1922;Lnet/minecraft/class_3611;Lnet/minecraft/class_2338;Lnet/minecraft/class_2680;Lnet/minecraft/class_2338;Lnet/minecraft/class_2680;)Z",
+        "getUpdatedState": "Lnet/minecraft/class_3609;method_15727(Lnet/minecraft/class_4538;Lnet/minecraft/class_2338;Lnet/minecraft/class_2680;)Lnet/minecraft/class_3610;",
+        "flow": "Lnet/minecraft/class_3609;method_15745(Lnet/minecraft/class_1936;Lnet/minecraft/class_2338;Lnet/minecraft/class_2680;Lnet/minecraft/class_2350;Lnet/minecraft/class_3610;)V"
+      },
+      "de/lolhens/minecraft/fluidphysics/mixin/FlowableFluidAccessor": {
+        "beforeBreakingBlock": "method_15730(Lnet/minecraft/class_1936;Lnet/minecraft/class_2338;Lnet/minecraft/class_2680;)V"
+      },
+      "de/lolhens/minecraft/fluidphysics/mixin/SpringFeatureMixin": {
+        "generate": "Lnet/minecraft/class_3185;method_13151(Lnet/minecraft/class_5821;)Z"
+      },
+      "de/lolhens/minecraft/fluidphysics/mixin/WaterFluidMixin": {
+        "isInfinite": "Lnet/minecraft/class_3621;method_15737()Z"
+      },
+      "de/lolhens/minecraft/fluidphysics/mixin/PistonBlockMixin": {
+        "move": "Lnet/minecraft/class_2665;method_11481(Lnet/minecraft/class_1937;Lnet/minecraft/class_2338;Lnet/minecraft/class_2350;Z)Z",
+        "isMovable": "Lnet/minecraft/class_2665;method_11484(Lnet/minecraft/class_2680;Lnet/minecraft/class_1937;Lnet/minecraft/class_2338;Lnet/minecraft/class_2350;ZLnet/minecraft/class_2350;)Z"
+      },
+      "de/lolhens/minecraft/fluidphysics/mixin/ThreadedAnvilChunkStorageAccessor": {
+        "entryIterator": "method_17264()Ljava/lang/Iterable;"
+      },
+      "de/lolhens/minecraft/fluidphysics/mixin/TrapdoorBlockMixin": {
+        "onUse": "Lnet/minecraft/class_2533;method_9534(Lnet/minecraft/class_2680;Lnet/minecraft/class_1937;Lnet/minecraft/class_2338;Lnet/minecraft/class_1657;Lnet/minecraft/class_1268;Lnet/minecraft/class_3965;)Lnet/minecraft/class_1269;",
+        "neighborUpdate": "Lnet/minecraft/class_2533;method_9612(Lnet/minecraft/class_2680;Lnet/minecraft/class_1937;Lnet/minecraft/class_2338;Lnet/minecraft/class_2248;Lnet/minecraft/class_2338;Z)V"
+      }
+    }
+  }
+}

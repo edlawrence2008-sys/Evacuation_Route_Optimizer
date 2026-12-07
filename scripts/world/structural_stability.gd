@@ -113,9 +113,33 @@ func is_anchor(item: int) -> bool:
 ##   cells       Array[Vector3i]  the window's solid cells
 ##   unsupported Array[Vector3i]  zero-valued cells within decision radius
 ##   aborted     bool             true when the window exceeded its cell cap
-func evaluate_around(center: Vector3i) -> Dictionary:
+func evaluate_around(center: Vector3i, extra_seeds: Array[Vector3i] = []) -> Dictionary:
+	# Fast path (post-removal): if `center` and the cell directly above it are air,
+	# and every solid lateral neighbor is already anchored straight down to bedrock,
+	# no cell's support could have depended on `center` — zero collapses possible.
+	if extra_seeds.is_empty() and int(_grid.get_block_item(center)) < 0 and int(_grid.get_block_item(center + Vector3i(0, 1, 0))) < 0:
+		var all_lat_anchored: bool = true
+		var dummy_items: Dictionary = {}
+		var dummy_cache: Dictionary = {}
+		var dummy_neg_cache: Dictionary = {}
+		for offset: Vector3i in DIRS_LATERAL:
+			var nb: Vector3i = center + offset
+			var nb_item: int = int(_grid.get_block_item(nb))
+			if nb_item >= 0:
+				dummy_items[nb] = nb_item
+				if not _is_column_anchored_below(nb.x, nb.z, nb.y, dummy_items, dummy_cache, dummy_neg_cache):
+					all_lat_anchored = false
+					break
+		if all_lat_anchored:
+			return {
+				"values": {},
+				"cells": [],
+				"unsupported": [],
+				"aborted": false,
+			}
+
 	var radius: int = window_radius()
-	var collected: Dictionary = _collect_window(center, radius)
+	var collected: Dictionary = _collect_window(center, radius, extra_seeds)
 	var cells: Array[Vector3i] = collected["cells"]
 
 	if bool(collected["aborted"]):
@@ -126,7 +150,7 @@ func evaluate_around(center: Vector3i) -> Dictionary:
 			"aborted": true,
 		}
 
-	var values: Dictionary = _relax(cells, collected["items"])
+	var values: Dictionary = _relax(cells, collected["items"], collected.get("anchors", {}))
 	var decision: int = decision_radius()
 	var center_column := Vector2i(center.x, center.z)
 	var unsupported: Array[Vector3i] = []
@@ -185,13 +209,17 @@ func _column_distance(cell: Vector3i, column: Vector2i) -> int:
 	return absi(cell.x - column.x) + absi(cell.z - column.y)
 
 
-## Connected solid cells around `center` within `radius` columns, all heights.
-## Returns the cells and their item ids so the relaxation does not have to ask
-## the section store again for every edge.
-func _collect_window(center: Vector3i, radius: int) -> Dictionary:
+## Connected solid cells around `center` within `radius` columns.
+## Stops descending in columns below `center.y` as soon as a cell is proven
+## solidly anchored straight down to bedrock/anchor, avoiding 60k-cell floods
+## deep into natural terrain while staying 100% equivalent for all cells >= center.y.
+func _collect_window(center: Vector3i, radius: int, extra_seeds: Array[Vector3i] = []) -> Dictionary:
 	var cells: Array[Vector3i] = []
 	var seen: Dictionary = {}
 	var items: Dictionary = {}
+	var anchors: Dictionary = {}
+	var anchored_col_cache: Dictionary = {}
+	var unanchored_col_cache: Dictionary = {}
 	var stack: Array[Vector3i] = []
 	var center_column := Vector2i(center.x, center.z)
 
@@ -209,6 +237,16 @@ func _collect_window(center: Vector3i, radius: int) -> Dictionary:
 			items[neighbour] = item
 			stack.append(neighbour)
 
+	for seed_cell: Vector3i in extra_seeds:
+		if items.has(seed_cell):
+			continue
+		if _column_distance(seed_cell, center_column) > radius:
+			continue
+		var s_item: int = int(_grid.get_block_item(seed_cell))
+		if s_item >= 0:
+			items[seed_cell] = s_item
+			stack.append(seed_cell)
+
 	while not stack.is_empty():
 		var cell: Vector3i = stack.pop_back()
 		if seen.has(cell):
@@ -220,7 +258,15 @@ func _collect_window(center: Vector3i, radius: int) -> Dictionary:
 		cells.append(cell)
 
 		if cells.size() >= MAX_WINDOW_CELLS:
-			return {"cells": cells, "items": items, "aborted": true}
+			return {"cells": cells, "items": items, "anchors": anchors, "aborted": true}
+
+		var in_center_upper_col: bool = (cell.x == center.x and cell.z == center.z and cell.y >= center.y)
+		if not in_center_upper_col:
+			if _is_column_anchored_below(cell.x, cell.z, cell.y, items, anchored_col_cache, unanchored_col_cache):
+				anchors[cell] = true
+				continue
+
+		var cell_reach: int = reach_of(int(items.get(cell, -1)))
 
 		for offset: Vector3i in DIRS_6:
 			var neighbour: Vector3i = cell + offset
@@ -228,10 +274,72 @@ func _collect_window(center: Vector3i, radius: int) -> Dictionary:
 				continue
 			var item: int = int(_grid.get_block_item(neighbour))
 			if item >= 0:
+				# Lateral support requires capped reach > 1, so two adjacent reach <= 1
+				# blocks (such as natural soil/rock over caves) can never support each other.
+				# Dragged placement batches are seeded directly via `extra_seeds`.
+				if offset.y == 0 and cell_reach <= 1 and reach_of(item) <= 1:
+					continue
 				items[neighbour] = item
 				stack.append(neighbour)
 
-	return {"cells": cells, "items": items, "aborted": false}
+	return {"cells": cells, "items": items, "anchors": anchors, "aborted": false}
+
+
+func _is_column_anchored_below(
+	x: int,
+	z: int,
+	start_y: int,
+	items: Dictionary,
+	col_cache: Dictionary,
+	neg_cache: Dictionary
+) -> bool:
+	var col_key := Vector2i(x, z)
+	var stop_y: int = -256
+	var hit_cached_anchor: bool = false
+	if col_cache.has(col_key):
+		var span: Vector2i = col_cache[col_key]
+		if start_y <= span.x and start_y >= span.y:
+			return true
+		if start_y > span.x:
+			stop_y = span.x
+			hit_cached_anchor = true
+
+	var hit_cached_neg: bool = false
+	if not hit_cached_anchor and neg_cache.has(col_key):
+		var nspan: Vector2i = neg_cache[col_key]
+		if start_y <= nspan.x and start_y >= nspan.y:
+			return false
+		if start_y > nspan.x:
+			stop_y = nspan.x
+			hit_cached_neg = true
+
+	if not hit_cached_anchor and not hit_cached_neg:
+		var min_y_floor: int = int(_grid.min_block_y) if _grid.get("min_block_y") != null else -256
+		if _grid.has_method("get_chunk_lowest_block_y") and _grid.has_method("cell_to_chunk"):
+			var low_y: int = int(_grid.get_chunk_lowest_block_y(_grid.cell_to_chunk(Vector3i(x, start_y, z))))
+			if low_y > min_y_floor and low_y <= start_y:
+				min_y_floor = low_y
+		stop_y = min_y_floor
+
+	for y in range(start_y, stop_y - 1, -1):
+		var probe := Vector3i(x, y, z)
+		var item: int = int(items[probe]) if items.has(probe) else int(_grid.get_block_item(probe))
+		if item < 0:
+			neg_cache[col_key] = Vector2i(start_y, y)
+			return false
+		if hit_cached_anchor and y == stop_y:
+			var old_span: Vector2i = col_cache[col_key]
+			col_cache[col_key] = Vector2i(start_y, old_span.y)
+			return true
+		if hit_cached_neg and y == stop_y:
+			var old_nspan: Vector2i = neg_cache[col_key]
+			neg_cache[col_key] = Vector2i(start_y, old_nspan.y)
+			return false
+		if is_anchor(item):
+			col_cache[col_key] = Vector2i(start_y, y)
+			return true
+	neg_cache[col_key] = Vector2i(start_y, stop_y)
+	return false
 
 
 ## Highest-first relaxation over the supplied cell set.

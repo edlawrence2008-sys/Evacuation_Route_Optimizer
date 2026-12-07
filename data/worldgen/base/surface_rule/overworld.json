@@ -1,0 +1,193 @@
+{
+  "type": "sequence",
+  "sequence": [
+    {
+      "type": "condition",
+      "if_true": {
+        "type": "all_of",
+        "conditions": [
+          { "type": "is_biome", "biomes": ["badlands_plateau"] },
+          { "type": "stone_depth_above", "min": 1, "max": 6 },
+          { "type": "y_above", "anchor_y": 4 }
+        ]
+      },
+      "then_run": {
+        "type": "bandlands",
+        "noise": "surface_jitter",
+        "noise_scale": 2.5,
+        "bands": [
+          { "block": "dirt_rough", "color": -1 },
+          { "block": "dirt_normal", "color": -1 },
+          { "block": "dirt_flat", "color": -1 },
+          { "block": "dirt_rough_rock", "color": -1 },
+          { "block": "concrete_flat_orangered", "color": -1 },
+          { "block": "dirt_normal", "color": -1 }
+        ]
+      }
+    },
+    {
+      "type": "condition",
+      "if_true": {
+        "type": "all_of",
+        "conditions": [
+          { "type": "slope_at_least", "min_delta": 3 },
+          { "type": "stone_depth_above", "min": 1, "max": 3 }
+        ]
+      },
+      "then_run": {
+        "type": "block",
+        "block": "dirt_rough_rock"
+      }
+    },
+    {
+      "type": "condition",
+      "if_true": {
+        "type": "all_of",
+        "conditions": [
+          { "type": "is_biome", "biomes": ["jagged_peaks", "alpine_slopes"] },
+          { "type": "stone_depth_above", "min": 1, "max": 2 },
+          { "type": "y_above", "anchor_y": 62, "surface_depth_multiplier": -1.0, "noise": "surface_jitter", "noise_scale": 5.0 }
+        ]
+      },
+      "then_run": {
+        "type": "block",
+        "block": "concrete_flat_white"
+      }
+    },
+    {
+      "type": "condition",
+      "if_true": {
+        "type": "all_of",
+        "conditions": [
+          { "type": "stone_depth_above", "min": 1, "max": 2 },
+          { "type": "y_above", "anchor_y": 28 },
+          { "type": "density_threshold", "density": "erosion_ridge", "min": 0.80, "max": 1.0 }
+        ]
+      },
+      "then_run": {
+        "type": "block",
+        "block": "dirt_rough_rock"
+      }
+    },
+    {
+      "type": "condition",
+      "if_true": {
+        "type": "all_of",
+        "conditions": [
+          { "type": "stone_depth_above", "min": 1, "max": 2 },
+          { "type": "y_above", "anchor_y": 8 },
+          { "type": "density_threshold", "density": "erosion_ridge", "min": 0.0, "max": 0.20 }
+        ]
+      },
+      "then_run": {
+        "type": "block",
+        "block": "dirt_rough"
+      }
+    },
+    {
+      "type": "condition",
+      "if_true": {
+        "type": "all_of",
+        "conditions": [
+          { "type": "is_biome", "biomes": ["jagged_peaks", "alpine_slopes"] },
+          { "type": "stone_depth_above", "min": 1, "max": 1 }
+        ]
+      },
+      "then_run": {
+        "type": "block",
+        "block": "grass_rockier"
+      }
+    },
+    {
+      "type": "condition",
+      "if_true": {
+        "type": "all_of",
+        "conditions": [
+          { "type": "is_biome", "biomes": ["ocean"] },
+          { "type": "stone_depth_above", "min": 1, "max": 3 }
+        ]
+      },
+      "then_run": {
+        "type": "block",
+        "block": "dirt_flat"
+      }
+    },
+    {
+      "type": "condition",
+      "if_true": {
+        "type": "all_of",
+        "conditions": [
+          { "type": "is_biome", "biomes": ["beach", "desert_dunes"] },
+          { "type": "stone_depth_above", "min": 1, "max": 4 }
+        ]
+      },
+      "then_run": {
+        "type": "block",
+        "block": "dirt_flat"
+      }
+    },
+    {
+      "type": "condition",
+      "if_true": {
+        "type": "all_of",
+        "conditions": [
+          { "type": "is_biome", "biomes": ["forest"] },
+          { "type": "stone_depth_above", "min": 1, "max": 1 },
+          { "type": "above_water_level", "offset": 0 }
+        ]
+      },
+      "then_run": {
+        "type": "block",
+        "block": "grass_dirty"
+      }
+    },
+    {
+      "type": "condition",
+      "if_true": {
+        "type": "all_of",
+        "conditions": [
+          { "type": "is_biome", "biomes": ["plains"] },
+          { "type": "stone_depth_above", "min": 1, "max": 1 },
+          { "type": "above_water_level", "offset": 0 }
+        ]
+      },
+      "then_run": {
+        "type": "block",
+        "block": "grass_normal"
+      }
+    },
+    {
+      "type": "condition",
+      "if_true": {
+        "type": "all_of",
+        "conditions": [
+          { "type": "stone_depth_above", "min": 1, "max": 3 },
+          {
+            "type": "not",
+            "condition": { "type": "above_water_level", "offset": 0 }
+          }
+        ]
+      },
+      "then_run": {
+        "type": "block",
+        "block": "dirt_flat"
+      }
+    },
+    {
+      "type": "condition",
+      "if_true": {
+        "type": "stone_depth_above",
+        "min": 1,
+        "max": 4
+      },
+      "then_run": {
+        "type": "block",
+        "block": "dirt_normal"
+      }
+    },
+    {
+      "type": "block",
+      "block": "dirt_rough_rock_1"
+    }
+  ]
+}
