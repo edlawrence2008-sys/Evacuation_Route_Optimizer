@@ -278,7 +278,7 @@ const STABILITY_OVERLAY_INTERVAL: float = 0.25
 const STABILITY_OVERLAY_MAX_INSTANCES: int = 2000
 const STABILITY_OVERLAY_CHUNK_RADIUS: int = 1
 const STABILITY_OVERLAY_DRAW_RADIUS: float = 16.0
-const MAX_COLLAPSE_PASSES: int = 32
+const MAX_COLLAPSE_PASSES: int = 128
 const MAX_DEBRIS_BODIES: int = 6
 const MAX_DEBRIS_CELLS: int = 512
 const DEBRIS_LIFETIME: float = 6.0
@@ -3327,6 +3327,10 @@ func _apply_structure_after_edit(
 	var pass_index: int = 0
 	var removed_any: bool = false
 	var collapsed_cells: Array[Vector3i] = []
+	var sublevel_cells: Array[Vector3i] = []
+	var sublevel_items: Dictionary = {}
+	var sublevel_orientations: Dictionary = {}
+	var sublevel_colors: Dictionary = {}
 
 	while pass_index < MAX_COLLAPSE_PASSES and not pending.is_empty():
 		var current: Dictionary = {}
@@ -3341,7 +3345,7 @@ func _apply_structure_after_edit(
 		var decision_r: int = get_structural_stability().decision_radius()
 		for center: Vector3i in centers:
 			var extra_seeds: Array[Vector3i] = []
-			if placement and pass_index == 0 and pending.size() > 1:
+			if (placement or pass_index > 0) and pending.size() > 1:
 				for p_cell: Vector3i in pending:
 					if absi(p_cell.x - center.x) + absi(p_cell.z - center.z) <= decision_r:
 						extra_seeds.append(p_cell)
@@ -3364,19 +3368,28 @@ func _apply_structure_after_edit(
 				candidate_unsupported.append(cell)
 
 		if not placement and not candidate_unsupported.is_empty():
-			if pass_index == 0 and previous.is_empty() and not removed_restore.is_empty():
-				for entry: Dictionary in removed_restore:
-					_sections.set_cell(
-						entry["cell"],
-						int(entry["item"]),
-						int(entry["orientation"]),
-						int(entry["color"])
-					)
-				previous = _structural_snapshot(seeds)
-				for entry: Dictionary in removed_restore:
-					_sections.remove_cell(entry["cell"])
-			for cell: Vector3i in candidate_unsupported:
-				if int(previous.get(cell, 0)) > 0:
+			if pass_index == 0:
+				if previous.is_empty() and not removed_restore.is_empty():
+					for entry: Dictionary in removed_restore:
+						_sections.set_cell(
+							entry["cell"],
+							int(entry["item"]),
+							int(entry["orientation"]),
+							int(entry["color"])
+						)
+					previous = _structural_snapshot(seeds)
+					for entry: Dictionary in removed_restore:
+						_sections.remove_cell(entry["cell"])
+				for cell: Vector3i in candidate_unsupported:
+					if int(previous.get(cell, 0)) > 0:
+						unsupported[cell] = true
+			else:
+				# On cascade passes (pass_index >= 1), `pending` is strictly the
+				# solid neighbours of blocks that already collapsed in the prior
+				# pass. Any newly unsupported cell here was connected to the
+				# collapsing structure even if it lay outside the initial
+				# `window_radius()` captured in `previous`.
+				for cell: Vector3i in candidate_unsupported:
 					unsupported[cell] = true
 
 		if unsupported.is_empty():
@@ -3414,15 +3427,23 @@ func _apply_structure_after_edit(
 			COLLAPSE_RIGID:
 				_spawn_collapse_debris(batch, moved_items, moved_orientations)
 			COLLAPSE_SUBLEVEL:
-				get_sublevel_manager().spawn(
-					batch,
-					moved_items,
-					moved_orientations,
-					moved_colors
-				)
+				sublevel_cells.append_array(batch)
+				sublevel_items.merge(moved_items, true)
+				sublevel_orientations.merge(moved_orientations, true)
+				sublevel_colors.merge(moved_colors, true)
 		pending = _solid_neighbours(batch)
 		removed_any = true
 		pass_index += 1
+
+	if collapse_style == COLLAPSE_SUBLEVEL and not sublevel_cells.is_empty():
+		var mgr: Node = get_sublevel_manager()
+		for island: Array in _split_connected_cell_islands(sublevel_cells):
+			mgr.spawn(
+				island,
+				sublevel_items,
+				sublevel_orientations,
+				sublevel_colors
+			)
 
 	_structural_busy = false
 
@@ -3431,6 +3452,43 @@ func _apply_structure_after_edit(
 
 	if not collapsed_cells.is_empty():
 		structure_collapsed.emit(collapsed_cells, collapse_style)
+
+
+## Groups collapsed cells into 6-connected islands so a multi-pass cascade
+## spawns one cohesive SubLevel per disconnected structure instead of slicing
+## one building into separate concentric rings.
+func _split_connected_cell_islands(cells: Array[Vector3i]) -> Array[Array]:
+	var remaining: Dictionary = {}
+	for cell: Vector3i in cells:
+		remaining[cell] = true
+
+	var islands: Array[Array] = []
+	var offsets: Array[Vector3i] = [
+		Vector3i(1, 0, 0),
+		Vector3i(-1, 0, 0),
+		Vector3i(0, 1, 0),
+		Vector3i(0, -1, 0),
+		Vector3i(0, 0, 1),
+		Vector3i(0, 0, -1),
+	]
+
+	for start_cell: Vector3i in cells:
+		if not remaining.has(start_cell):
+			continue
+		var island: Array[Vector3i] = []
+		var stack: Array[Vector3i] = [start_cell]
+		remaining.erase(start_cell)
+		while not stack.is_empty():
+			var cur: Vector3i = stack.pop_back()
+			island.append(cur)
+			for off: Vector3i in offsets:
+				var nb: Vector3i = cur + off
+				if remaining.has(nb):
+					remaining.erase(nb)
+					stack.append(nb)
+		islands.append(island)
+
+	return islands
 
 
 ## Picks evaluation centres so every seed is within `decision` columns of one

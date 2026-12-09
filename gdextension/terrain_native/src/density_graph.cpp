@@ -131,6 +131,7 @@ bool DensityGraph::compile(const Dictionary &pack_dict, int32_t seed, String &ou
 		function_lookup_[to_std(key)] = root;
 	}
 
+	assign_auto_2d_caches();
 	compiled_ = true;
 	return true;
 }
@@ -490,10 +491,72 @@ float DensityGraph::eval_spline(int32_t spline_idx, float x) const {
 	return h00 * p0.value + h10 * (span * p0.derivative) + h01 * p1.value + h11 * (span * p1.derivative);
 }
 
+void DensityGraph::assign_auto_2d_caches() {
+	const int32_t ncount = static_cast<int32_t>(nodes_.size());
+	if (ncount <= 0) {
+		return;
+	}
+	std::vector<int32_t> ref_counts(static_cast<size_t>(ncount), 0);
+	for (const auto &kv : function_lookup_) {
+		if (kv.second >= 0 && kv.second < ncount) {
+			++ref_counts[kv.second];
+		}
+	}
+	for (int32_t i = 0; i < ncount; ++i) {
+		const DensityNode &n = nodes_[i];
+		for (int32_t c = 0; c < 4; ++c) {
+			const int32_t ci = n.child[c];
+			if (ci >= 0 && ci < ncount) {
+				++ref_counts[ci];
+			}
+		}
+	}
+
+	for (int32_t i = 0; i < ncount; ++i) {
+		DensityNode &n = nodes_[i];
+		if (!n.is_2d || ref_counts[i] <= 1) {
+			continue;
+		}
+		if (n.op == OpType::CONSTANT || n.op == OpType::CACHE_2D || n.op == OpType::EROSION_FILTER) {
+			continue;
+		}
+		// Only cache operations that do non-trivial work (noise, spline, warp, finite diff, or deep 2D subtrees).
+		const bool expensive = (
+				n.op == OpType::NOISE_2D
+				|| n.op == OpType::CELLULAR_2D
+				|| n.op == OpType::SPLINE
+				|| n.op == OpType::DOMAIN_WARP
+				|| n.op == OpType::FINITE_DIFF_X
+				|| n.op == OpType::FINITE_DIFF_Z
+				|| n.op == OpType::RADIAL_FALLOFF
+				|| n.op == OpType::ADD
+				|| n.op == OpType::MUL
+				|| n.op == OpType::LERP
+				|| n.op == OpType::RANGE_CHOICE);
+		if (expensive) {
+			n.auto_cache_slot = cache_slot_count_++;
+		}
+	}
+}
+
 float DensityGraph::eval_at(int32_t node_idx, float x, float y, float z, ColumnCache2D *cache) const {
 	if (node_idx < 0 || node_idx >= static_cast<int32_t>(nodes_.size())) {
 		return 0.0f;
 	}
+	const DensityNode &n = nodes_[node_idx];
+	if (cache != nullptr && n.auto_cache_slot >= 0) {
+		float cached_val = 0.0f;
+		if (cache->get(n.auto_cache_slot, cached_val)) {
+			return cached_val;
+		}
+		const float v = eval_at_uncached(node_idx, x, 0.0f, z, cache);
+		cache->set(n.auto_cache_slot, v);
+		return v;
+	}
+	return eval_at_uncached(node_idx, x, y, z, cache);
+}
+
+float DensityGraph::eval_at_uncached(int32_t node_idx, float x, float y, float z, ColumnCache2D *cache) const {
 	const DensityNode &n = nodes_[node_idx];
 
 	switch (n.op) {

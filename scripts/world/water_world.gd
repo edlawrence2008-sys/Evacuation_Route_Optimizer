@@ -131,6 +131,7 @@ var _grid: Node = null
 var _material: ShaderMaterial = null
 var _edge_material: ShaderMaterial = null
 var _chunks: Dictionary = {} # Vector3i -> FluidChunk
+var _column_chunks: Dictionary = {} # Vector2i(cx, cz) -> Array[Vector3i]
 var _dirty_chunks: Array[Vector3i] = []
 var _baked_flow: Dictionary = {} # Vector2i(wx, wz) -> Vector2 downstream river current
 
@@ -371,6 +372,7 @@ func clear_all() -> void:
 		if chunk.edge_mesh_instance != null and is_instance_valid(chunk.edge_mesh_instance):
 			chunk.edge_mesh_instance.queue_free()
 	_chunks.clear()
+	_column_chunks.clear()
 	_dirty_chunks.clear()
 	_baked_flow.clear()
 	_tick_queue.clear()
@@ -378,38 +380,55 @@ func clear_all() -> void:
 	_tick_queued.clear()
 
 
+func _register_chunk(ck: Vector3i, chunk: FluidChunk) -> void:
+	_chunks[ck] = chunk
+	var col_key := Vector2i(ck.x, ck.z)
+	var list: Variant = _column_chunks.get(col_key, null)
+	if list == null:
+		var new_list: Array[Vector3i] = [ck]
+		_column_chunks[col_key] = new_list
+	else:
+		var arr := list as Array[Vector3i]
+		if not arr.has(ck):
+			arr.append(ck)
+
+
 ## Returns true when any fluid chunk in the (cx, cz) terrain column already holds water.
 func has_chunk_column(cx: int, cz: int) -> bool:
-	for key: Vector3i in _chunks.keys():
-		if key.x == cx and key.z == cz:
-			var chunk: FluidChunk = _chunks.get(key)
-			if chunk != null and chunk.wet_count > 0:
-				return true
+	var list: Variant = _column_chunks.get(Vector2i(cx, cz), null)
+	if list == null:
+		return false
+	for key: Vector3i in (list as Array[Vector3i]):
+		var chunk: FluidChunk = _chunks.get(key)
+		if chunk != null and chunk.wet_count > 0:
+			return true
 	return false
 
 
 ## Unloads all fluid chunks in the given 2D (cx, cz) terrain chunk column so
 ## WaterWorld stays in lockstep with ChunkStreamer unloads and never leaks.
 func unload_chunk_column(cx: int, cz: int) -> int:
-	var removed_keys: Array[Vector3i] = []
-	for key: Vector3i in _chunks.keys():
-		if key.x == cx and key.z == cz:
-			removed_keys.append(key)
-	for key: Vector3i in removed_keys:
-		var chunk: FluidChunk = _chunks.get(key)
-		if chunk != null:
-			if chunk.mesh_instance != null and is_instance_valid(chunk.mesh_instance):
-				chunk.mesh_instance.queue_free()
-			if chunk.edge_mesh_instance != null and is_instance_valid(chunk.edge_mesh_instance):
-				chunk.edge_mesh_instance.queue_free()
-		_chunks.erase(key)
+	var col_key := Vector2i(cx, cz)
+	var list: Variant = _column_chunks.get(col_key, null)
+	var removed_count: int = 0
+	if list != null:
+		for key: Vector3i in (list as Array[Vector3i]):
+			var chunk: FluidChunk = _chunks.get(key)
+			if chunk != null:
+				if chunk.mesh_instance != null and is_instance_valid(chunk.mesh_instance):
+					chunk.mesh_instance.queue_free()
+				if chunk.edge_mesh_instance != null and is_instance_valid(chunk.edge_mesh_instance):
+					chunk.edge_mesh_instance.queue_free()
+			_chunks.erase(key)
+			removed_count += 1
+		_column_chunks.erase(col_key)
 	if not _baked_flow.is_empty():
 		var ox: int = cx * CHUNK_SIZE
 		var oz: int = cz * CHUNK_SIZE
 		for lz in CHUNK_SIZE:
 			for lx in CHUNK_SIZE:
 				_baked_flow.erase(Vector2i(ox + lx, oz + lz))
-	return removed_keys.size()
+	return removed_count
 
 
 func _wake_sleeping_bodies() -> void:
@@ -487,7 +506,7 @@ func load_from_file(path: String) -> bool:
 		chunk.min_ly = min_y
 		chunk.max_ly = max_y
 		chunk.wet_count = wet
-		_chunks[ck] = chunk
+		_register_chunk(ck, chunk)
 		_queue_mesh_rebuild(ck)
 	return true
 
@@ -649,6 +668,31 @@ func stamp_worldgen_water(bundle: Dictionary) -> int:
 		if not _is_solid_cell(Vector3i(sx, sy, sz)):
 			_set_state(sx, sy, sz, LEVEL_FLOW_MAX, false)
 		si += 3
+
+	var spring_lips: PackedInt32Array = bundle.get("spring_lips", PackedInt32Array())
+	var sli: int = 0
+	var sln: int = spring_lips.size()
+	var spring_state: int = LEVEL_SOURCE | FLAG_SPRING
+	while sli + 2 < sln:
+		var lx: int = spring_lips[sli]
+		var ly: int = spring_lips[sli + 1]
+		var lz: int = spring_lips[sli + 2]
+		if not _is_solid_cell(Vector3i(lx, ly, lz)):
+			if _set_state(lx, ly, lz, spring_state, true):
+				placed += 1
+		sli += 3
+
+	var spill_cells: PackedInt32Array = bundle.get("spill_cells", PackedInt32Array())
+	var spi: int = 0
+	var spn: int = spill_cells.size()
+	while spi + 2 < spn:
+		var px: int = spill_cells[spi]
+		var py: int = spill_cells[spi + 1]
+		var pz: int = spill_cells[spi + 2]
+		if not _is_solid_cell(Vector3i(px, py, pz)):
+			if _set_state(px, py, pz, fall_state, true):
+				placed += 1
+		spi += 3
 
 	var fcoords: PackedInt32Array = bundle.get("flow_coords", PackedInt32Array())
 	var fvecs: PackedVector2Array = bundle.get("flow_vecs", PackedVector2Array())
@@ -1377,7 +1421,8 @@ func _rebuild_chunk_mesh(chunk: FluidChunk) -> void:
 				var n_states: Array[int] = [0, 0, 0, 0]
 				var n_levels: Array[int] = [0, 0, 0, 0]
 				var n_solids: Array[bool] = [false, false, false, false]
-				var has_nonfall_cardinal := false
+				var n_unloaded_ocean: Array[bool] = [false, false, false, false]
+				var is_sea_band: bool = infinite_sea_level_enabled and wy <= infinite_sea_level
 				for dir_i in 4:
 					var dx_i: int = 1 if dir_i == 0 else (-1 if dir_i == 1 else 0)
 					var dz_i: int = 1 if dir_i == 2 else (-1 if dir_i == 3 else 0)
@@ -1385,21 +1430,30 @@ func _rebuild_chunk_mesh(chunk: FluidChunk) -> void:
 					var n_lvl := n_st & LEVEL_MASK
 					n_states[dir_i] = n_st
 					n_levels[dir_i] = n_lvl
-					if n_lvl > 0 and (n_st & FLAG_FALLING) == 0:
-						has_nonfall_cardinal = true
-					if n_lvl == 0 and _is_solid_cell(Vector3i(wx + dx_i, wy, wz + dz_i)):
-						n_solids[dir_i] = true
+					if n_lvl == 0:
+						if _is_solid_cell(Vector3i(wx + dx_i, wy, wz + dz_i)):
+							n_solids[dir_i] = true
+						elif is_sea_band:
+							var crosses_unloaded: bool = (
+								(dir_i == 0 and lx == CHUNK_MASK and c_px == null)
+								or (dir_i == 1 and lx == 0 and c_nx == null)
+								or (dir_i == 2 and lz == CHUNK_MASK and c_pz == null)
+								or (dir_i == 3 and lz == 0 and c_nz == null)
+							)
+							if crosses_unloaded:
+								n_unloaded_ocean[dir_i] = true
 
-				# A waterfall's top lip cell fed by a horizontal river renders a smooth
-				# downward-sloping top cap instead of an open hollow tube sticking up to wy+1.
-				var is_waterfall_lip := is_fall and above_lvl == 0 and not above_solid and has_nonfall_cardinal
-				var is_surface := above_lvl == 0 and not above_solid and ((not is_fall) or is_waterfall_lip)
-				var cell_h := _level_height(lvl, above_lvl > 0 or (is_fall and not is_waterfall_lip))
+				# Any exposed top cell (including a waterfall lip or short falling column with
+				# open air above it) renders a smooth sloped top cap instead of an open hollow tube.
+				var is_surface := above_lvl == 0 and not above_solid
+				var cell_h := _level_height(lvl, above_lvl > 0)
 				var y1 := y0 + cell_h * cs
 
 				var can_greedy_flat := is_surface and (not is_fall) and lvl == LEVEL_SOURCE and not _baked_flow.has(Vector2i(wx, wz))
 				if can_greedy_flat:
 					for dir_i in 4:
+						if n_unloaded_ocean[dir_i]:
+							continue
 						var dx_i: int = 1 if dir_i == 0 else (-1 if dir_i == 1 else 0)
 						var dz_i: int = 1 if dir_i == 2 else (-1 if dir_i == 3 else 0)
 						var nx := wx + dx_i
@@ -1419,6 +1473,13 @@ func _rebuild_chunk_mesh(chunk: FluidChunk) -> void:
 							var dnz := wz + ddz
 							var dst := _get_state(dnx, wy, dnz)
 							var dlvl := dst & LEVEL_MASK
+							if (
+								is_sea_band
+								and dlvl == 0
+								and not _chunks.has(Vector3i(dnx >> 4, wy >> 4, dnz >> 4))
+								and not _is_solid_cell(Vector3i(dnx, wy, dnz))
+							):
+								continue
 							if (
 								(dlvl != LEVEL_SOURCE and not _is_solid_cell(Vector3i(dnx, wy, dnz)))
 								or (dst & FLAG_FALLING) != 0
@@ -1496,15 +1557,17 @@ func _rebuild_chunk_mesh(chunk: FluidChunk) -> void:
 
 					# Emit side / waterfall quad toward open air or where a waterfall wall borders
 					# a lower non-falling river/pool OR an angled waterfall lip (never cull against angled water).
-					var emit_open_side := (n_lvl == 0)
+					# Suppress open ocean curtains against unloaded/LOD neighbor chunks.
+					var emit_open_side := (n_lvl == 0) and not n_unloaded_ocean[dir_i]
 					var nx := wx + (1 if dir_i == 0 else (-1 if dir_i == 1 else 0))
 					var nz := wz + (1 if dir_i == 2 else (-1 if dir_i == 3 else 0))
 					var nb_above_l := _get_level(nx, wy + 1, nz)
 					var nb_is_fall := (n_st & FLAG_FALLING) != 0
 					var nb_is_mid_fall := nb_is_fall and nb_above_l > 0
+					var above_is_fall := (above_st & FLAG_FALLING) != 0
 					var emit_waterfall_step := (
 						(not emit_open_side)
-						and is_fall
+						and (is_fall or above_is_fall)
 						and not nb_is_mid_fall
 						and (
 							(not nb_is_fall and nb_above_l == 0)
@@ -2237,7 +2300,7 @@ func _set_state(wx: int, wy: int, wz: int, new_state: int, schedule: bool) -> bo
 		if new_state == 0:
 			return false
 		chunk = FluidChunk.new(ck)
-		_chunks[ck] = chunk
+		_register_chunk(ck, chunk)
 
 	var lx := wx & CHUNK_MASK
 	var ly := wy & CHUNK_MASK
@@ -2461,7 +2524,7 @@ func _update_underwater_overlay() -> void:
 		return
 	var vp_size := vp.get_visible_rect().size
 	var aspect := vp_size.x / maxf(vp_size.y, 1.0)
-	var basis := cam.global_transform.basis
+	var cam_basis := cam.global_transform.basis
 	_underwater_rect.visible = true
 	_underwater_material.set_shader_parameter("water_active", true)
 	_underwater_material.set_shader_parameter("water_surface_y", surface_y)
@@ -2470,9 +2533,9 @@ func _update_underwater_overlay() -> void:
 		_caustics_quad.visible = true
 		_caustics_material.set_shader_parameter("water_surface_y", surface_y)
 	_underwater_material.set_shader_parameter("cam_pos", cam_pos)
-	_underwater_material.set_shader_parameter("cam_right", basis.x)
-	_underwater_material.set_shader_parameter("cam_up", basis.y)
-	_underwater_material.set_shader_parameter("cam_forward", -basis.z)
+	_underwater_material.set_shader_parameter("cam_right", cam_basis.x)
+	_underwater_material.set_shader_parameter("cam_up", cam_basis.y)
+	_underwater_material.set_shader_parameter("cam_forward", -cam_basis.z)
 	_underwater_material.set_shader_parameter("cam_fov_y", cam.fov)
 	_underwater_material.set_shader_parameter("cam_aspect", aspect)
 	_underwater_material.set_shader_parameter("cam_near", cam.near)

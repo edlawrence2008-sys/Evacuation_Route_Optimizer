@@ -2,8 +2,13 @@
 
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/variant/array.hpp>
+#include <godot_cpp/variant/dictionary.hpp>
+#include <godot_cpp/variant/packed_byte_array.hpp>
+#include <godot_cpp/variant/packed_color_array.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
 #include <godot_cpp/variant/vector2i.hpp>
+#include <godot_cpp/variant/vector3.hpp>
+#include <godot_cpp/variant/vector3i.hpp>
 
 namespace godot {
 
@@ -85,6 +90,34 @@ public:
 			int32_t subsurface_packed,
 			int32_t bedrock_packed,
 			int32_t step_slab_packed) const;
+
+	/// 6-axis 3D greedy mesher over a 1-cell-padded coarse voxel snapshot.
+	/// Returns {vertices, normals, colors, indices}.
+	Dictionary mesh_lod_snapshot(
+			const PackedInt32Array &snap_items,
+			Vector3i origin,
+			Vector3i dims,
+			Vector3i snap_dims,
+			Vector3 cell_size,
+			int32_t step,
+			const PackedColorArray &item_colors,
+			const PackedByteArray &item_opaque,
+			const PackedColorArray &palette_colors) const;
+
+	/// Column-span LOD mesher over a 1-cell-padded 2D grid (col_top, col_bot, surf_items, sub_items).
+	/// Avoids allocating or iterating a 3D volume for heightfield-based far LOD regions.
+	Dictionary mesh_lod_columns(
+			const PackedInt32Array &col_top,
+			const PackedInt32Array &col_bot,
+			const PackedInt32Array &surf_items,
+			const PackedInt32Array &sub_items,
+			int32_t grid_span,
+			Vector2i origin_xz,
+			int32_t step,
+			Vector3 cell_size,
+			const PackedColorArray &item_colors,
+			const PackedByteArray &item_opaque,
+			const PackedColorArray &palette_colors) const;
 };
 
 } // namespace godot

@@ -203,10 +203,10 @@ func _solve_rigid_body_constraint(dt: float) -> void:
 
 	var r_a: Vector3 = (anchor_a - body_a.global_position) if has_a else Vector3.ZERO
 	var r_b: Vector3 = (anchor_b - body_b.global_position) if has_b else Vector3.ZERO
-	var v_a: Vector3 = (body_a.linear_velocity + body_a.angular_velocity.cross(r_a)) if has_a else Vector3.ZERO
-	var v_b: Vector3 = (body_b.linear_velocity + body_b.angular_velocity.cross(r_b)) if has_b else Vector3.ZERO
+	var vel_a: Vector3 = (body_a.linear_velocity + body_a.angular_velocity.cross(r_a)) if has_a else Vector3.ZERO
+	var vel_b: Vector3 = (body_b.linear_velocity + body_b.angular_velocity.cross(r_b)) if has_b else Vector3.ZERO
 
-	var rel_vel: float = (v_b - v_a).dot(dir)
+	var rel_vel: float = (vel_b - vel_a).dot(dir)
 	var inv_mass_a: float = (1.0 / maxf(body_a.mass, 0.1)) if has_a else 0.0
 	var inv_mass_b: float = (1.0 / maxf(body_b.mass, 0.1)) if has_b else 0.0
 	var inv_mass_sum: float = inv_mass_a + inv_mass_b
@@ -434,11 +434,11 @@ func _rebuild_plane_and_rasterize() -> void:
 	# Build plane quad in local coordinates (origin = anchor_a -> world anchor_a).
 	global_position = anchor_a
 	var tl: Vector3 = axis_x * min_x + axis_y * max_y
-	var tr: Vector3 = axis_x * max_x + axis_y * max_y
+	var top_right: Vector3 = axis_x * max_x + axis_y * max_y
 	var br: Vector3 = axis_x * max_x + axis_y * min_y
 	var bl: Vector3 = axis_x * min_x + axis_y * min_y
 
-	var verts := PackedVector3Array([tl, tr, br, tl, br, bl])
+	var verts := PackedVector3Array([tl, top_right, br, tl, br, bl])
 	var normals := PackedVector3Array([normal, normal, normal, normal, normal, normal])
 	var uvs := PackedVector2Array([
 		Vector2(0.0, 0.0),

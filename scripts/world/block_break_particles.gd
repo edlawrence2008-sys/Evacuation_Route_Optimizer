@@ -496,6 +496,7 @@ func _get_or_create_bucket(tex: Texture2D) -> TextureBucket:
 		Vector3(200000.0, 200000.0, 200000.0)
 	)
 	node.ignore_occlusion_culling = true
+	node.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	node.visible = false
 	add_child(node)
 

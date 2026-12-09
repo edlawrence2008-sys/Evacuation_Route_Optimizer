@@ -148,6 +148,9 @@ var _warned_missing_data: bool = false
 var _fog_enabled: bool = false
 ## Depth-fog end in metres, driven by Graphics > Draw Distance minus Fog Offset.
 var _fog_distance: float = 0.0
+var _last_lod_horizon: Color = Color(0.58, 0.74, 0.94, 1.0)
+var _last_lod_sun_col: Color = Color(0.95, 0.80, 0.62, 1.0)
+var _lod_atmo_frame_skip: int = 0
 
 
 func _ready():
@@ -488,6 +491,11 @@ func _update_sky_colors(day_progress: float, night_progress: float) -> void:
 	# Match distance fog to the exact horizon colour so far terrain fades
 	# seamlessly into the sky with no visible band.
 	environment.fog_light_color = horizon
+	_last_lod_horizon = horizon
+	_last_lod_sun_col = _phase_light_color.lerp(sunset_horizon_color, clampf(_sunset_blend * 0.75, 0.0, 1.0))
+	_lod_atmo_frame_skip = (_lod_atmo_frame_skip + 1) % 6
+	if _lod_atmo_frame_skip == 0:
+		_sync_lod_atmosphere()
 
 	if sky_material is ProceduralSkyMaterial:
 		var procedural := sky_material as ProceduralSkyMaterial
@@ -663,6 +671,33 @@ func _apply_fog_state() -> void:
 			0.0,
 			1.0
 		)
+	_sync_lod_atmosphere()
+
+
+func _sync_lod_atmosphere() -> void:
+	if not is_inside_tree() or world_environment == null or world_environment.environment == null:
+		return
+	var tree := get_tree()
+	if tree == null:
+		return
+	var grid := tree.get_first_node_in_group("grid_map")
+	if grid == null or not grid.has_method("get_mesher"):
+		return
+	var mesher = grid.get_mesher()
+	if mesher == null or not mesher.has_method("sync_lod_atmosphere"):
+		return
+	var env := world_environment.environment
+	var f_start: float = env.fog_depth_begin if _fog_distance > 0.0 else 120.0
+	var f_end: float = env.fog_depth_end if _fog_distance > 0.0 else 420.0
+	var f_strength: float = 0.65 if _fog_enabled else 0.0
+	mesher.sync_lod_atmosphere(
+		_sun_dir,
+		_last_lod_horizon,
+		_last_lod_sun_col,
+		f_start,
+		f_end,
+		f_strength
+	)
 
 
 ## Applies the Graphics > Sky & Clouds menu state without touching authored
@@ -686,6 +721,9 @@ func apply_sky_settings(settings: Dictionary) -> void:
 		set_fog_enabled(bool(settings["fog"]))
 	if settings.has("fog_distance"):
 		set_fog_distance(float(settings["fog_distance"]))
+	if settings.has("sun_azimuth"):
+		sun_azimuth_offset = clampf(float(settings["sun_azimuth"]), -180.0, 180.0)
+		sky_param_changed.emit(&"sun_azimuth_offset")
 
 
 ## Uses the project's 32x32 pixel-art sun/moon textures when present. The

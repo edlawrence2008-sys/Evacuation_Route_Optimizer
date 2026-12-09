@@ -45,6 +45,7 @@ func _run_benchmark() -> void:
 	# 2. Benchmark LOD1 (2x2 chunks) direct/store build via VoxelLodBuilder
 	var item_colors: Dictionary = {44: Color(0.35, 0.65, 0.25), 46: Color(0.5, 0.5, 0.5)}
 	var item_opaque: Dictionary = {44: true, 46: true}
+	var native_mesher: RefCounted = ClassDB.instantiate(&"TerrainNative") as RefCounted if ClassDB.class_exists(&"TerrainNative") else null
 
 	var lod1_start: int = Time.get_ticks_usec()
 	var lod1_job := VoxelLodBuilderScript.LodRegionJob.new()
@@ -55,6 +56,7 @@ func _run_benchmark() -> void:
 	lod1_job.dims = Vector3i(16, 32, 16)
 	lod1_job.item_colors = item_colors
 	lod1_job.item_opaque = item_opaque
+	lod1_job.native_mesher = native_mesher
 	lod1_job.direct_generator = gen
 	lod1_job.region_origin_chunk = Vector2i(0, 0)
 	VoxelLodBuilderScript.execute_region_job(lod1_job)
@@ -71,6 +73,7 @@ func _run_benchmark() -> void:
 	lod3_job.dims = Vector3i(16, 8, 16)
 	lod3_job.item_colors = item_colors
 	lod3_job.item_opaque = item_opaque
+	lod3_job.native_mesher = native_mesher
 	lod3_job.direct_generator = gen
 	lod3_job.region_origin_chunk = Vector2i(0, 0)
 	VoxelLodBuilderScript.execute_region_job(lod3_job)

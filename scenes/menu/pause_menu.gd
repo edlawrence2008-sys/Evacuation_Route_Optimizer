@@ -381,6 +381,9 @@ func _ui_pitch_variation(stream: AudioStream) -> float:
 	return 0.035
 
 
+var _dragging_slider: Area3D = null
+
+
 func _input(event: InputEvent) -> void:
 	if not is_inside_tree():
 		return
@@ -431,10 +434,16 @@ func _input(event: InputEvent) -> void:
 
 	if event is InputEventMouseMotion:
 		_set_cursor_sway(event.position)
+		if is_instance_valid(_dragging_slider):
+			_apply_slider_at(_dragging_slider, event.position)
+			get_viewport().set_input_as_handled()
+			return
 		_set_hover(_button_at(event.position), true)
 		_sway_to(_hovered)
 	elif event is InputEventMouseButton:
-		if event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+		if event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+			_dragging_slider = null
+		elif event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
 			_click_at(event.position)
 			if is_inside_tree():
 				get_viewport().set_input_as_handled()
@@ -2361,6 +2370,8 @@ func _dynamic_caption(action: String) -> String:
 			return "Time: " + PerformanceSettings.sky_time_name()
 		"sky_sun":
 			return "Sun: " + PerformanceSettings.sun_disc_name()
+		"sky_sun_azimuth":
+			return "Rise Dir: " + PerformanceSettings.sun_azimuth_name()
 		"sky_moon":
 			return "Moon: " + PerformanceSettings.moon_disc_name()
 		"sky_rainbow":
@@ -2603,6 +2614,28 @@ func _button_at(screen_position: Vector2) -> Area3D:
 
 ## Untyped for the same reason as `_sway_to`: the ray can report a collider that
 ## a list rebuild freed a frame earlier.
+func _apply_slider_at(button: Area3D, screen_position: Vector2) -> void:
+	if (
+		button == null
+		or not is_instance_valid(button)
+		or _camera == null
+		or not is_instance_valid(_camera)
+	):
+		return
+	var from: Vector3 = _camera.project_ray_origin(screen_position)
+	var dir: Vector3 = _camera.project_ray_normal(screen_position)
+	var plane := Plane(button.global_transform.basis.z.normalized(), button.global_position)
+	var hit_pos: Variant = plane.intersects_ray(from, dir)
+	if not (hit_pos is Vector3):
+		return
+	var local_x: float = button.to_local(hit_pos as Vector3).x
+	var t: float = clampf((local_x + 0.52) / 1.04, 0.0, 1.0)
+	var deg: float = lerpf(-180.0, 180.0, t)
+	if String(button.action) == "sky_sun_azimuth":
+		PerformanceSettings.set_sun_azimuth(deg)
+		_refresh_labels()
+
+
 func _set_hover(button: Variant, audible: bool = false) -> void:
 	if not is_instance_valid(button):
 		button = null
@@ -2788,6 +2821,9 @@ func _click_at(screen_position: Vector2) -> void:
 		"sky_sun":
 			PerformanceSettings.toggle_sun_disc()
 			_refresh_labels()
+		"sky_sun_azimuth":
+			_dragging_slider = button
+			_apply_slider_at(button, screen_position)
 		"sky_moon":
 			PerformanceSettings.toggle_moon_disc()
 			_refresh_labels()

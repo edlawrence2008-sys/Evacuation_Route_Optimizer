@@ -90,8 +90,8 @@ static func generate_runtime() -> Dictionary:
 	return {"added": added, "synced": synced}
 
 
-## Adds the full block plus its top/bottom/side slab and normal/upside-down
-## stair variants for one texture set.
+## Adds the full block plus its top/bottom/side slab, top/bottom/side panel,
+## and normal/upside-down stair variants for one texture set.
 static func _add_connected_set(
 	blocks_root: Node3D,
 	item_base: String,
@@ -107,9 +107,12 @@ static func _add_connected_set(
 	added.append(item_name)
 	previews[item_name] = _make_preview(display)
 
-	# Slabs and stairs use the connected texture's interior tile as their
-	# preview/fallback material. In the world the mesher overrides it with the
-	# shared CTM atlas and computes per-face border masks.
+	var panel_thickness: float = 3.0 / 16.0
+	var panel_offset: float = (1.0 - panel_thickness) * 0.5
+
+	# Slabs, panels, and stairs use the connected texture's interior tile as
+	# their preview/fallback material. In the world the mesher overrides it with
+	# the shared CTM atlas and computes per-face border masks.
 	var variants: Array = [
 		[
 			ITEM_PREFIX + "Slab_Top_" + item_base,
@@ -145,6 +148,42 @@ static func _add_connected_set(
 			BlockGenerator._create_block_collision(
 				Vector3(0.5, 1.0, 1.0),
 				Vector3(0.25, 0.0, 0.0)
+			),
+		],
+		[
+			ITEM_PREFIX + "Panel_Top_" + item_base,
+			BlockGenerator._create_block_mesh(
+				surface,
+				Vector3(1.0, panel_thickness, 1.0),
+				Vector3(0.0, panel_offset, 0.0)
+			),
+			BlockGenerator._create_block_collision(
+				Vector3(1.0, panel_thickness, 1.0),
+				Vector3(0.0, panel_offset, 0.0)
+			),
+		],
+		[
+			ITEM_PREFIX + "Panel_Bottom_" + item_base,
+			BlockGenerator._create_block_mesh(
+				surface,
+				Vector3(1.0, panel_thickness, 1.0),
+				Vector3(0.0, -panel_offset, 0.0)
+			),
+			BlockGenerator._create_block_collision(
+				Vector3(1.0, panel_thickness, 1.0),
+				Vector3(0.0, -panel_offset, 0.0)
+			),
+		],
+		[
+			ITEM_PREFIX + "Panel_Side_" + item_base,
+			BlockGenerator._create_block_mesh(
+				surface,
+				Vector3(panel_thickness, 1.0, 1.0),
+				Vector3(panel_offset, 0.0, 0.0)
+			),
+			BlockGenerator._create_block_collision(
+				Vector3(panel_thickness, 1.0, 1.0),
+				Vector3(panel_offset, 0.0, 0.0)
 			),
 		],
 		[

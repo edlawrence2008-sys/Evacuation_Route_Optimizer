@@ -185,7 +185,8 @@ PlanStats WatershedPlanner::plan(
 				if (nx < 0 || nx >= nx_ || nz < 0 || nz >= nz_) continue;
 				const int32_t v = nx + nz * nx_;
 				if (is_ocean_[v] || lake_seen[v]) continue;
-				if (filled[v] - raw_elev_[v] < 1.5f) continue;
+				if (filled[v] - raw_elev_[v] < 0.35f) continue;
+				if (std::abs(filled[v] - filled[u]) > 1.25f) continue;
 				lake_seen[v] = 1u;
 				bfs_q.push_back(v);
 			}
@@ -338,7 +339,7 @@ PlanStats WatershedPlanner::plan(
 		if (!is_river_[u] && !is_lake_[u]) continue;
 		const int32_t v = downstream_[u];
 		if (v < 0) continue;
-		if (is_river_[v] || is_lake_[v]) {
+		if (is_river_[v] && !is_lake_[v]) {
 			water_y_f_[v] = std::max(static_cast<float>(sea_level) + 0.875f, std::min(water_y_f_[v], water_y_f_[u]));
 		}
 	}
@@ -430,8 +431,32 @@ RiverSample WatershedPlanner::sample(float wx, float wz) const {
 		return out;
 	}
 
-	// Smooth circular/curved lake blending over nearby lake cells.
-	const float lake_rad = static_cast<float>(cell_step_) * 0.65f;
+	// Smooth bilinear lake field over the 4 surrounding coarse cells so interior
+	// 2x2 lake blocks are 100% covered (no diagonal grid-pillar gaps) while shorelines stay organic.
+	const int32_t ix0 = static_cast<int32_t>(std::floor(f_gx));
+	const int32_t iz0 = static_cast<int32_t>(std::floor(f_gz));
+	const float tx = std::clamp(f_gx - static_cast<float>(ix0), 0.0f, 1.0f);
+	const float tz = std::clamp(f_gz - static_cast<float>(iz0), 0.0f, 1.0f);
+
+	auto sample_grid_lake = [&](int32_t gx, int32_t gz, int32_t &out_idx) -> float {
+		if (gx < 0 || gx >= nx_ || gz < 0 || gz >= nz_) {
+			out_idx = -1;
+			return 0.0f;
+		}
+		const int32_t idx = gx + gz * nx_;
+		out_idx = is_lake_[idx] ? idx : -1;
+		return is_lake_[idx] ? 1.0f : 0.0f;
+	};
+
+	int32_t lidx00 = -1, lidx10 = -1, lidx01 = -1, lidx11 = -1;
+	const float lv00 = sample_grid_lake(ix0, iz0, lidx00);
+	const float lv10 = sample_grid_lake(ix0 + 1, iz0, lidx10);
+	const float lv01 = sample_grid_lake(ix0, iz0 + 1, lidx01);
+	const float lv11 = sample_grid_lake(ix0 + 1, iz0 + 1, lidx11);
+	const float lake_weight = (lv00 * (1.0f - tx) + lv10 * tx) * (1.0f - tz) +
+			(lv01 * (1.0f - tx) + lv11 * tx) * tz;
+
+	const float lake_rad = static_cast<float>(cell_step_) * 0.76f;
 	float min_lake_dist_sq = 1e18f;
 	int32_t best_lake_idx = -1;
 	const int32_t l_min_x = std::max<int32_t>(0, cgx - 1);
@@ -455,29 +480,47 @@ RiverSample WatershedPlanner::sample(float wx, float wz) const {
 	if (best_lake_idx >= 0) {
 		const float min_lake_dist = std::sqrt(min_lake_dist_sq);
 		const float lake_ratio = (min_lake_dist - lake_rad) / std::max(1.5f, lake_rad * 0.5f);
-		if (min_lake_dist <= lake_rad) {
+		if (lake_weight >= 0.45f) {
+			// Pick the lowest water_y among the 4 bilinear lake corners so adjacent basins never step upward.
+			int32_t chosen_lake_idx = best_lake_idx;
+			const int32_t corner_lakes[4] = {lidx00, lidx10, lidx01, lidx11};
+			for (int32_t k = 0; k < 4; ++k) {
+				const int32_t cidx = corner_lakes[k];
+				if (cidx >= 0 && water_y_[cidx] < water_y_[chosen_lake_idx]) {
+					chosen_lake_idx = cidx;
+				}
+			}
 			out.active = true;
 			out.is_lake = true;
-			out.water_y = water_y_[best_lake_idx];
+			out.water_y = water_y_[chosen_lake_idx];
 			out.water_y_f = static_cast<float>(out.water_y) + 0.875f;
-			const int32_t qgx = std::clamp(cgx, 0, nx_ - 1);
-			const int32_t qgz = std::clamp(cgz, 0, nz_ - 1);
-			const int32_t local_elev = static_cast<int32_t>(std::round(raw_elev_[qgx + qgz * nx_]));
+			auto sample_elev = [&](int32_t gx, int32_t gz) -> float {
+				const int32_t cx = std::clamp(gx, 0, nx_ - 1);
+				const int32_t cz = std::clamp(gz, 0, nz_ - 1);
+				return raw_elev_[cx + cz * nx_];
+			};
+			const float e00 = sample_elev(ix0, iz0);
+			const float e10 = sample_elev(ix0 + 1, iz0);
+			const float e01 = sample_elev(ix0, iz0 + 1);
+			const float e11 = sample_elev(ix0 + 1, iz0 + 1);
+			const float smooth_elev = (e00 * (1.0f - tx) + e10 * tx) * (1.0f - tz) +
+					(e01 * (1.0f - tx) + e11 * tx) * tz;
+			const int32_t local_elev = static_cast<int32_t>(std::round(smooth_elev));
 			out.bed_y = std::min(out.water_y - 2, local_elev - 1);
 			out.width = static_cast<float>(cell_step_);
-			out.flow_x = flow_x_[best_lake_idx];
-			out.flow_z = flow_z_[best_lake_idx];
-			out.bank_ring_ratio = lake_ratio;
-			return out;
+			out.flow_x = flow_x_[chosen_lake_idx];
+			out.flow_z = flow_z_[chosen_lake_idx];
+			out.bank_ring_ratio = std::min(0.0f, lake_ratio);
 		} else if (lake_ratio <= 2.2f) {
 			out.active = true;
-			out.bank_ring_ratio = lake_ratio;
+			out.bank_ring_ratio = std::max(0.05f, lake_ratio);
 			out.water_y = water_y_[best_lake_idx];
 			out.water_y_f = static_cast<float>(out.water_y) + 0.875f;
 			out.bed_y = out.water_y - 2;
 		}
 	}
 
+	bool has_water_hit = out.is_lake;
 	float best_ratio = out.active ? out.bank_ring_ratio : 999.0f;
 	const int32_t search_r = (cell_step_ <= 4) ? 3 : 2;
 	const int32_t r_min_x = std::max<int32_t>(0, cgx - search_r);
@@ -512,46 +555,80 @@ RiverSample WatershedPlanner::sample(float wx, float wz) const {
 
 			const float hw_v = (is_river_[v] && half_width_[v] > 0.0f) ? half_width_[v] : half_width_[u];
 			const float hw = half_width_[u] + (hw_v - half_width_[u]) * t;
-			if (best_ratio < 999.0f) {
-				const float max_dist = hw + best_ratio * std::max(hw, 1.5f);
-				if (max_dist < 0.0f || dist_sq >= max_dist * max_dist) {
+			const bool cand_in_channel = (dist_sq <= hw * hw);
+
+			// Never early-skip a channel that contains (wx, wz): a lower main river must
+			// always beat an overlapping higher tributary even if the tributary is narrower.
+			if (!cand_in_channel) {
+				if (has_water_hit) {
 					continue;
 				}
+				if (best_ratio < 999.0f) {
+					const float max_dist = hw + best_ratio * std::max(hw, 1.5f);
+					if (max_dist < 0.0f || dist_sq >= max_dist * max_dist) {
+						continue;
+					}
+				}
 			}
+
 			const float dist = std::sqrt(dist_sq);
 			const float ratio = (dist - hw) / std::max(hw, 1.5f);
 
-			if (ratio < best_ratio) {
+			const float wy_u = water_y_f_[u];
+			const float wy_v = (is_river_[v] || is_lake_[v])
+					? water_y_f_[v]
+					: (is_ocean_[v] ? (static_cast<float>(sea_level_) + 0.875f)
+									: std::max(static_cast<float>(sea_level_) + 0.875f, raw_elev_[v]));
+			const float drop_h = wy_u - wy_v;
+			float cand_wy_f = wy_u;
+			if (drop_h >= 2.2f) {
+				cand_wy_f = (t < 0.30f) ? wy_u : wy_v;
+			} else {
+				cand_wy_f = wy_u + (wy_v - wy_u) * t;
+			}
+			const int32_t cand_wy = static_cast<int32_t>(std::floor(cand_wy_f));
+
+			const int32_t d_v = (is_river_[v] && depth_[v] > 0) ? depth_[v] : depth_[u];
+			float d_f = static_cast<float>(depth_[u]) + static_cast<float>(d_v - depth_[u]) * t;
+			if (drop_h >= 2.2f && t >= 0.30f) {
+				d_f += 2.0f;
+			}
+			const float norm_d = std::clamp(dist / std::max(hw, 0.5f), 0.0f, 1.0f);
+			const float depth_factor = std::max(0.25f, 1.0f - norm_d * norm_d);
+			const int32_t cand_bed_y = cand_wy - std::max<int32_t>(1, static_cast<int32_t>(std::round(d_f * depth_factor)));
+
+			bool accept = false;
+			if (cand_in_channel) {
+				if (!has_water_hit) {
+					accept = true;
+				} else if (cand_wy_f < out.water_y_f - 0.05f) {
+					// Lower channel always wins at river intersections/bends so elevated
+					// tributaries never create high water/bed humps inside a lower river.
+					accept = true;
+				} else if (std::abs(cand_wy_f - out.water_y_f) <= 0.05f && !out.is_lake && ratio < best_ratio) {
+					accept = true;
+				} else {
+					// Keep the lower water elevation, but still carve to the deeper bed.
+					out.bed_y = std::min(out.bed_y, cand_bed_y);
+				}
+			} else if (!has_water_hit && ratio < best_ratio) {
+				accept = true;
+			}
+
+			if (accept) {
+				const int32_t merged_bed_y = has_water_hit ? std::min(out.bed_y, cand_bed_y) : cand_bed_y;
 				best_ratio = ratio;
 				out.bank_ring_ratio = ratio;
-				out.in_channel = (dist <= hw);
+				out.in_channel = cand_in_channel;
+				if (cand_in_channel) {
+					out.is_lake = false;
+					has_water_hit = true;
+				}
 				out.active = (ratio <= 2.2f);
 				out.width = hw * 2.0f;
-
-				const float wy_u = water_y_f_[u];
-				const float wy_v = (is_river_[v] || is_lake_[v])
-						? water_y_f_[v]
-						: (is_ocean_[v] ? (static_cast<float>(sea_level_) + 0.875f)
-										: std::max(static_cast<float>(sea_level_) + 0.875f, raw_elev_[v]));
-				const float drop_h = wy_u - wy_v;
-				float wy_f = wy_u;
-				if (drop_h >= 2.2f) {
-					// Waterfall lip: hold clifftop level closely against the upper node (t < 0.30), then plunge.
-					wy_f = (t < 0.30f) ? wy_u : wy_v;
-				} else {
-					wy_f = wy_u + (wy_v - wy_u) * t;
-				}
-				out.water_y_f = wy_f;
-				out.water_y = static_cast<int32_t>(std::floor(wy_f));
-
-				const int32_t d_v = (is_river_[v] && depth_[v] > 0) ? depth_[v] : depth_[u];
-				float d_f = static_cast<float>(depth_[u]) + static_cast<float>(d_v - depth_[u]) * t;
-				if (drop_h >= 2.2f && t >= 0.30f) {
-					d_f += 2.0f;
-				}
-				const float norm_d = std::clamp(dist / std::max(hw, 0.5f), 0.0f, 1.0f);
-				const float depth_factor = std::max(0.25f, 1.0f - norm_d * norm_d);
-				out.bed_y = out.water_y - std::max<int32_t>(1, static_cast<int32_t>(std::round(d_f * depth_factor)));
+				out.water_y_f = cand_wy_f;
+				out.water_y = cand_wy;
+				out.bed_y = merged_bed_y;
 
 				const float fx_v = is_river_[v] ? flow_x_[v] : flow_x_[u];
 				const float fz_v = is_river_[v] ? flow_z_[v] : flow_z_[u];

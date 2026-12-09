@@ -62,6 +62,7 @@ struct DensityNode {
 	float param[4] = {0.0f, 0.0f, 0.0f, 0.0f};
 	float extra_param[2] = {0.0f, 0.0f};
 	int32_t aux_index = -1; // noise index, spline index, or cache_2d slot
+	int32_t auto_cache_slot = -1; // compiler-assigned 2D cache slot for shared 2D subtrees
 	bool is_2d = false;
 };
 
@@ -158,6 +159,8 @@ private:
 			godot::String &out_error);
 
 	float eval_spline(int32_t spline_idx, float x) const;
+	float eval_at_uncached(int32_t node_idx, float x, float y, float z, ColumnCache2D *cache) const;
+	void assign_auto_2d_caches();
 
 	bool compiled_ = false;
 	int32_t seed_ = 0;

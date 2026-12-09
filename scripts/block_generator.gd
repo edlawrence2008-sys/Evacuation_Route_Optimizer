@@ -27,13 +27,8 @@ const UPDATE_EXISTING_BLOCKS := true
 ## Generates top, bottom, and vertical half-slabs for every texture.
 const GENERATE_SLABS := true
 
-## Generates thin panel plates, but only for the textures listed below. Panels
-## are intentionally not created for every block material.
+## Generates thin panel plates for every texture by default.
 const GENERATE_PANELS := true
-const PANEL_TEXTURES: Array[String] = [
-	"concrete_flat_offwhite",
-	"ash",
-]
 
 ## Generates a normal and an upside-down stair block for every texture.
 const GENERATE_STAIRS := true
@@ -140,7 +135,7 @@ static func generate_all() -> Dictionary:
 				true
 			)
 
-		if GENERATE_PANELS and PANEL_TEXTURES.has(base_name):
+		if GENERATE_PANELS:
 			var panel_y_offset := (BLOCK_SIZE.y - PANEL_THICKNESS) * 0.5
 
 			variant_count += _generate_or_update_block(
@@ -220,9 +215,9 @@ static func generate_all() -> Dictionary:
 	}
 
 
-## Runtime/headless entry point for the panel whitelist only. The editor
-## generator still owns the full pipeline; this exists so the MCP runtime can
-## add panel variants without instantiating the EditorScript.
+## Runtime/headless entry point for generating panel variants for all autoblock
+## textures. The editor generator still owns the full pipeline; this exists so
+## the MCP runtime can add panel variants without instantiating the EditorScript.
 static func generate_panels_runtime() -> Dictionary:
 	var packed: PackedScene = load(BLOCKS_SCENE_PATH)
 	if packed == null:
@@ -235,9 +230,12 @@ static func generate_panels_runtime() -> Dictionary:
 	var panel_offset := (BLOCK_SIZE.y - PANEL_THICKNESS) * 0.5
 	var added: Array[String] = []
 
-	for base_name: String in PANEL_TEXTURES:
+	for file_name: String in DirAccess.get_files_at(TEXTURES_FOLDER):
+		if not file_name.ends_with(".png"):
+			continue
+		var base_name: String = file_name.get_basename()
 		var texture := load(
-			TEXTURES_FOLDER + base_name + ".png"
+			TEXTURES_FOLDER.path_join(file_name)
 		) as Texture2D
 		if texture == null:
 			continue

@@ -77,6 +77,7 @@ var sky_time_mode: int = 0
 var sky_speed_index: int = 1
 var sun_visible: bool = true
 var moon_visible: bool = true
+var sky_sun_azimuth: float = 0.0
 var rainbows: bool = true
 var storm_flashes: bool = true
 var storm_strength_index: int = 2
@@ -298,7 +299,7 @@ func apply_all() -> void:
 		var mesher = grid.get_mesher()
 		if mesher != null:
 			mesher.build_budget_usec = (
-				2000 if quality == 0 else (3000 if quality == 1 else 4000)
+				3000 if quality == 0 else (3500 if quality == 1 else 4000)
 			)
 
 	var ww := tree.get_first_node_in_group("water_world")
@@ -312,12 +313,13 @@ func apply_all() -> void:
 
 	var streamer := tree.get_first_node_in_group("chunk_streamer")
 	if streamer != null:
-		# Load exactly around what is drawn (plus one ring for neighbour
-		# meshing). Keeping the old larger preset load radius made low draw
-		# distance settings still load a huge ring of chunks.
+		# Load around what is drawn (plus neighbour ring), but keep a wider
+		# unload hysteresis band so moving around at lower render distances
+		# does not constantly unload/reload chunks and stutter.
 		var effective_load: int = maxi(6, mesh_radius + 2)
+		var unload_margin: int = maxi(4, int(effective_load / 2.0))
 		streamer.load_radius_chunks = effective_load
-		streamer.unload_radius_chunks = effective_load + 2
+		streamer.unload_radius_chunks = effective_load + unload_margin
 		streamer.mesh_radius_chunks = mesh_radius
 		streamer.nav_radius_chunks = nav_radius
 		streamer.lod1_extra_chunks = lod1_extra_chunks
@@ -327,11 +329,11 @@ func apply_all() -> void:
 		streamer.lod_override = 1 if lod_enabled else 0
 		streamer.max_loaded_chunks = maxi(
 			1024 if quality == 0 else (2048 if quality == 1 else 4096),
-			effective_load * effective_load * 4
+			streamer.unload_radius_chunks * streamer.unload_radius_chunks * 4
 		)
 		streamer.max_chunk_loads_per_frame = 2 if quality == 0 else (3 if quality == 1 else 4)
-		streamer.max_chunk_unloads_per_frame = 6 if quality == 0 else 8
-		streamer.load_budget_usec = 1500 if quality == 0 else (2000 if quality == 1 else 2500)
+		streamer.max_chunk_unloads_per_frame = 2 if quality == 0 else (3 if quality == 1 else 4)
+		streamer.load_budget_usec = 2000 if quality == 0 else (2500 if quality == 1 else 3000)
 
 		if streamer.has_method("refresh_streaming"):
 			streamer.refresh_streaming()
@@ -363,6 +365,7 @@ func apply_all() -> void:
 		],
 		"fog": fog_enabled,
 		"fog_distance": effective_fog_distance(),
+		"sun_azimuth": sky_sun_azimuth,
 	}
 	for controller in tree.get_nodes_in_group("CycleControllers"):
 		if controller.has_method("apply_sky_settings"):
@@ -638,6 +641,7 @@ func reset_sky_clouds() -> void:
 	sky_speed_index = 1
 	sun_visible = true
 	moon_visible = true
+	sky_sun_azimuth = 0.0
 	rainbows = true
 	storm_flashes = true
 	storm_strength_index = 2
@@ -856,6 +860,43 @@ func sky_time_name() -> String:
 	return SKY_TIME_NAMES[clampi(sky_time_mode, 0, SKY_TIME_NAMES.size() - 1)]
 
 
+func set_sun_azimuth(degrees: float) -> void:
+	var snapped: float = snappedf(clampf(degrees, -180.0, 180.0), 5.0)
+	if is_equal_approx(snapped, sky_sun_azimuth):
+		return
+	sky_sun_azimuth = snapped
+	_commit()
+
+
+func sun_azimuth_name() -> String:
+	var deg: int = roundi(sky_sun_azimuth)
+	var rise_dir: float = wrapf(90.0 + sky_sun_azimuth, 0.0, 360.0)
+	var cardinal := "E"
+	if rise_dir >= 337.5 or rise_dir < 22.5:
+		cardinal = "N"
+	elif rise_dir < 67.5:
+		cardinal = "NE"
+	elif rise_dir < 112.5:
+		cardinal = "E"
+	elif rise_dir < 157.5:
+		cardinal = "SE"
+	elif rise_dir < 202.5:
+		cardinal = "S"
+	elif rise_dir < 247.5:
+		cardinal = "SW"
+	elif rise_dir < 292.5:
+		cardinal = "W"
+	else:
+		cardinal = "NW"
+	var t: float = clampf((sky_sun_azimuth + 180.0) / 360.0, 0.0, 1.0)
+	var slots: int = 12
+	var knob: int = clampi(roundi(t * float(slots - 1)), 0, slots - 1)
+	var bar := ""
+	for i in range(slots):
+		bar += "|" if i == knob else "-"
+	return "[%s] %+d° (%s)" % [bar, deg, cardinal]
+
+
 func sun_disc_name() -> String:
 	return "On" if sun_visible else "Off"
 
@@ -998,6 +1039,7 @@ func save_settings() -> void:
 	config.set_value("sky", "speed_index", sky_speed_index)
 	config.set_value("sky", "sun_visible", sun_visible)
 	config.set_value("sky", "moon_visible", moon_visible)
+	config.set_value("sky", "sun_azimuth", sky_sun_azimuth)
 	config.set_value("sky", "rainbows", rainbows)
 	config.set_value("sky", "storm_flashes", storm_flashes)
 	config.set_value("sky", "storm_strength_index", storm_strength_index)
@@ -1088,6 +1130,7 @@ func load_settings() -> void:
 	)
 	sun_visible = bool(config.get_value("sky", "sun_visible", true))
 	moon_visible = bool(config.get_value("sky", "moon_visible", true))
+	sky_sun_azimuth = clampf(float(config.get_value("sky", "sun_azimuth", 0.0)), -180.0, 180.0)
 	rainbows = bool(config.get_value("sky", "rainbows", true))
 	storm_flashes = bool(config.get_value("sky", "storm_flashes", true))
 	storm_strength_index = clampi(

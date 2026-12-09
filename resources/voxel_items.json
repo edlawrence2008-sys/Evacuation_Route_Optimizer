@@ -6,10 +6,52 @@
 			"scene": "res://scenes/placeables/device/device_bulb.tscn",
 			"viewmodel": "scene"
 		},
+		"res://scenes/placeables/device/device_channel_relay.tscn": {
+			"icon": "res://resources/voxel_items/device_channel_relay.tres",
+			"mesh": "",
+			"scene": "res://scenes/placeables/device/device_channel_relay.tscn",
+			"viewmodel": "scene"
+		},
+		"res://scenes/placeables/device/device_evac_monitor.tscn": {
+			"icon": "res://resources/voxel_items/device_evac_monitor.tres",
+			"mesh": "",
+			"scene": "res://scenes/placeables/device/device_evac_monitor.tscn",
+			"viewmodel": "scene"
+		},
 		"res://scenes/placeables/device/device_fluorescent_light.tscn": {
 			"icon": "res://resources/voxel_items/device_fluorescent_light.tres",
 			"mesh": "",
 			"scene": "res://scenes/placeables/device/device_fluorescent_light.tscn",
+			"viewmodel": "scene"
+		},
+		"res://scenes/placeables/device/device_logic_gate.tscn": {
+			"icon": "res://resources/voxel_items/device_logic_gate.tres",
+			"mesh": "",
+			"scene": "res://scenes/placeables/device/device_logic_gate.tscn",
+			"viewmodel": "scene"
+		},
+		"res://scenes/placeables/device/device_outlet.tscn": {
+			"icon": "res://resources/voxel_items/device_outlet.tres",
+			"mesh": "",
+			"scene": "res://scenes/placeables/device/device_outlet.tscn",
+			"viewmodel": "scene"
+		},
+		"res://scenes/placeables/device/device_security_camera.tscn": {
+			"icon": "res://resources/voxel_items/device_security_camera.tres",
+			"mesh": "",
+			"scene": "res://scenes/placeables/device/device_security_camera.tscn",
+			"viewmodel": "scene"
+		},
+		"res://scenes/placeables/device/device_speaker.tscn": {
+			"icon": "res://resources/voxel_items/device_speaker.tres",
+			"mesh": "",
+			"scene": "res://scenes/placeables/device/device_speaker.tscn",
+			"viewmodel": "scene"
+		},
+		"res://scenes/placeables/device/device_switch.tscn": {
+			"icon": "res://resources/voxel_items/device_switch.tres",
+			"mesh": "",
+			"scene": "res://scenes/placeables/device/device_switch.tscn",
 			"viewmodel": "scene"
 		},
 		"res://scenes/placeables/env/env_animal.tscn": {
@@ -42,6 +84,12 @@
 			"scene": "res://scenes/placeables/env/env_false_boid_perch.tscn",
 			"viewmodel": "scene"
 		},
+		"res://scenes/placeables/env/env_fish_school_emitter.tscn": {
+			"icon": "res://resources/voxel_items/env_fish_school_emitter.tres",
+			"mesh": "",
+			"scene": "res://scenes/placeables/env/env_fish_school_emitter.tscn",
+			"viewmodel": "scene"
+		},
 		"res://scenes/placeables/env/env_statue.tscn": {
 			"icon": "res://resources/voxel_items/env_statue.tres",
 			"mesh": "",
@@ -58,6 +106,12 @@
 			"icon": "res://resources/voxel_items/foliage_manila_palm_tree_1.tres",
 			"mesh": "res://resources/voxel_items/foliage_manila_palm_tree_1_item.res",
 			"scene": "res://scenes/placeables/foilage/foliage_manila_palm_tree_1.tscn",
+			"viewmodel": "extruded"
+		},
+		"res://scenes/placeables/foilage/foliage_manila_palm_tree_short_1.tscn": {
+			"icon": "res://resources/voxel_items/foliage_manila_palm_tree_short_1.tres",
+			"mesh": "res://resources/voxel_items/foliage_manila_palm_tree_short_1_item.res",
+			"scene": "res://scenes/placeables/foilage/foliage_manila_palm_tree_short_1.tscn",
 			"viewmodel": "extruded"
 		},
 		"res://scenes/placeables/foilage/foliage_short_grass.tscn": {
@@ -102,12 +156,6 @@
 			"scene": "res://scenes/placeables/foilage/foliage_thin_tree_4.tscn",
 			"viewmodel": "extruded"
 		},
-		"res://scenes/placeables/foilage/grass_block_scatter.tscn": {
-			"icon": "res://resources/voxel_items/grass_block_scatter.tres",
-			"mesh": "",
-			"scene": "res://scenes/placeables/foilage/grass_block_scatter.tscn",
-			"viewmodel": "extruded"
-		},
 		"res://scenes/placeables/sim/sim_evac_point.tscn": {
 			"icon": "res://resources/voxel_items/sim_evac_point.tres",
 			"mesh": "",
@@ -132,6 +180,12 @@
 			"scene": "res://scenes/placeables/sim/sim_spawner.tscn",
 			"viewmodel": "scene"
 		},
+		"res://scenes/useables/camera_tablet.tscn": {
+			"icon": "res://resources/voxel_items/camera_tablet.tres",
+			"mesh": "",
+			"scene": "res://scenes/useables/camera_tablet.tscn",
+			"viewmodel": "scene"
+		},
 		"res://scenes/useables/dupe_gun.tscn": {
 			"icon": "res://resources/voxel_items/dupe_gun.tres",
 			"mesh": "",
@@ -142,6 +196,12 @@
 			"icon": "res://resources/voxel_items/fire_tool.tres",
 			"mesh": "",
 			"scene": "res://scenes/useables/fire_tool.tscn",
+			"viewmodel": "scene"
+		},
+		"res://scenes/useables/flashlight.tscn": {
+			"icon": "res://resources/voxel_items/flashlight.tres",
+			"mesh": "",
+			"scene": "res://scenes/useables/flashlight.tscn",
 			"viewmodel": "scene"
 		},
 		"res://scenes/useables/gas_tool.tscn": {
@@ -184,6 +244,18 @@
 			"icon": "res://resources/voxel_items/static_bodifier.tres",
 			"mesh": "",
 			"scene": "res://scenes/useables/static_bodifier.tscn",
+			"viewmodel": "scene"
+		},
+		"res://scenes/useables/water_flattener.tscn": {
+			"icon": "res://resources/voxel_items/water_flattener.tres",
+			"mesh": "",
+			"scene": "res://scenes/useables/water_flattener.tscn",
+			"viewmodel": "scene"
+		},
+		"res://scenes/useables/water_flood_fill.tscn": {
+			"icon": "res://resources/voxel_items/water_flood_fill.tres",
+			"mesh": "",
+			"scene": "res://scenes/useables/water_flood_fill.tscn",
 			"viewmodel": "scene"
 		},
 		"res://scenes/useables/water_tool.tscn": {

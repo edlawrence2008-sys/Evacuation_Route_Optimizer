@@ -353,12 +353,14 @@ func _input(event: InputEvent) -> void:
 		return
 
 	if _held_use_component != null and not inventory_open:
+		if _held_use_component.has_method("blocks_world_input") and bool(_held_use_component.call("blocks_world_input")):
+			return
 		# The physics gun's hold distance is adjustable with the scroll keys.
 		if (_gun_body != null or _gun_character != null or _gun_ragdoll != null) and event.is_action_pressed("scroll_up"):
-			_gun_distance = clampf(_gun_distance + 0.5, 2.5, 11.0)
+			_gun_distance = clampf(_gun_distance + 0.5, 2.5, 24.0)
 			return
 		if (_gun_body != null or _gun_character != null or _gun_ragdoll != null) and event.is_action_pressed("scroll_down"):
-			_gun_distance = clampf(_gun_distance - 0.5, 2.5, 11.0)
+			_gun_distance = clampf(_gun_distance - 0.5, 2.5, 24.0)
 			return
 		if event.is_action_pressed("scroll_up") and _held_use_component.has_method("adjust_scroll"):
 			if bool(_held_use_component.call("adjust_scroll", 1.0)):
@@ -3327,14 +3329,13 @@ func begin_gun_hold(
 	if _gun_ragdoll != null and is_instance_valid(_gun_ragdoll):
 		return true
 
-	var hit := _get_build_hit()
+	# Same reach as the build ray by default; a tool can override it.
+	var reach: float = build_reach if reach_override <= 0.0 else reach_override
+	var hit := _get_gun_hit(reach)
 	if hit.is_empty():
 		return false
 
 	var collider: Variant = hit.get("collider")
-
-	# Same reach as the build ray by default; a tool can override it.
-	var reach: float = build_reach if reach_override <= 0.0 else reach_override
 	var distance: float = _camera.global_position.distance_to(hit.position)
 	if distance > reach:
 		return false
@@ -3348,7 +3349,7 @@ func begin_gun_hold(
 		_stop_grab()
 		_gun_character = character
 		_gun_local_point = character.to_local(hit.position)
-		_gun_distance = clampf(distance, 2.5, 11.0)
+		_gun_distance = clampf(distance, 2.5, 24.0)
 		_gun_character_prev_target = hit.position
 		_gun_character_throw = Vector3.ZERO
 		character.call("kinesis_grab", hit.position, ignore_collision)
@@ -3363,17 +3364,16 @@ func begin_gun_hold(
 			return false
 		_stop_grab()
 		_gun_ragdoll = ragdoll
-		_gun_distance = clampf(distance, 2.5, 11.0)
+		_gun_distance = clampf(distance, 2.5, 24.0)
 		_gun_ragdoll_prev_target = hit.position
 		_gun_ragdoll_throw = Vector3.ZERO
 		ragdoll.call("kinesis_grab", hit.position, ignore_collision)
 		_update_gun_beam(_gun_muzzle_position(), hit.position)
 		return true
 
-	if not collider is RigidBody3D:
+	var body := _resolve_gun_rigid_body(collider)
+	if body == null:
 		return false
-
-	var body := collider as RigidBody3D
 	if body == player:
 		return false
 	if body is SubLevel and (body as SubLevel).nav_baked:
@@ -3406,9 +3406,40 @@ func begin_gun_hold(
 
 	_gun_body = body
 	_gun_local_point = body.to_local(hit.position)
-	_gun_distance = clampf(distance, 2.5, 11.0)
+	_gun_distance = clampf(distance, 2.5, 24.0)
 	_update_gun_beam(_gun_muzzle_position(), hit.position)
 	return true
+
+
+## Dedicated physics-only raycast for the Physics Gun so invisible Area3D
+## triggers (fire, water, wire ports, room zones, interact areas) never block
+## grabbing a SubLevel or RigidBody3D from certain sides.
+func _get_gun_hit(reach: float) -> Dictionary:
+	if _camera == null or not is_instance_valid(_camera):
+		return {}
+	var from: Vector3 = _camera.global_position
+	var to: Vector3 = from - _camera.global_transform.basis.z * reach
+	var query := PhysicsRayQueryParameters3D.create(from, to)
+	if player != null and is_instance_valid(player):
+		query.exclude = [player.get_rid()]
+	query.collide_with_areas = false
+	query.collide_with_bodies = true
+	query.hit_back_faces = true
+	return _camera.get_world_3d().direct_space_state.intersect_ray(query)
+
+
+## Resolves a hit collider to its owning RigidBody3D (including SubLevels when
+## the ray hits a child placeable or static collider mounted on the SubLevel).
+func _resolve_gun_rigid_body(collider: Variant) -> RigidBody3D:
+	if collider is RigidBody3D:
+		return collider as RigidBody3D
+	if collider is Node:
+		var node: Node = (collider as Node).get_parent()
+		while node != null:
+			if node is RigidBody3D:
+				return node as RigidBody3D
+			node = node.get_parent()
+	return null
 
 
 func end_gun_hold() -> void:
@@ -3552,12 +3583,10 @@ func toggle_gun_freeze() -> void:
 	var body := _gun_body
 
 	if body == null or not is_instance_valid(body):
-		var hit := _get_build_hit()
+		var hit := _get_gun_hit(build_reach)
 		if hit.is_empty():
 			return
-		var collider: Variant = hit.get("collider")
-		if collider is RigidBody3D:
-			body = collider
+		body = _resolve_gun_rigid_body(hit.get("collider"))
 
 	if body == null or not is_instance_valid(body):
 		return
@@ -3723,27 +3752,26 @@ func _ensure_gun_beam() -> void:
 	_gun_beam.top_level = true
 	_gun_beam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	_gun_beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-
-	var cylinder := CylinderMesh.new()
-	cylinder.height = 1.0
-	cylinder.top_radius = 0.022
-	cylinder.bottom_radius = 0.022
-	cylinder.radial_segments = 10
-	cylinder.rings = 1
+	_gun_beam.mesh = ImmediateMesh.new()
 
 	var material := StandardMaterial3D.new()
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.no_depth_test = true
-	material.albedo_color = Color(0.25, 1.0, 0.9, 0.9)
-	cylinder.material = material
+	material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	material.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	material.no_depth_test = false
+	material.vertex_color_use_as_albedo = true
+	material.albedo_color = Color.WHITE
+	_gun_beam.material_override = material
 
-	_gun_beam.mesh = cylinder
 	get_tree().current_scene.add_child.call_deferred(_gun_beam)
 
 
-## Solid cylinder from the gun emitter to the held point. The cylinder avoids
-## the 1 px line aliasing; the G grab above keeps its original line.
+## Curved GMod-style energy beam from the gun emitter to the held point.
+## Exits along the gun's forward axis and bends smoothly toward the grabbed
+## object as it lags behind camera movement, with proper depth testing so it
+## never draws over the viewmodel or world geometry.
 func _update_gun_beam(from: Vector3, to: Vector3) -> void:
 	_ensure_gun_beam()
 	if not is_instance_valid(_gun_beam):
@@ -3755,18 +3783,110 @@ func _update_gun_beam(from: Vector3, to: Vector3) -> void:
 		_gun_beam.visible = false
 		return
 
-	var y_axis: Vector3 = direction / length
-	var up: Vector3 = Vector3.UP
-	if absf(y_axis.dot(up)) > 0.99:
-		up = Vector3.RIGHT
-	var x_axis: Vector3 = up.cross(y_axis).normalized()
-	var z_axis: Vector3 = x_axis.cross(y_axis)
+	var im := _gun_beam.mesh as ImmediateMesh
+	if im == null:
+		return
+	im.clear_surfaces()
 
-	_gun_beam.global_transform = Transform3D(
-		Basis(x_axis, y_axis * length, z_axis),
-		(from + to) * 0.5
-	)
+	# Quadratic Bezier control point along the camera/gun aim direction so the
+	# beam curves smoothly like the GMod physgun when dragging/swinging objects.
+	var cam_xform := _camera_render_transform()
+	var aim_fwd: Vector3 = -cam_xform.basis.z
+	if aim_fwd.length_squared() < 0.0001:
+		aim_fwd = direction / length
+	else:
+		aim_fwd = aim_fwd.normalized()
+
+	var p0: Vector3 = from
+	var p2: Vector3 = to
+	var p1: Vector3 = p0 + aim_fwd * (length * 0.48)
+
+	var segments: int = 16
+	var sides: int = 8
+	var points: Array[Vector3] = []
+	var tangents: Array[Vector3] = []
+	points.resize(segments + 1)
+	tangents.resize(segments + 1)
+
+	for i in range(segments + 1):
+		var t: float = float(i) / float(segments)
+		var omt: float = 1.0 - t
+		points[i] = omt * omt * p0 + 2.0 * omt * t * p1 + t * t * p2
+		var tan_v: Vector3 = 2.0 * omt * (p1 - p0) + 2.0 * t * (p2 - p1)
+		if tan_v.length_squared() < 0.0001:
+			tan_v = direction
+		tangents[i] = tan_v.normalized()
+
+	_gun_beam.global_transform = Transform3D.IDENTITY
+
+	# Outer cyan glow shell + bright white-cyan inner core.
+	_emit_beam_tube(im, points, tangents, sides, 0.028, Color(0.15, 0.85, 1.0, 0.42))
+	_emit_beam_tube(im, points, tangents, sides, 0.011, Color(0.78, 0.98, 1.0, 0.92))
 	_gun_beam.visible = true
+
+
+func _emit_beam_tube(
+	im: ImmediateMesh,
+	points: Array[Vector3],
+	tangents: Array[Vector3],
+	sides: int,
+	base_radius: float,
+	col: Color
+) -> void:
+	var seg_count: int = points.size() - 1
+	if seg_count < 1:
+		return
+
+	var rings: Array[PackedVector3Array] = []
+	rings.resize(points.size())
+	var prev_normal := Vector3.UP
+
+	for i in range(points.size()):
+		var t: float = float(i) / float(seg_count)
+		var tang: Vector3 = tangents[i]
+		# Parallel-transport frame to avoid twisting along the curve.
+		var n: Vector3 = prev_normal - tang * prev_normal.dot(tang)
+		if n.length_squared() < 0.0001:
+			var fallback := Vector3.RIGHT if absf(tang.dot(Vector3.UP)) > 0.95 else Vector3.UP
+			n = fallback.cross(tang)
+		n = n.normalized()
+		prev_normal = n
+		var b: Vector3 = tang.cross(n).normalized()
+
+		# Slight taper near the muzzle and flare near the grab point.
+		var radius: float = base_radius * (0.75 + 0.45 * t)
+		var ring := PackedVector3Array()
+		ring.resize(sides)
+		for s in range(sides):
+			var ang: float = TAU * float(s) / float(sides)
+			ring[s] = points[i] + (n * cos(ang) + b * sin(ang)) * radius
+		rings[i] = ring
+
+	im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(seg_count):
+		var r0: PackedVector3Array = rings[i]
+		var r1: PackedVector3Array = rings[i + 1]
+		for s in range(sides):
+			var sn: int = (s + 1) % sides
+			var v00: Vector3 = r0[s]
+			var v01: Vector3 = r0[sn]
+			var v10: Vector3 = r1[s]
+			var v11: Vector3 = r1[sn]
+
+			im.surface_set_color(col)
+			im.surface_add_vertex(v00)
+			im.surface_set_color(col)
+			im.surface_add_vertex(v10)
+			im.surface_set_color(col)
+			im.surface_add_vertex(v11)
+
+			im.surface_set_color(col)
+			im.surface_add_vertex(v00)
+			im.surface_set_color(col)
+			im.surface_add_vertex(v11)
+			im.surface_set_color(col)
+			im.surface_add_vertex(v01)
+	im.surface_end()
 
 
 ## Click/drag/brush entry point for moving sub-levels. Returns true when the

@@ -11,7 +11,7 @@ const BLOCK_SIZE: float = 0.15
 const PLACEABLE_SIZE: float = 0.5
 
 const BLOCK_TILT := Vector3(26.565, 45.0, 0.0)
-const PLACEABLE_TILT := Vector3(26.565, 45.0, -15.0)
+const PLACEABLE_TILT := Vector3(26.565, 60.0, -15.0)
 
 ## Nodes in a placeable scene that represent the barrel tip/muzzle. The physics
 ## gun tags its `Emitter` mesh with `metadata/muzzle = true`; these names are a

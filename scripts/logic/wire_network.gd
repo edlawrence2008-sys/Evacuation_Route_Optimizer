@@ -276,24 +276,24 @@ func raycast_surface(actor: Node, origin: Vector3, direction: Vector3, max_dist:
 	if sublevel != null:
 		var host := VoxelCellHost.new(sublevel)
 		var local_normal: Vector3 = host.world_to_local_dir(hit_normal).normalized()
-		var face: int = _normal_to_face(local_normal)
-		if face < 0:
+		var sub_face: int = _normal_to_face(local_normal)
+		if sub_face < 0:
 			return {"valid": false}
-		var cell: Vector3i = host.hit_cell(hit_pos, hit_normal)
-		if not host.has_cell(cell):
+		var sub_cell: Vector3i = host.hit_cell(hit_pos, hit_normal)
+		if not host.has_cell(sub_cell):
 			return {"valid": false}
-		var cs: Vector3 = host.cell_size()
-		var rel_local: Vector3 = sublevel.to_local(hit_pos) - host.cell_center_local(cell)
-		var uv := _uv_from_rel(rel_local, cs, face)
+		var sub_cs: Vector3 = host.cell_size()
+		var sub_rel_local: Vector3 = sublevel.to_local(hit_pos) - host.cell_center_local(sub_cell)
+		var sub_uv := _uv_from_rel(sub_rel_local, sub_cs, sub_face)
 		return {
 			"valid": true,
 			"sublevel": sublevel,
-			"cell": cell,
-			"face": face,
-			"u": uv.x,
-			"v": uv.y,
+			"cell": sub_cell,
+			"face": sub_face,
+			"u": sub_uv.x,
+			"v": sub_uv.y,
 			"hit_pos": hit_pos,
-			"world_pos": texel_to_world_on_sublevel(sublevel, cell, face, uv.x, uv.y),
+			"world_pos": texel_to_world_on_sublevel(sublevel, sub_cell, sub_face, sub_uv.x, sub_uv.y),
 			"normal": hit_normal,
 		}
 
@@ -1473,13 +1473,13 @@ func _bind_logic_devices(net_count: int, texels_in_cell: Dictionary = {}) -> voi
 				if comp == null or not is_instance_valid(comp):
 					continue
 				var rad: float = float(p.get("coupling_radius"))
-				var touching_nets: Array[int] = _find_nets_touching_world_pos(
+				var port_touching_nets: Array[int] = _find_nets_touching_world_pos(
 					p.global_position,
 					cell_to_nets,
 					rad,
 					maxf(rad + 0.14, 0.38)
 				)
-				if touching_nets.is_empty():
+				if port_touching_nets.is_empty():
 					continue
 
 				var p_role: int = int(p.get("role"))
@@ -1487,7 +1487,7 @@ func _bind_logic_devices(net_count: int, texels_in_cell: Dictionary = {}) -> voi
 					var input_idx: int = int(p.get("input_index"))
 					var rkey: Array = [comp.get_instance_id(), input_idx]
 					new_coupled_receivers[rkey] = {"comp": comp, "input": input_idx}
-					for nid in touching_nets:
+					for nid in port_touching_nets:
 						if not _net_receivers.has(nid):
 							_net_receivers[nid] = []
 						(_net_receivers[nid] as Array).append({"comp": comp, "input": input_idx})
@@ -1497,7 +1497,7 @@ func _bind_logic_devices(net_count: int, texels_in_cell: Dictionary = {}) -> voi
 					if not _connected_sources.has(cid):
 						if not comp.is_connected("output_changed", _on_source_output_changed):
 							comp.connect("output_changed", _on_source_output_changed)
-					for nid in touching_nets:
+					for nid in port_touching_nets:
 						if not _net_sources.has(nid):
 							_net_sources[nid] = []
 						(_net_sources[nid] as Array).append(comp)

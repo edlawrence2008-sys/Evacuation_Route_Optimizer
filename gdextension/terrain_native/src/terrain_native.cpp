@@ -1,11 +1,15 @@
 #include "terrain_native.h"
 
 #include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/variant/color.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
+#include <godot_cpp/variant/packed_color_array.hpp>
+#include <godot_cpp/variant/packed_vector3_array.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 using namespace godot;
@@ -152,6 +156,34 @@ void TerrainNative::_bind_methods() {
 					"bedrock_packed",
 					"step_slab_packed"),
 			&TerrainNative::build_chunk_sections);
+
+	ClassDB::bind_method(
+			D_METHOD("mesh_lod_snapshot",
+					"snap_items",
+					"origin",
+					"dims",
+					"snap_dims",
+					"cell_size",
+					"step",
+					"item_colors",
+					"item_opaque",
+					"palette_colors"),
+			&TerrainNative::mesh_lod_snapshot);
+
+	ClassDB::bind_method(
+			D_METHOD("mesh_lod_columns",
+					"col_top",
+					"col_bot",
+					"surf_items",
+					"sub_items",
+					"grid_span",
+					"origin_xz",
+					"step",
+					"cell_size",
+					"item_colors",
+					"item_opaque",
+					"palette_colors"),
+			&TerrainNative::mesh_lod_columns);
 }
 
 PackedInt32Array TerrainNative::generate_chunk_heights(
@@ -571,4 +603,560 @@ Array TerrainNative::build_chunk_sections(
 	}
 
 	return result;
+}
+
+namespace {
+
+constexpr float LOD_FACE_SHADE[6] = {
+	0.88f, // -X
+	0.88f, // +X
+	0.70f, // -Y
+	1.00f, // +Y
+	0.82f, // -Z
+	0.82f, // +Z
+};
+
+constexpr int32_t LOD_FACE_NORMALS[6][3] = {
+	{-1, 0, 0},
+	{1, 0, 0},
+	{0, -1, 0},
+	{0, 1, 0},
+	{0, 0, -1},
+	{0, 0, 1},
+};
+
+inline bool is_item_opaque(int32_t packed_item, const uint8_t *opaque_ptr, int32_t opaque_count) {
+	if (packed_item < 0) {
+		return false;
+	}
+	const int32_t base_item = packed_item & 0xFFFF;
+	return (base_item >= 0 && base_item < opaque_count && opaque_ptr[base_item] != 0);
+}
+
+inline bool lod_face_visible(int32_t item, int32_t neighbor_item, const uint8_t *opaque_ptr, int32_t opaque_count) {
+	if (neighbor_item < 0) {
+		return true;
+	}
+	if (is_item_opaque(neighbor_item, opaque_ptr, opaque_count)) {
+		return false;
+	}
+	return neighbor_item != item;
+}
+
+inline Color decode_lod_color(
+		int32_t packed_item,
+		float shade,
+		const Color *colors_ptr,
+		int32_t colors_count,
+		const Color *palette_ptr,
+		int32_t palette_count) {
+	const int32_t base_item = packed_item & 0xFFFF;
+	const int32_t color_code = (packed_item >> 16) & 0x7F;
+	Color raw_col(0.75f, 0.75f, 0.75f, 1.0f);
+	if (base_item >= 0 && base_item < colors_count) {
+		raw_col = colors_ptr[base_item];
+	}
+	if (color_code > 0 && (color_code - 1) < palette_count) {
+		const Color &tc = palette_ptr[color_code - 1];
+		raw_col.r *= tc.r;
+		raw_col.g *= tc.g;
+		raw_col.b *= tc.b;
+	}
+	return Color(raw_col.r * shade, raw_col.g * shade, raw_col.b * shade, 1.0f);
+}
+
+struct LodMeshBuffers {
+	std::vector<Vector3> verts;
+	std::vector<Vector3> norms;
+	std::vector<Color> cols;
+	std::vector<int32_t> inds;
+
+	void emit_quad(
+			const Vector3 &p00,
+			const Vector3 &p10,
+			const Vector3 &p11,
+			const Vector3 &p01,
+			const Vector3 &normal,
+			const Color &shaded,
+			bool positive_sign) {
+		const int32_t first = static_cast<int32_t>(verts.size());
+		verts.push_back(p00);
+		verts.push_back(p10);
+		verts.push_back(p11);
+		verts.push_back(p01);
+		norms.push_back(normal);
+		norms.push_back(normal);
+		norms.push_back(normal);
+		norms.push_back(normal);
+		cols.push_back(shaded);
+		cols.push_back(shaded);
+		cols.push_back(shaded);
+		cols.push_back(shaded);
+
+		if (positive_sign) {
+			inds.push_back(first);
+			inds.push_back(first + 2);
+			inds.push_back(first + 1);
+			inds.push_back(first);
+			inds.push_back(first + 3);
+			inds.push_back(first + 2);
+		} else {
+			inds.push_back(first);
+			inds.push_back(first + 1);
+			inds.push_back(first + 2);
+			inds.push_back(first);
+			inds.push_back(first + 2);
+			inds.push_back(first + 3);
+		}
+	}
+
+	Dictionary to_dictionary() const {
+		Dictionary out;
+		if (verts.empty()) {
+			return out;
+		}
+		PackedVector3Array v_arr;
+		PackedVector3Array n_arr;
+		PackedColorArray c_arr;
+		PackedInt32Array i_arr;
+
+		const int32_t vc = static_cast<int32_t>(verts.size());
+		const int32_t ic = static_cast<int32_t>(inds.size());
+		v_arr.resize(vc);
+		n_arr.resize(vc);
+		c_arr.resize(vc);
+		i_arr.resize(ic);
+
+		Vector3 *vw = v_arr.ptrw();
+		Vector3 *nw = n_arr.ptrw();
+		Color *cw = c_arr.ptrw();
+		int32_t *iw = i_arr.ptrw();
+
+		for (int32_t i = 0; i < vc; ++i) {
+			vw[i] = verts[i];
+			nw[i] = norms[i];
+			cw[i] = cols[i];
+		}
+		for (int32_t i = 0; i < ic; ++i) {
+			iw[i] = inds[i];
+		}
+
+		out["vertices"] = v_arr;
+		out["normals"] = n_arr;
+		out["colors"] = c_arr;
+		out["indices"] = i_arr;
+		return out;
+	}
+};
+
+} // namespace
+
+Dictionary TerrainNative::mesh_lod_snapshot(
+		const PackedInt32Array &snap_items,
+		Vector3i origin,
+		Vector3i dims,
+		Vector3i snap_dims,
+		Vector3 cell_size,
+		int32_t step,
+		const PackedColorArray &item_colors,
+		const PackedByteArray &item_opaque,
+		const PackedColorArray &palette_colors) const {
+	if (dims.x <= 0 || dims.y <= 0 || dims.z <= 0 || step <= 0) {
+		return Dictionary();
+	}
+	const int64_t snap_slice = static_cast<int64_t>(snap_dims.x) * static_cast<int64_t>(snap_dims.z);
+	const int64_t expected = snap_slice * static_cast<int64_t>(snap_dims.y);
+	if (snap_items.size() < expected || snap_dims.x < dims.x + 2 || snap_dims.y < dims.y + 2 || snap_dims.z < dims.z + 2) {
+		return Dictionary();
+	}
+
+	const int32_t *snap_ptr = snap_items.ptr();
+	const Color *colors_ptr = item_colors.ptr();
+	const int32_t colors_count = static_cast<int32_t>(item_colors.size());
+	const uint8_t *opaque_ptr = item_opaque.ptr();
+	const int32_t opaque_count = static_cast<int32_t>(item_opaque.size());
+	const Color *palette_ptr = palette_colors.ptr();
+	const int32_t palette_count = static_cast<int32_t>(palette_colors.size());
+
+	const int32_t snap_dx = snap_dims.x;
+	const int32_t snap_sl = static_cast<int32_t>(snap_slice);
+	const Vector3 coarse_size = cell_size * static_cast<float>(step);
+	const Vector3 base_origin(
+			static_cast<float>(origin.x) * coarse_size.x,
+			static_cast<float>(origin.y) * coarse_size.y,
+			static_cast<float>(origin.z) * coarse_size.z);
+
+	const int32_t dim_arr[3] = {dims.x, dims.y, dims.z};
+	const float cs_arr[3] = {coarse_size.x, coarse_size.y, coarse_size.z};
+	const float bo_arr[3] = {base_origin.x, base_origin.y, base_origin.z};
+
+	LodMeshBuffers buf;
+	std::vector<int32_t> mask;
+
+	for (int32_t direction_id = 0; direction_id < 6; ++direction_id) {
+		const int32_t axis = direction_id >> 1;
+		const int32_t face_sign = ((direction_id & 1) == 1) ? 1 : -1;
+		const int32_t u_axis = (axis + 1) % 3;
+		const int32_t v_axis = (axis + 2) % 3;
+		const int32_t slice_dim = dim_arr[axis];
+		const int32_t u_dim = dim_arr[u_axis];
+		const int32_t v_dim = dim_arr[v_axis];
+		const int32_t nx = LOD_FACE_NORMALS[direction_id][0];
+		const int32_t ny = LOD_FACE_NORMALS[direction_id][1];
+		const int32_t nz = LOD_FACE_NORMALS[direction_id][2];
+		const float shade = LOD_FACE_SHADE[direction_id];
+
+		Vector3 normal(0.0f, 0.0f, 0.0f);
+		normal[axis] = static_cast<float>(face_sign);
+
+		mask.resize(static_cast<size_t>(u_dim) * static_cast<size_t>(v_dim));
+
+		for (int32_t slice = 0; slice < slice_dim; ++slice) {
+			std::fill(mask.begin(), mask.end(), -1);
+			bool any_face = false;
+
+			for (int32_t v = 0; v < v_dim; ++v) {
+				const int32_t row_offset = v * u_dim;
+				for (int32_t u = 0; u < u_dim; ++u) {
+					int32_t lx = 0, ly = 0, lz = 0;
+					if (axis == 0) {
+						lx = slice;
+						ly = u;
+						lz = v;
+					} else if (axis == 1) {
+						ly = slice;
+						lz = u;
+						lx = v;
+					} else {
+						lz = slice;
+						lx = u;
+						ly = v;
+					}
+
+					const int32_t sidx = (lx + 1) + (lz + 1) * snap_dx + (ly + 1) * snap_sl;
+					const int32_t item = snap_ptr[sidx];
+					if (item < 0) {
+						continue;
+					}
+
+					const int32_t nidx = (lx + 1 + nx) + (lz + 1 + nz) * snap_dx + (ly + 1 + ny) * snap_sl;
+					const int32_t neighbor = snap_ptr[nidx];
+					if (!lod_face_visible(item, neighbor, opaque_ptr, opaque_count)) {
+						continue;
+					}
+
+					mask[row_offset + u] = item;
+					any_face = true;
+				}
+			}
+
+			if (!any_face) {
+				continue;
+			}
+
+			for (int32_t v = 0; v < v_dim; ++v) {
+				int32_t u = 0;
+				while (u < u_dim) {
+					const int32_t item = mask[u + v * u_dim];
+					if (item < 0) {
+						++u;
+						continue;
+					}
+
+					int32_t width = 1;
+					while (u + width < u_dim && mask[u + width + v * u_dim] == item) {
+						++width;
+					}
+
+					int32_t height = 1;
+					bool can_grow = true;
+					while (can_grow && v + height < v_dim) {
+						const int32_t next_row = (v + height) * u_dim;
+						for (int32_t k = 0; k < width; ++k) {
+							if (mask[u + k + next_row] != item) {
+								can_grow = false;
+								break;
+							}
+						}
+						if (can_grow) {
+							++height;
+						}
+					}
+
+					for (int32_t dv = 0; dv < height; ++dv) {
+						const int32_t clear_row = (v + dv) * u_dim;
+						for (int32_t du = 0; du < width; ++du) {
+							mask[u + du + clear_row] = -1;
+						}
+					}
+
+					float base_arr[3] = {bo_arr[0], bo_arr[1], bo_arr[2]};
+					base_arr[axis] += (static_cast<float>(slice) + (face_sign > 0 ? 1.0f : 0.0f)) * cs_arr[axis];
+					base_arr[u_axis] += static_cast<float>(u) * cs_arr[u_axis];
+					base_arr[v_axis] += static_cast<float>(v) * cs_arr[v_axis];
+
+					const float span_u = static_cast<float>(width) * cs_arr[u_axis];
+					const float span_v = static_cast<float>(height) * cs_arr[v_axis];
+
+					const Vector3 p00(base_arr[0], base_arr[1], base_arr[2]);
+					Vector3 p10 = p00;
+					p10[u_axis] += span_u;
+					Vector3 p11 = p10;
+					p11[v_axis] += span_v;
+					Vector3 p01 = p00;
+					p01[v_axis] += span_v;
+
+					const Color shaded = decode_lod_color(
+							item, shade, colors_ptr, colors_count, palette_ptr, palette_count);
+					buf.emit_quad(p00, p10, p11, p01, normal, shaded, face_sign > 0);
+					u += width;
+				}
+			}
+		}
+	}
+
+	return buf.to_dictionary();
+}
+
+Dictionary TerrainNative::mesh_lod_columns(
+		const PackedInt32Array &col_top,
+		const PackedInt32Array &col_bot,
+		const PackedInt32Array &surf_items,
+		const PackedInt32Array &sub_items,
+		int32_t grid_span,
+		Vector2i origin_xz,
+		int32_t step,
+		Vector3 cell_size,
+		const PackedColorArray &item_colors,
+		const PackedByteArray &item_opaque,
+		const PackedColorArray &palette_colors) const {
+	if (grid_span < 3 || step <= 0) {
+		return Dictionary();
+	}
+	const int64_t total = static_cast<int64_t>(grid_span) * static_cast<int64_t>(grid_span);
+	if (col_top.size() < total || col_bot.size() < total || surf_items.size() < total || sub_items.size() < total) {
+		return Dictionary();
+	}
+
+	const int32_t *top_ptr = col_top.ptr();
+	const int32_t *bot_ptr = col_bot.ptr();
+	const int32_t *surf_ptr = surf_items.ptr();
+	const int32_t *sub_ptr = sub_items.ptr();
+	const Color *colors_ptr = item_colors.ptr();
+	const int32_t colors_count = static_cast<int32_t>(item_colors.size());
+	const uint8_t *opaque_ptr = item_opaque.ptr();
+	const int32_t opaque_count = static_cast<int32_t>(item_opaque.size());
+	const Color *palette_ptr = palette_colors.ptr();
+	const int32_t palette_count = static_cast<int32_t>(palette_colors.size());
+
+	constexpr int32_t EMPTY_SENTINEL = -500000;
+	const int32_t interior = grid_span - 2;
+	const Vector3 coarse_size = cell_size * static_cast<float>(step);
+
+	LodMeshBuffers buf;
+
+	// 1. Top (+Y) faces: 2D greedy merge across (lx, lz) sharing (col_top, surf_item).
+	{
+		const Vector3 n_up(0.0f, 1.0f, 0.0f);
+		const float shade_up = LOD_FACE_SHADE[3];
+		std::vector<uint8_t> visited(static_cast<size_t>(interior) * static_cast<size_t>(interior), 0u);
+
+		for (int32_t lz = 0; lz < interior; ++lz) {
+			const int32_t gz = lz + 1;
+			for (int32_t lx = 0; lx < interior; ++lx) {
+				const int32_t vidx = lx + lz * interior;
+				if (visited[vidx]) {
+					continue;
+				}
+				const int32_t gidx = (lx + 1) + gz * grid_span;
+				const int32_t top_cy = top_ptr[gidx];
+				const int32_t item = surf_ptr[gidx];
+				if (top_cy <= EMPTY_SENTINEL || item < 0) {
+					visited[vidx] = 1u;
+					continue;
+				}
+
+				int32_t w = 1;
+				while (lx + w < interior) {
+					const int32_t nv = (lx + w) + lz * interior;
+					if (visited[nv]) break;
+					const int32_t ng = (lx + w + 1) + gz * grid_span;
+					if (top_ptr[ng] != top_cy || surf_ptr[ng] != item) break;
+					++w;
+				}
+
+				int32_t h = 1;
+				bool can_grow = true;
+				while (can_grow && lz + h < interior) {
+					for (int32_t k = 0; k < w; ++k) {
+						const int32_t nv = (lx + k) + (lz + h) * interior;
+						const int32_t ng = (lx + k + 1) + (lz + h + 1) * grid_span;
+						if (visited[nv] || top_ptr[ng] != top_cy || surf_ptr[ng] != item) {
+							can_grow = false;
+							break;
+						}
+					}
+					if (can_grow) {
+						++h;
+					}
+				}
+
+				for (int32_t dz = 0; dz < h; ++dz) {
+					for (int32_t dx = 0; dx < w; ++dx) {
+						visited[(lx + dx) + (lz + dz) * interior] = 1u;
+					}
+				}
+
+				const float x0 = static_cast<float>(origin_xz.x + lx) * coarse_size.x;
+				const float z0 = static_cast<float>(origin_xz.y + lz) * coarse_size.z;
+				const float y = static_cast<float>(top_cy + 1) * coarse_size.y;
+				const float span_x = static_cast<float>(w) * coarse_size.x;
+				const float span_z = static_cast<float>(h) * coarse_size.z;
+
+				// Matches VoxelLodBuilder (+Y: u=Z, v=X, positive_sign=true).
+				const Vector3 p00(x0, y, z0);
+				const Vector3 p10(x0, y, z0 + span_z);
+				const Vector3 p11(x0 + span_x, y, z0 + span_z);
+				const Vector3 p01(x0 + span_x, y, z0);
+				const Color shaded = decode_lod_color(
+						item, shade_up, colors_ptr, colors_count, palette_ptr, palette_count);
+				buf.emit_quad(p00, p10, p11, p01, n_up, shaded, true);
+			}
+		}
+	}
+
+	// 2. Side faces (-X, +X, -Z, +Z) with 1D horizontal run merging along equal exposed spans.
+	constexpr int32_t SIDE_DIRS[4] = {0, 1, 4, 5}; // -X, +X, -Z, +Z
+	struct SideSpan {
+		int32_t y0 = 0;
+		int32_t y1 = -1;
+		int32_t item = -1;
+	};
+	std::vector<SideSpan> row_surf(interior);
+	std::vector<SideSpan> row_sub(interior);
+
+	for (int32_t sd = 0; sd < 4; ++sd) {
+		const int32_t dir_id = SIDE_DIRS[sd];
+		const int32_t axis = dir_id >> 1;
+		const int32_t face_sign = ((dir_id & 1) == 1) ? 1 : -1;
+		const int32_t nx = LOD_FACE_NORMALS[dir_id][0];
+		const int32_t nz = LOD_FACE_NORMALS[dir_id][2];
+		const float shade = LOD_FACE_SHADE[dir_id];
+		Vector3 normal(0.0f, 0.0f, 0.0f);
+		normal[axis] = static_cast<float>(face_sign);
+
+		// Iterate fixed coordinate `s` (lx for -X/+X, lz for -Z/+Z) and merge along perpendicular `t`.
+		for (int32_t s = 0; s < interior; ++s) {
+			for (int32_t t = 0; t < interior; ++t) {
+				row_surf[t].y1 = -1;
+				row_sub[t].y1 = -1;
+
+				const int32_t lx = (axis == 0) ? s : t;
+				const int32_t lz = (axis == 0) ? t : s;
+				const int32_t gx = lx + 1;
+				const int32_t gz = lz + 1;
+				const int32_t gidx = gx + gz * grid_span;
+
+				const int32_t top_cy = top_ptr[gidx];
+				const int32_t bot_cy = bot_ptr[gidx];
+				const int32_t surf_item = surf_ptr[gidx];
+				const int32_t sub_item = sub_ptr[gidx];
+				if (top_cy <= EMPTY_SENTINEL || bot_cy > top_cy) {
+					continue;
+				}
+
+				const int32_t nidx = (gx + nx) + (gz + nz) * grid_span;
+				const int32_t nb_top = top_ptr[nidx];
+				const int32_t nb_bot = bot_ptr[nidx];
+				const int32_t nb_surf = surf_ptr[nidx];
+				const int32_t nb_sub = sub_ptr[nidx];
+				const bool nb_empty = (nb_top <= EMPTY_SENTINEL || nb_bot > nb_top);
+
+				// Exposed range above neighbor (or full column if neighbor is empty).
+				int32_t exp_bot = nb_empty ? bot_cy : std::max(bot_cy, nb_top + 1);
+
+				// Handle rare case where neighbor at top_cy is non-opaque (e.g. water next to land).
+				if (!nb_empty && nb_top >= top_cy) {
+					const int32_t nb_at_top = (top_cy == nb_top) ? nb_surf : nb_sub;
+					if (lod_face_visible(surf_item, nb_at_top, opaque_ptr, opaque_count)) {
+						exp_bot = top_cy;
+					} else {
+						continue;
+					}
+				}
+
+				if (exp_bot > top_cy) {
+					continue;
+				}
+
+				if (surf_item >= 0 && surf_item == sub_item) {
+					row_surf[t] = {exp_bot, top_cy, surf_item};
+				} else {
+					if (surf_item >= 0) {
+						row_surf[t] = {top_cy, top_cy, surf_item};
+					}
+					if (sub_item >= 0 && exp_bot <= top_cy - 1) {
+						row_sub[t] = {exp_bot, top_cy - 1, sub_item};
+					}
+				}
+			}
+
+			auto flush_spans = [&](const std::vector<SideSpan> &spans) {
+				int32_t t = 0;
+				while (t < interior) {
+					const SideSpan &sp = spans[t];
+					if (sp.y1 < sp.y0 || sp.item < 0) {
+						++t;
+						continue;
+					}
+					int32_t run = 1;
+					while (t + run < interior) {
+						const SideSpan &nsp = spans[t + run];
+						if (nsp.y0 == sp.y0 && nsp.y1 == sp.y1 && nsp.item == sp.item) {
+							++run;
+						} else {
+							break;
+						}
+					}
+
+					const int32_t height_cy = sp.y1 - sp.y0 + 1;
+					const Color shaded = decode_lod_color(
+							sp.item, shade, colors_ptr, colors_count, palette_ptr, palette_count);
+
+					if (axis == 0) {
+						// -X / +X: u = Y (height_cy), v = Z (run)
+						const float x = (static_cast<float>(origin_xz.x + s) + (face_sign > 0 ? 1.0f : 0.0f)) * coarse_size.x;
+						const float y0 = static_cast<float>(sp.y0) * coarse_size.y;
+						const float z0 = static_cast<float>(origin_xz.y + t) * coarse_size.z;
+						const float sy = static_cast<float>(height_cy) * coarse_size.y;
+						const float sz = static_cast<float>(run) * coarse_size.z;
+						const Vector3 p00(x, y0, z0);
+						const Vector3 p10(x, y0 + sy, z0);
+						const Vector3 p11(x, y0 + sy, z0 + sz);
+						const Vector3 p01(x, y0, z0 + sz);
+						buf.emit_quad(p00, p10, p11, p01, normal, shaded, face_sign > 0);
+					} else {
+						// -Z / +Z: u = X (run), v = Y (height_cy)
+						const float z = (static_cast<float>(origin_xz.y + s) + (face_sign > 0 ? 1.0f : 0.0f)) * coarse_size.z;
+						const float x0 = static_cast<float>(origin_xz.x + t) * coarse_size.x;
+						const float y0 = static_cast<float>(sp.y0) * coarse_size.y;
+						const float sx = static_cast<float>(run) * coarse_size.x;
+						const float sy = static_cast<float>(height_cy) * coarse_size.y;
+						const Vector3 p00(x0, y0, z);
+						const Vector3 p10(x0 + sx, y0, z);
+						const Vector3 p11(x0 + sx, y0 + sy, z);
+						const Vector3 p01(x0, y0 + sy, z);
+						buf.emit_quad(p00, p10, p11, p01, normal, shaded, face_sign > 0);
+					}
+
+					t += run;
+				}
+			};
+
+			flush_spans(row_surf);
+			flush_spans(row_sub);
+		}
+	}
+
+	return buf.to_dictionary();
 }

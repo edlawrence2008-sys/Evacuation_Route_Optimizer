@@ -205,8 +205,8 @@ func _test_waterfall_no_internal_walls() -> bool:
 		vert_count = (arrs[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
 
 	print("Waterfall 2-col verts=%d" % vert_count)
-	if vert_count != 24:
-		push_error("Expected 24 verts (6 outer side faces, 0 internal walls) for 2-column waterfall, got %d" % vert_count)
+	if vert_count != 32:
+		push_error("Expected 32 verts (6 outer side faces + 2 exposed top caps, 0 internal walls) for 2-column waterfall, got %d" % vert_count)
 		_cleanup(pair)
 		return false
 

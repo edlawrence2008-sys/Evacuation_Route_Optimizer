@@ -44,7 +44,12 @@ class LodRegionJob:
 	var snap_items: PackedInt32Array = PackedInt32Array()
 	var item_colors: Dictionary = {}
 	var item_opaque: Dictionary = {}
+	var item_colors_array: PackedColorArray = PackedColorArray()
+	var item_opaque_array: PackedByteArray = PackedByteArray()
 	var palette_colors: PackedColorArray = PackedColorArray()
+	var native_mesher: RefCounted = null
+	var ocean_sea_level: int = -1000000
+	var water_lod_item: int = -1
 	var direct_generator: Resource = null
 	var region_origin_chunk: Vector2i = Vector2i.ZERO
 	var active_mask: PackedByteArray = PackedByteArray()
@@ -83,10 +88,19 @@ static func build_item_lod_meta(
 ) -> Dictionary:
 	var colors: Dictionary = {}
 	var opaque_map: Dictionary = {}
+	var colors_array := PackedColorArray()
+	var opaque_array := PackedByteArray()
 	if library == null:
-		return {"colors": colors, "opaque": opaque_map}
+		return {
+			"colors": colors,
+			"opaque": opaque_map,
+			"colors_array": colors_array,
+			"opaque_array": opaque_array,
+		}
 
+	var max_id: int = -1
 	for id: int in library.get_item_list():
+		max_id = maxi(max_id, id)
 		var info: Dictionary = item_info.get(id, {})
 		var is_opaque: bool = bool(info.get("opaque", false))
 		var color := Color(0.75, 0.75, 0.75, 1.0)
@@ -121,7 +135,22 @@ static func build_item_lod_meta(
 		colors[id] = color
 		opaque_map[id] = is_opaque
 
-	return {"colors": colors, "opaque": opaque_map}
+	if max_id >= 0:
+		colors_array.resize(max_id + 1)
+		colors_array.fill(Color(0.75, 0.75, 0.75, 1.0))
+		opaque_array.resize(max_id + 1)
+		opaque_array.fill(0)
+		for id: int in colors:
+			if id >= 0 and id <= max_id:
+				colors_array[id] = colors[id]
+				opaque_array[id] = 1 if bool(opaque_map.get(id, false)) else 0
+
+	return {
+		"colors": colors,
+		"opaque": opaque_map,
+		"colors_array": colors_array,
+		"opaque_array": opaque_array,
+	}
 
 
 static func _sample_texture_average(tex: Texture2D) -> Color:
@@ -168,7 +197,9 @@ static func downsample_chunk_lod1(
 	cells: Array,
 	items: Array,
 	item_opaque: Dictionary,
-	color_codes: PackedByteArray = PackedByteArray()
+	color_codes: PackedByteArray = PackedByteArray(),
+	ocean_sea_level: int = -1000000,
+	water_lod_item: int = -1
 ) -> Dictionary:
 	var buckets: Dictionary = {}
 	var has_colors: bool = color_codes.size() == items.size()
@@ -189,7 +220,21 @@ static func downsample_chunk_lod1(
 			buckets[coarse] = list
 		list.append(packed_item)
 
-	return _resolve_buckets(buckets, item_opaque)
+	var out: Dictionary = _resolve_buckets(buckets, item_opaque)
+	if water_lod_item >= 0 and ocean_sea_level > -999999 and not out.is_empty():
+		var sea_cy: int = floori(float(ocean_sea_level) * 0.5)
+		var top_by_xz: Dictionary = {}
+		for cpos: Vector3i in out:
+			var xz := Vector2i(cpos.x, cpos.z)
+			var prev: int = int(top_by_xz.get(xz, -1000000))
+			if cpos.y > prev:
+				top_by_xz[xz] = cpos.y
+		for xz: Vector2i in top_by_xz:
+			var top_cy: int = int(top_by_xz[xz])
+			if top_cy < sea_cy:
+				for cy: int in range(top_cy + 1, sea_cy + 1):
+					out[Vector3i(xz.x, cy, xz.y)] = water_lod_item
+	return out
 
 
 ## Hierarchically downsamples a chunk's LOD1 map into world coarse LOD2
@@ -294,7 +339,14 @@ static func _resolve_job_chunk_mip(
 				var packed: int = int(values[i])
 				items[i] = VoxelSectionStoreScript.unpack_item(packed)
 				color_codes[i] = VoxelSectionStoreScript.unpack_color_code(packed)
-			mip1 = downsample_chunk_lod1(cells, items, job.item_opaque, color_codes)
+			mip1 = downsample_chunk_lod1(
+				cells,
+				items,
+				job.item_opaque,
+				color_codes,
+				job.ocean_sea_level,
+				job.water_lod_item
+			)
 			have_mip1 = true
 			job.out_computed_mips1[chunk] = mip1
 			if job.lod == 2:
@@ -316,10 +368,9 @@ static func _resolve_job_chunk_mip(
 
 
 static func _assemble_lod_region_snapshot(job: LodRegionJob) -> void:
-	var lod: int = job.lod
 	var step: int = job.step
 	var span: int = job.span_chunks
-	var coarse_per_chunk: int = VoxelSectionStoreScript.SIZE / step
+	var coarse_per_chunk: int = int(VoxelSectionStoreScript.SIZE / float(step))
 	var interior_xz: int = span * coarse_per_chunk
 
 	var local_cache: Dictionary = {}
@@ -409,11 +460,73 @@ static func _assemble_lod_region_snapshot(job: LodRegionJob) -> void:
 	job.snap_items = snap_items
 
 
+static func _ensure_job_flat_meta(job: LodRegionJob) -> void:
+	if not job.item_colors_array.is_empty() or job.item_colors.is_empty():
+		return
+	var max_id: int = -1
+	for k: int in job.item_colors:
+		max_id = maxi(max_id, k)
+	for k: int in job.item_opaque:
+		max_id = maxi(max_id, k)
+	if max_id < 0:
+		return
+	var ca := PackedColorArray()
+	ca.resize(max_id + 1)
+	ca.fill(Color(0.75, 0.75, 0.75, 1.0))
+	var oa := PackedByteArray()
+	oa.resize(max_id + 1)
+	oa.fill(0)
+	for k: int in job.item_colors:
+		if k >= 0 and k <= max_id:
+			ca[k] = job.item_colors[k]
+	for k: int in job.item_opaque:
+		if k >= 0 and k <= max_id:
+			oa[k] = 1 if bool(job.item_opaque[k]) else 0
+	job.item_colors_array = ca
+	job.item_opaque_array = oa
+
+
 static func execute_region_job(job: LodRegionJob) -> void:
 	if job == null:
 		return
 
 	if job.direct_generator != null and job.snap_items.is_empty():
+		if (
+			job.native_mesher != null
+			and job.native_mesher.has_method("mesh_lod_columns")
+			and job.direct_generator.has_method("sample_lod_region_columns")
+		):
+			var native_cols: Dictionary = job.direct_generator.sample_lod_region_columns(
+				job.region_origin_chunk,
+				job.span_chunks,
+				job.step,
+				job.active_mask
+			)
+			if native_cols.is_empty():
+				return
+			if String(native_cols.get("mode", "")) == "columns":
+				_ensure_job_flat_meta(job)
+				var mesh_res: Dictionary = job.native_mesher.call(
+					"mesh_lod_columns",
+					native_cols["col_top"],
+					native_cols["col_bot"],
+					native_cols["surf_items"],
+					native_cols["sub_items"],
+					int(native_cols["grid_span"]),
+					native_cols["origin_xz"],
+					job.step,
+					job.cell_size,
+					job.item_colors_array,
+					job.item_opaque_array,
+					job.palette_colors
+				)
+				if not mesh_res.is_empty():
+					job.out_vertices = mesh_res["vertices"]
+					job.out_normals = mesh_res["normals"]
+					job.out_colors = mesh_res["colors"]
+					job.out_indices = mesh_res["indices"]
+				return
+
 		var sampled: Dictionary = job.direct_generator.sample_lod_region_mip(
 			job.region_origin_chunk,
 			job.span_chunks,
@@ -432,6 +545,27 @@ static func execute_region_job(job: LodRegionJob) -> void:
 		_assemble_lod_region_snapshot(job)
 
 	if job.dims.x <= 0 or job.dims.y <= 0 or job.dims.z <= 0:
+		return
+
+	if job.native_mesher != null and job.native_mesher.has_method("mesh_lod_snapshot"):
+		_ensure_job_flat_meta(job)
+		var mesh_res: Dictionary = job.native_mesher.call(
+			"mesh_lod_snapshot",
+			job.snap_items,
+			job.origin,
+			job.dims,
+			job.snap_dims,
+			job.cell_size,
+			job.step,
+			job.item_colors_array,
+			job.item_opaque_array,
+			job.palette_colors
+		)
+		if not mesh_res.is_empty():
+			job.out_vertices = mesh_res["vertices"]
+			job.out_normals = mesh_res["normals"]
+			job.out_colors = mesh_res["colors"]
+			job.out_indices = mesh_res["indices"]
 		return
 
 	var snap_dx: int = job.snap_dims.x

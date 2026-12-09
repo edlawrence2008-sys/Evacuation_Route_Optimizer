@@ -443,7 +443,82 @@ func sample_lod1_mip(chunk: Vector2i, _context: Dictionary = {}) -> Dictionary:
 	return out
 
 
+func sample_lod_region_columns(
+	region_origin_chunk: Vector2i,
+	span_chunks: int,
+	step: int,
+	active_mask: PackedByteArray = PackedByteArray()
+) -> Dictionary:
+	return _sample_lod_columns_internal(region_origin_chunk, span_chunks, step, active_mask)
+
+
 func sample_lod_region_mip(
+	region_origin_chunk: Vector2i,
+	span_chunks: int,
+	step: int,
+	active_mask: PackedByteArray = PackedByteArray()
+) -> Dictionary:
+	var cols: Dictionary = _sample_lod_columns_internal(
+		region_origin_chunk,
+		span_chunks,
+		step,
+		active_mask
+	)
+	if cols.is_empty():
+		return {}
+
+	var col_top: PackedInt32Array = cols["col_top"]
+	var col_bot: PackedInt32Array = cols["col_bot"]
+	var surf_items: PackedInt32Array = cols["surf_items"]
+	var sub_items: PackedInt32Array = cols["sub_items"]
+	var grid_span: int = int(cols["grid_span"])
+	var coarse_per_side: int = int(cols["coarse_per_side"])
+	var y_min: int = int(cols["y_min"])
+	var y_max: int = int(cols["y_max"])
+	var origin_xz: Vector2i = cols["origin_xz"]
+
+	var origin := Vector3i(origin_xz.x, y_min, origin_xz.y)
+	var dims := Vector3i(coarse_per_side, y_max - y_min + 1, coarse_per_side)
+	var snap_origin: Vector3i = origin - Vector3i.ONE
+	var snap_dims: Vector3i = dims + Vector3i(2, 2, 2)
+	var snap_slice: int = snap_dims.x * snap_dims.z
+	var snap_items := PackedInt32Array()
+	snap_items.resize(snap_dims.x * snap_dims.y * snap_dims.z)
+	snap_items.fill(-1)
+
+	for gx in grid_span:
+		for gz in grid_span:
+			var gidx: int = gx + gz * grid_span
+			var top_cy: int = col_top[gidx]
+			if top_cy <= -999999:
+				continue
+			var bot_cy: int = col_bot[gidx]
+			var is_border: bool = (
+				gx == 0 or gx == grid_span - 1
+				or gz == 0 or gz == grid_span - 1
+			)
+			var fill_from: int = maxi(bot_cy, y_min) if is_border else bot_cy
+			var fill_to: int = mini(top_cy, y_max) if is_border else top_cy
+			var col_surface: int = surf_items[gidx]
+			var col_sub: int = sub_items[gidx]
+			var xz_base: int = gx + gz * snap_dims.x
+			for cy in range(fill_from, fill_to + 1):
+				var ly: int = cy - snap_origin.y
+				snap_items[xz_base + ly * snap_slice] = (
+					col_surface if cy == top_cy else col_sub
+				)
+
+	return {
+		"origin": origin,
+		"dims": dims,
+		"snap_origin": snap_origin,
+		"snap_dims": snap_dims,
+		"snap_slice": snap_slice,
+		"snap_items": snap_items,
+	}
+
+
+func _sample_lod_columns_internal(
 	region_origin_chunk: Vector2i,
 	span_chunks: int,
 	step: int,
@@ -462,7 +537,7 @@ func sample_lod_region_mip(
 	if not _ensure_compiled():
 		return {}
 
-	var coarse_per_side: int = maxi(1, (span_chunks * SIZE_CHUNK) / step)
+	var coarse_per_side: int = maxi(1, int((span_chunks * SIZE_CHUNK) / float(step)))
 	var grid_span: int = coarse_per_side + 2
 	var origin_world: Vector2i = region_origin_chunk * SIZE_CHUNK
 	var grid: Dictionary = _native.call(
@@ -546,47 +621,19 @@ func sample_lod_region_mip(
 	if y_min > y_max:
 		return {}
 
-	var coarse_per_chunk: int = SIZE_CHUNK / step
-	var origin := Vector3i(
-		region_origin_chunk.x * coarse_per_chunk,
-		y_min,
-		region_origin_chunk.y * coarse_per_chunk
-	)
-	var dims := Vector3i(coarse_per_side, y_max - y_min + 1, coarse_per_side)
-	var snap_origin: Vector3i = origin - Vector3i.ONE
-	var snap_dims: Vector3i = dims + Vector3i(2, 2, 2)
-	var snap_slice: int = snap_dims.x * snap_dims.z
-	var snap_items := PackedInt32Array()
-	snap_items.resize(snap_dims.x * snap_dims.y * snap_dims.z)
-	snap_items.fill(-1)
-
-	for gx in grid_span:
-		for gz in grid_span:
-			var gidx: int = gx + gz * grid_span
-			var top_cy: int = col_top[gidx]
-			if top_cy <= -999999:
-				continue
-			var bot_cy: int = col_bot[gidx]
-			var is_border: bool = (
-				gx == 0 or gx == grid_span - 1
-				or gz == 0 or gz == grid_span - 1
-			)
-			var fill_from: int = maxi(bot_cy, y_min) if is_border else bot_cy
-			var fill_to: int = mini(top_cy, y_max) if is_border else top_cy
-			var col_surface: int = surf_items[gidx]
-			var col_sub: int = sub_items[gidx]
-			var xz_base: int = gx + gz * snap_dims.x
-			for cy in range(fill_from, fill_to + 1):
-				var ly: int = cy - snap_origin.y
-				snap_items[xz_base + ly * snap_slice] = (
-					col_surface if cy == top_cy else col_sub
-				)
-
+	var coarse_per_chunk: int = int(SIZE_CHUNK / float(step))
 	return {
-		"origin": origin,
-		"dims": dims,
-		"snap_origin": snap_origin,
-		"snap_dims": snap_dims,
-		"snap_slice": snap_slice,
-		"snap_items": snap_items,
+		"mode": "columns",
+		"col_top": col_top,
+		"col_bot": col_bot,
+		"surf_items": surf_items,
+		"sub_items": sub_items,
+		"grid_span": grid_span,
+		"coarse_per_side": coarse_per_side,
+		"y_min": y_min,
+		"y_max": y_max,
+		"origin_xz": Vector2i(
+			region_origin_chunk.x * coarse_per_chunk,
+			region_origin_chunk.y * coarse_per_chunk
+		),
 	}

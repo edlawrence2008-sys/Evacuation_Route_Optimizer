@@ -119,9 +119,25 @@ var _lod_region_generation: Dictionary = {}
 var _in_flight_lod_jobs: Dictionary = {}
 var _lod_region_masks: Dictionary = {}
 var _lod_terrain_generator: Resource = null
+var _lod_ocean_sea_level: int = -1000000
+var _lod_water_item: int = -1
 var _lod_material: Material = null
+var _lod_materials: Dictionary = {}
+var _lod_native_mesher: RefCounted = null
 var _item_lod_colors: Dictionary = {}
 var _item_lod_opaque: Dictionary = {}
+var _item_lod_colors_array: PackedColorArray = PackedColorArray()
+var _item_lod_opaque_array: PackedByteArray = PackedByteArray()
+var _lod_dirty_release_msec: Dictionary = {}
+var _lod_dirty_deadline_msec: Dictionary = {}
+var _lod_atmo_sun_dir: Vector3 = Vector3(0.45, 0.78, 0.42)
+var _lod_atmo_sky_col: Color = Color(0.58, 0.74, 0.94, 1.0)
+var _lod_atmo_sun_col: Color = Color(0.95, 0.80, 0.62, 1.0)
+var _lod_atmo_fog_start: float = 120.0
+var _lod_atmo_fog_end: float = 420.0
+var _lod_atmo_fog_strength: float = 0.0
+const LOD_RELOAD_QUIET_MSEC: int = 35
+const LOD_RELOAD_MAX_HOLD_MSEC: int = 140
 ## Optional persistent disk LOD cache (`VoxelLodCache`) so far LODs can
 ## render even after distant chunks unload from NavGridMap.
 var _lod_cache: VoxelLodCacheScript = null
@@ -133,16 +149,6 @@ var collision_build_usec: int = 0
 var collision_builds: int = 0
 
 var _debug_material: StandardMaterial3D = null
-var _debug_faces: int = 0
-var _debug_quads: int = 0
-
-## Flat, padded item snapshot for the chunk currently being meshed. One border
-## cell on every axis keeps face/AO/CTM neighbour lookups out of the GridMap
-## hash and makes the build data array-based.
-var _snap_items: PackedInt32Array = PackedInt32Array()
-var _snap_origin: Vector3i = Vector3i.ZERO
-var _snap_dims: Vector3i = Vector3i.ZERO
-var _snap_slice: int = 0
 
 
 class MeshSurface:
@@ -522,6 +528,7 @@ func queue_all() -> void:
 				_mark_lod_band_dirty(chunk)
 
 	if _lod_enabled:
+		_update_lod_fade_uniforms()
 		_enqueue_direct_lod_regions(true)
 
 
@@ -793,11 +800,14 @@ func _build_item_info() -> void:
 
 		_item_info[id] = info
 
-	if _lod_material == null:
-		_lod_material = VoxelLodBuilderScript.create_lod_material()
+	if _lod_native_mesher == null and ClassDB.class_exists(&"TerrainNative"):
+		_lod_native_mesher = ClassDB.instantiate(&"TerrainNative") as RefCounted
+	_get_lod_material(1)
 	var lod_meta: Dictionary = VoxelLodBuilderScript.build_item_lod_meta(library, _item_info)
 	_item_lod_colors = lod_meta["colors"]
 	_item_lod_opaque = lod_meta["opaque"]
+	_item_lod_colors_array = lod_meta.get("colors_array", PackedColorArray())
+	_item_lod_opaque_array = lod_meta.get("opaque_array", PackedByteArray())
 
 	var max_item_id: int = -1
 	for item_id: int in _item_info:
@@ -1291,7 +1301,9 @@ static func _job_surface(
 ) -> MeshSurface:
 	if job.debug_colors and job.debug_material != null:
 		material = job.debug_material
-	var key: Variant = material if material != null else &"none"
+	var key: Variant = material
+	if key == null:
+		key = &"none"
 	var surface: MeshSurface = surfaces.get(key)
 	if surface == null:
 		surface = MeshSurface.new()
@@ -3079,6 +3091,7 @@ func set_lod_terrain_generator(generator: Resource) -> void:
 	if _lod_terrain_generator == generator:
 		return
 	_lod_terrain_generator = generator
+	_refresh_lod_ocean_params()
 	for region_key: Vector3i in _lod_region_nodes.keys():
 		if region_key.x >= 3:
 			_remove_lod_region_node(region_key)
@@ -3086,8 +3099,34 @@ func set_lod_terrain_generator(generator: Resource) -> void:
 		if region_key.x >= 3:
 			_dirty_lod_regions.erase(region_key)
 	_lod_region_masks.clear()
+	_chunk_mip1.clear()
+	_chunk_mip2.clear()
 	if _running and _lod_enabled:
 		queue_all()
+
+
+func _refresh_lod_ocean_params() -> void:
+	_lod_ocean_sea_level = -1000000
+	_lod_water_item = -1
+	if _lod_terrain_generator == null:
+		return
+	var gen: Object = _lod_terrain_generator
+	if gen.get("generator") is Object and gen.get("generator") != null:
+		gen = gen.get("generator") as Object
+	var ocean_prop: Variant = gen.get("ocean_enabled")
+	if ocean_prop == null or not bool(ocean_prop):
+		return
+	var sl_prop: Variant = gen.get("sea_level")
+	_lod_ocean_sea_level = int(sl_prop) if sl_prop != null else 0
+	var wi_prop: Variant = gen.get("_water_lod_item")
+	if wi_prop != null and int(wi_prop) >= 0:
+		_lod_water_item = int(wi_prop)
+	elif _grid != null and _grid.mesh_library != null:
+		var lib: MeshLibrary = _grid.mesh_library
+		var id: int = lib.find_item_by_name("Water_Surface")
+		if id < 0:
+			id = lib.find_item_by_name("Auto_concrete_flat_tealblue")
+		_lod_water_item = id
 
 
 func _compute_direct_lod_mask(region_key: Vector3i) -> PackedByteArray:
@@ -3098,7 +3137,7 @@ func _compute_direct_lod_mask(region_key: Vector3i) -> PackedByteArray:
 		return PackedByteArray()
 	var span: int = _lod_region_span(lod)
 	var step: int = _lod_region_step(lod)
-	var coarse_per_chunk: int = maxi(1, NavGridMap.CHUNK_SIZE / step)
+	var coarse_per_chunk: int = maxi(1, int(NavGridMap.CHUNK_SIZE / float(step)))
 	var interior_xz: int = span * coarse_per_chunk
 	var mask := PackedByteArray()
 	mask.resize(interior_xz * interior_xz)
@@ -3204,6 +3243,19 @@ func _mark_lod_region_dirty(region_key: Vector3i) -> void:
 	var gen: int = int(_lod_region_generation.get(region_key, 0)) + 1
 	_lod_region_generation[region_key] = gen
 	_dirty_lod_regions[region_key] = true
+	if (
+		region_key.x <= 2
+		and threaded_meshing
+		and _lod_region_nodes.has(region_key)
+		and DisplayServer.get_name() != "headless"
+	):
+		var now: int = Time.get_ticks_msec()
+		_lod_dirty_release_msec[region_key] = now + LOD_RELOAD_QUIET_MSEC
+		if not _lod_dirty_deadline_msec.has(region_key):
+			_lod_dirty_deadline_msec[region_key] = now + LOD_RELOAD_MAX_HOLD_MSEC
+	else:
+		_lod_dirty_release_msec.erase(region_key)
+		_lod_dirty_deadline_msec.erase(region_key)
 
 
 func _mark_chunk_lod_regions_dirty(chunk: Vector2i) -> void:
@@ -3278,7 +3330,12 @@ func _ensure_chunk_mip(chunk: Vector2i, lod: int) -> Dictionary:
 				items[idx] = VoxelSectionStoreScript.unpack_item(packed)
 				color_codes[idx] = VoxelSectionStoreScript.unpack_color_code(packed)
 			var mip1: Dictionary = VoxelLodBuilderScript.downsample_chunk_lod1(
-				cells, items, _item_lod_opaque, color_codes
+				cells,
+				items,
+				_item_lod_opaque,
+				color_codes,
+				_lod_ocean_sea_level,
+				_lod_water_item
 			)
 			_chunk_mip1[chunk] = mip1
 			return mip1
@@ -3351,6 +3408,8 @@ func _process_lod_regions(lod_start: int) -> void:
 			break
 
 		_dirty_lod_regions.erase(region_key)
+		_lod_dirty_release_msec.erase(region_key)
+		_lod_dirty_deadline_msec.erase(region_key)
 		var gen: int = int(_lod_region_generation.get(region_key, 0))
 		var job: VoxelLodBuilderScript.LodRegionJob = _prepare_lod_region_job(region_key, gen)
 		if job == null:
@@ -3379,13 +3438,19 @@ func _nearest_dirty_lod_region() -> Vector3i:
 	var sentinel := Vector3i(2147483647, 0, 0)
 	var best := sentinel
 	var best_dist: int = 2147483647
+	var now: int = Time.get_ticks_msec() if not _lod_dirty_release_msec.is_empty() else 0
 
 	for region_key: Vector3i in _dirty_lod_regions:
 		if _in_flight_lod_jobs.has(region_key):
 			continue
+		if _lod_dirty_release_msec.has(region_key):
+			var rel: int = int(_lod_dirty_release_msec[region_key])
+			var dl: int = int(_lod_dirty_deadline_msec.get(region_key, rel))
+			if now < rel and now < dl:
+				continue
 		var span: int = _lod_region_span(region_key.x)
-		var cx: int = region_key.y * span + span / 2
-		var cz: int = region_key.z * span + span / 2
+		var cx: int = region_key.y * span + (span >> 1)
+		var cz: int = region_key.z * span + (span >> 1)
 		var dx: int = cx - _view_center.x
 		var dz: int = cz - _view_center.y
 		var dist: int = dx * dx + dz * dz
@@ -3429,7 +3494,10 @@ func _prepare_lod_region_job(
 		direct_job.active_mask = mask
 		direct_job.item_colors = _item_lod_colors
 		direct_job.item_opaque = _item_lod_opaque
+		direct_job.item_colors_array = _item_lod_colors_array
+		direct_job.item_opaque_array = _item_lod_opaque_array
 		direct_job.palette_colors = PackedColorArray(ColorPaletteDBScript.colors())
+		direct_job.native_mesher = _lod_native_mesher
 		return direct_job
 
 	var lod_chunks: Array[Vector2i] = []
@@ -3469,7 +3537,12 @@ func _prepare_lod_region_job(
 	job.lod_cache = _lod_cache
 	job.item_colors = _item_lod_colors
 	job.item_opaque = _item_lod_opaque
+	job.item_colors_array = _item_lod_colors_array
+	job.item_opaque_array = _item_lod_opaque_array
 	job.palette_colors = PackedColorArray(ColorPaletteDBScript.colors())
+	job.native_mesher = _lod_native_mesher
+	job.ocean_sea_level = _lod_ocean_sea_level
+	job.water_lod_item = _lod_water_item
 
 	for c: Vector2i in needed_chunks:
 		if lod == 1 and _chunk_mip1.has(c):
@@ -3499,6 +3572,62 @@ func _cached_neighbor_mip(
 	return mip
 
 
+func _get_lod_material(lod: int) -> Material:
+	var key: int = clampi(lod, 1, 4)
+	var existing: Variant = _lod_materials.get(key)
+	if existing is Material:
+		return existing as Material
+	var mat: Material = VoxelLodBuilderScript.create_lod_material()
+	_lod_materials[key] = mat
+	if key == 1:
+		_lod_material = mat
+	_apply_lod_material_uniforms(key, mat)
+	return mat
+
+
+func _apply_lod_material_uniforms(lod: int, mat: Material) -> void:
+	if not (mat is ShaderMaterial):
+		return
+	var smat := mat as ShaderMaterial
+	if lod == 1 and lod0_radius_chunks > 0:
+		var chunk_m: float = float(NavGridMap.CHUNK_SIZE)
+		smat.set_shader_parameter("fade_start", maxf(0.0, float(lod0_radius_chunks - 1) * chunk_m))
+		smat.set_shader_parameter("fade_end", float(lod0_radius_chunks) * chunk_m)
+	else:
+		smat.set_shader_parameter("fade_start", 0.0)
+		smat.set_shader_parameter("fade_end", 0.0)
+	smat.set_shader_parameter("sun_direction", _lod_atmo_sun_dir)
+	smat.set_shader_parameter("sky_fog_color", _lod_atmo_sky_col)
+	smat.set_shader_parameter("sun_fog_color", _lod_atmo_sun_col)
+	smat.set_shader_parameter("fog_start", _lod_atmo_fog_start)
+	smat.set_shader_parameter("fog_end", _lod_atmo_fog_end)
+	smat.set_shader_parameter("fog_strength", _lod_atmo_fog_strength)
+
+
+func _update_lod_fade_uniforms() -> void:
+	for key: int in _lod_materials:
+		var mat: Variant = _lod_materials[key]
+		if mat is Material:
+			_apply_lod_material_uniforms(key, mat as Material)
+
+
+func sync_lod_atmosphere(
+	sun_dir: Vector3,
+	sky_col: Color,
+	sun_col: Color,
+	fog_start_m: float,
+	fog_end_m: float,
+	fog_strength_val: float
+) -> void:
+	_lod_atmo_sun_dir = sun_dir.normalized() if sun_dir.length_squared() > 0.0001 else Vector3(0.45, 0.78, 0.42)
+	_lod_atmo_sky_col = sky_col
+	_lod_atmo_sun_col = sun_col
+	_lod_atmo_fog_start = fog_start_m
+	_lod_atmo_fog_end = maxf(fog_start_m + 1.0, fog_end_m)
+	_lod_atmo_fog_strength = clampf(fog_strength_val, 0.0, 1.0)
+	_update_lod_fade_uniforms()
+
+
 func _commit_lod_region_job(job: VoxelLodBuilderScript.LodRegionJob) -> void:
 	for c: Vector2i in job.out_computed_mips1:
 		if not _chunk_mip1.has(c):
@@ -3511,8 +3640,8 @@ func _commit_lod_region_job(job: VoxelLodBuilderScript.LodRegionJob) -> void:
 		_remove_lod_region_node(job.region_key)
 		return
 
-	if _lod_material == null:
-		_lod_material = VoxelLodBuilderScript.create_lod_material()
+	var lod_mat: Material = _get_lod_material(job.lod)
+	_apply_lod_material_uniforms(job.lod, lod_mat)
 
 	var node: MeshInstance3D = _lod_region_nodes.get(job.region_key)
 	if node == null or not is_instance_valid(node):
@@ -3548,13 +3677,15 @@ func _commit_lod_region_job(job: VoxelLodBuilderScript.LodRegionJob) -> void:
 	arrays[Mesh.ARRAY_COLOR] = job.out_colors
 	arrays[Mesh.ARRAY_INDEX] = job.out_indices
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	mesh.surface_set_material(0, _lod_material)
+	mesh.surface_set_material(0, lod_mat)
 
 
 func _remove_lod_region_node(region_key: Vector3i) -> void:
 	var gen: int = int(_lod_region_generation.get(region_key, 0)) + 1
 	_lod_region_generation[region_key] = gen
 	_dirty_lod_regions.erase(region_key)
+	_lod_dirty_release_msec.erase(region_key)
+	_lod_dirty_deadline_msec.erase(region_key)
 	_lod_region_masks.erase(region_key)
 
 	var node: MeshInstance3D = _lod_region_nodes.get(region_key)
@@ -3681,10 +3812,14 @@ func set_lod_enabled(enabled: bool) -> void:
 		for region_key: Vector3i in _lod_region_nodes.keys():
 			_remove_lod_region_node(region_key)
 		_dirty_lod_regions.clear()
+		_lod_dirty_release_msec.clear()
+		_lod_dirty_deadline_msec.clear()
 		_lod_region_generation.clear()
 		_lod_region_masks.clear()
 		_chunk_mip1.clear()
 		_chunk_mip2.clear()
+	else:
+		_update_lod_fade_uniforms()
 
 	queue_all()
 
@@ -3810,7 +3945,7 @@ func get_lod_stats() -> Dictionary:
 			continue
 		var span: int = _lod_region_span(r_lod)
 		var step: int = _lod_region_step(r_lod)
-		var coarse_per_chunk: int = maxi(1, NavGridMap.CHUNK_SIZE / step)
+		var coarse_per_chunk: int = maxi(1, int(NavGridMap.CHUNK_SIZE / float(step)))
 		var interior_xz: int = span * coarse_per_chunk
 		var mask_var: Variant = _lod_region_masks.get(region_key)
 		var active_chunks: int = span * span

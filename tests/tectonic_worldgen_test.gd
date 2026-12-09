@@ -620,11 +620,27 @@ func _test_waterfalls_and_features() -> void:
 		seen_sub_levels.size() >= 3,
 		"distinct_levels=%s falling=%d" % [str(seen_sub_levels.keys()), found_falling]
 	)
+	_expect(
+		"waterfalls: watershed emits falling_columns without bank-collar blocking",
+		found_falling > 0,
+		"falling=%d" % found_falling
+	)
 	if found_falling > 0:
 		var fsample: Dictionary = ww.sample_water(sample_fall_pos)
 		_expect("waterfalls: WaterWorld stores falling water cell", bool(fsample.get("in_water", false)))
-	else:
-		_expect("waterfalls: sub-block slope levels active across river network", seen_sub_levels.size() >= 3)
+
+	# Verify spring_lips and spill_cells stamp cleanly into WaterWorld.
+	var lip_placed: int = ww.stamp_worldgen_water({
+		"spring_lips": PackedInt32Array([500, 12, 500]),
+		"spill_cells": PackedInt32Array([500, 6, 500]),
+	})
+	var lip_sample: Dictionary = ww.sample_water(Vector3(500.5, 12.3, 500.5))
+	var spill_sample: Dictionary = ww.sample_water(Vector3(500.5, 6.3, 500.5))
+	_expect(
+		"waterfalls: spring_lips and spill_cells stamp into WaterWorld",
+		lip_placed >= 2 and bool(lip_sample.get("in_water", false)) and bool(spill_sample.get("in_water", false)),
+		"placed=%d lip=%s spill=%s" % [lip_placed, str(lip_sample.get("in_water", false)), str(spill_sample.get("in_water", false))]
+	)
 
 	_expect("features: scatter emits foliage spawns across biomes", found_foliage > 0, "foliage=%d" % found_foliage)
 	_expect("footprint veto: full-chunk veto suppresses all scattered features", vetoed_foliage == 0, "vetoed=%d" % vetoed_foliage)

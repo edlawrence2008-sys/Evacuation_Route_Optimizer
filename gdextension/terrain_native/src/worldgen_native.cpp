@@ -238,20 +238,13 @@ Dictionary WorldgenNative::build_chunk_internal(
 			for (int32_t lx = 0; lx < 16; ++lx) {
 				const float wx = static_cast<float>(origin_x + lx);
 				const terrain_river::RiverSample rs = watershed_.sample(wx, wz);
-				col_river[lx + lz * 16] = rs;
+				const int32_t col_off = lx + lz * 16;
+				col_river[col_off] = rs;
 				if (rs.in_channel || rs.is_lake) {
-					const int32_t col_off = lx + lz * 16;
 					const int32_t carve_from = std::max(min_y + 1, rs.bed_y + 1);
 					const int32_t carve_to = max_y;
 					for (int32_t wy = carve_from; wy <= carve_to; ++wy) {
 						solid[col_off + (wy - min_y) * 256] = 0u;
-					}
-					for (int32_t wy = std::min(max_y, rs.bed_y); wy >= min_y + 1; --wy) {
-						const size_t s_idx = static_cast<size_t>(col_off + (wy - min_y) * 256);
-						if (wy < rs.bed_y - 1 && solid[s_idx] != 0u) {
-							break;
-						}
-						solid[s_idx] = 1u;
 					}
 				} else if (rs.active && rs.bank_ring_ratio > 0.0f) {
 					float valley_reach = 1.7f;
@@ -260,8 +253,7 @@ Dictionary WorldgenNative::build_chunk_internal(
 					} else if (rs.side > 0.0f && std::abs(rs.bend) > 0.25f) {
 						valley_reach = 1.2f;
 					}
-					if (rs.bank_ring_ratio < valley_reach || rs.bank_ring_ratio <= 0.65f) {
-						const int32_t col_off = lx + lz * 16;
+					if (rs.bank_ring_ratio < valley_reach) {
 						int32_t cur_top = min_y - 1;
 						for (int32_t ly = height - 1; ly >= 0; --ly) {
 							if (solid[col_off + ly * 256] != 0u) {
@@ -270,7 +262,7 @@ Dictionary WorldgenNative::build_chunk_internal(
 							}
 						}
 						const int32_t shoulder_floor = rs.water_y + 1;
-						if (rs.bank_ring_ratio < valley_reach && cur_top > shoulder_floor) {
+						if (cur_top > shoulder_floor) {
 							const float vt = std::clamp(rs.bank_ring_ratio / valley_reach, 0.0f, 1.0f);
 							const float vs = vt * vt * (3.0f - 2.0f * vt);
 							const int32_t target_y = static_cast<int32_t>(std::round(
@@ -280,21 +272,6 @@ Dictionary WorldgenNative::build_chunk_internal(
 								const int32_t carve_from = std::max(min_y + 1, target_y + 1);
 								for (int32_t wy = carve_from; wy <= cur_top; ++wy) {
 									solid[col_off + (wy - min_y) * 256] = 0u;
-								}
-							}
-						} else if (rs.bank_ring_ratio <= 0.65f && cur_top < rs.water_y) {
-							// Bank containment collar: seal low rim beside channels/lakes so water never hangs in mid-air.
-							int32_t consec_solid = 0;
-							for (int32_t wy = std::min(max_y, rs.water_y); wy >= min_y + 1; --wy) {
-								const size_t s_idx = static_cast<size_t>(col_off + (wy - min_y) * 256);
-								if (solid[s_idx] != 0u) {
-									++consec_solid;
-									if (consec_solid >= 2) {
-										break;
-									}
-								} else {
-									consec_solid = 0;
-									solid[s_idx] = 1u;
 								}
 							}
 						}
@@ -738,12 +715,52 @@ Dictionary WorldgenNative::build_chunk_internal(
 				const int32_t wx = origin_x + lx;
 				const int32_t gx = lx + 1;
 				const int32_t top_y = surf_grid[gx + gz * 18];
+				const int32_t nb_idx[4] = {
+					(gx + 1) + gz * 18,
+					(gx - 1) + gz * 18,
+					gx + (gz + 1) * 18,
+					gx + (gz - 1) * 18,
+				};
+
+				auto sample_max_nb_water = [&](float base_yf, int32_t base_top, float &out_max_yf, int32_t &out_max_top) {
+					out_max_yf = base_yf;
+					out_max_top = base_top;
+					if (!has_rivers) {
+						return;
+					}
+					for (int32_t k = 0; k < 4; ++k) {
+						const terrain_river::RiverSample &nb = rgrid[nb_idx[k]];
+						if (nb.in_channel || nb.is_lake) {
+							const float nb_yf = std::clamp(std::max(nb.water_y_f, sea_yf), min_yf, max_yf);
+							const int32_t nb_top = std::clamp(static_cast<int32_t>(std::floor(nb_yf)), min_y, max_y);
+							out_max_yf = std::max(out_max_yf, nb_yf);
+							out_max_top = std::max(out_max_top, nb_top);
+						}
+					}
+				};
 
 				if (has_rivers) {
 					const terrain_river::RiverSample &rs = rgrid[gx + gz * 18];
 					if (rs.in_channel && top_y >= min_y) {
 						const float wy_f = std::clamp(std::max(rs.water_y_f, sea_yf), min_yf, max_yf);
 						const int32_t wy_top = std::clamp(static_cast<int32_t>(std::floor(wy_f)), min_y, max_y);
+
+						// If the actual terrain floor is deep below an elevated river (e.g. a cave shaft),
+						// emit a falling waterfall straight down to the real floor.
+						if (wy_top > water_level && top_y < rs.bed_y - 2) {
+							const int32_t fall_bot = std::clamp(top_y + 1, min_y + 1, wy_top);
+							if (fall_bot <= wy_top) {
+								falling_columns.append(wx);
+								falling_columns.append(fall_bot);
+								falling_columns.append(wy_top);
+								falling_columns.append(wz);
+							}
+							flow_coords.append(wx);
+							flow_coords.append(wz);
+							flow_vecs.append(Vector2(rs.flow_x, rs.flow_z));
+							continue;
+						}
+
 						const int32_t bed_y = std::min(top_y, rs.bed_y);
 						const int32_t wy_bot = std::clamp(bed_y + 1, min_y + 1, wy_top);
 						if (wy_top < wy_bot) {
@@ -770,27 +787,9 @@ Dictionary WorldgenNative::build_chunk_internal(
 
 						float max_nb_yf = wy_f;
 						int32_t max_nb_top = wy_top;
-						bool has_fall_support = false;
-						const int32_t nb_idx[4] = {
-							(gx + 1) + gz * 18,
-							(gx - 1) + gz * 18,
-							gx + (gz + 1) * 18,
-							gx + (gz - 1) * 18,
-						};
-						for (int32_t k = 0; k < 4; ++k) {
-							const terrain_river::RiverSample &nb = rgrid[nb_idx[k]];
-							if (nb.in_channel || nb.is_lake) {
-								const float nb_yf = std::clamp(std::max(nb.water_y_f, sea_yf), min_yf, max_yf);
-								const int32_t nb_top = std::clamp(static_cast<int32_t>(std::floor(nb_yf)), min_y, max_y);
-								max_nb_yf = std::max(max_nb_yf, nb_yf);
-								max_nb_top = std::max(max_nb_top, nb_top);
-							}
-							if (surf_grid[nb_idx[k]] >= wy_top + 1) {
-								has_fall_support = true;
-							}
-						}
+						sample_max_nb_water(wy_f, wy_top, max_nb_yf, max_nb_top);
 
-						if (has_fall_support && max_nb_yf - wy_f >= 1.75f && max_nb_top > wy_top) {
+						if (max_nb_yf - wy_f >= 1.5f && max_nb_top > wy_top) {
 							falling_columns.append(wx);
 							falling_columns.append(wy_top + 1);
 							falling_columns.append(std::min(max_y, max_nb_top));
@@ -807,6 +806,16 @@ Dictionary WorldgenNative::build_chunk_internal(
 							columns.append(wy_top);
 							columns.append(wz);
 						}
+						const float lake_yf = static_cast<float>(wy_top) + 0.875f;
+						float max_nb_yf = lake_yf;
+						int32_t max_nb_top = wy_top;
+						sample_max_nb_water(lake_yf, wy_top, max_nb_yf, max_nb_top);
+						if (max_nb_yf - lake_yf >= 1.5f && max_nb_top > wy_top) {
+							falling_columns.append(wx);
+							falling_columns.append(wy_top + 1);
+							falling_columns.append(std::min(max_y, max_nb_top));
+							falling_columns.append(wz);
+						}
 						continue;
 					}
 				}
@@ -819,6 +828,31 @@ Dictionary WorldgenNative::build_chunk_internal(
 						columns.append(wy_bot);
 						columns.append(wy_top);
 						columns.append(wz);
+					}
+					if (has_rivers) {
+						const float ocean_yf = static_cast<float>(wy_top) + 0.875f;
+						float max_nb_yf = ocean_yf;
+						int32_t max_nb_top = wy_top;
+						sample_max_nb_water(ocean_yf, wy_top, max_nb_yf, max_nb_top);
+						if (max_nb_yf - ocean_yf >= 1.5f && max_nb_top > wy_top) {
+							falling_columns.append(wx);
+							falling_columns.append(wy_top + 1);
+							falling_columns.append(std::min(max_y, max_nb_top));
+							falling_columns.append(wz);
+						}
+					}
+				} else if (has_rivers && top_y >= min_y) {
+					// Dry open drop-off or cave mouth directly beside an elevated river:
+					// emit a waterfall column straight down to the lower floor instead of damming it.
+					const float floor_yf = static_cast<float>(top_y) + 0.875f;
+					float max_nb_yf = floor_yf;
+					int32_t max_nb_top = top_y;
+					sample_max_nb_water(floor_yf, top_y, max_nb_yf, max_nb_top);
+					if (max_nb_yf - floor_yf >= 1.5f && max_nb_top > top_y + 1) {
+						falling_columns.append(wx);
+						falling_columns.append(std::max(min_y + 1, top_y + 1));
+						falling_columns.append(std::min(max_y, max_nb_top));
+						falling_columns.append(wz);
 					}
 				}
 			}
@@ -952,12 +986,14 @@ Dictionary WorldgenNative::sample_lod_grid(
 
 	const int32_t half_step = step >> 1;
 	const int32_t fallback_item = unpack_item_id(default_stone_packed, 0);
+	std::vector<int32_t> biome_indices(static_cast<size_t>(total), 0);
 	terrain_density::ColumnCache2D cache;
 
 	for (int32_t gz = 0; gz < grid_span; ++gz) {
 		const int32_t wz = origin_z + (gz - 1) * step + half_step;
 		for (int32_t gx = 0; gx < grid_span; ++gx) {
 			const int32_t wx = origin_x + (gx - 1) * step + half_step;
+			const int32_t idx = gx + gz * grid_span;
 			int32_t h = graph_.sample_preliminary_surface(
 					fn_surface_density_, static_cast<float>(wx), static_cast<float>(wz), min_y, max_y, &cache);
 			int32_t wh = min_y - 1;
@@ -973,8 +1009,13 @@ Dictionary WorldgenNative::sample_lod_grid(
 			if (h >= min_y && h < water_level) {
 				wh = std::max(wh, std::clamp(water_level, min_y, max_y));
 			}
-			h_ptr[gx + gz * grid_span] = h;
-			wh_ptr[gx + gz * grid_span] = wh;
+			h_ptr[idx] = h;
+			wh_ptr[idx] = wh;
+			if (h >= min_y) {
+				// Reuse the still-warm 2D column cache from sample_preliminary_surface().
+				const ClimateSample c = sample_climate(static_cast<float>(wx), static_cast<float>(wz), &cache);
+				biome_indices[idx] = sample_biome_at(c, 0.0f);
+			}
 		}
 	}
 
@@ -1005,9 +1046,7 @@ Dictionary WorldgenNative::sample_lod_grid(
 			}
 
 			cache.reset(graph_.cache_slot_count());
-			const ClimateSample c = sample_climate(static_cast<float>(wx), static_cast<float>(wz), &cache);
-			const int32_t b_idx = sample_biome_at(c, 0.0f);
-			const terrain_surface::BiomeDef &bdef = biomes_.get(b_idx);
+			const terrain_surface::BiomeDef &bdef = biomes_.get(biome_indices[idx]);
 
 			terrain_surface::SurfaceEvalContext ctx;
 			ctx.x = wx;

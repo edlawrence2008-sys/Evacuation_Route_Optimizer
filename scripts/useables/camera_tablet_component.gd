@@ -1,81 +1,285 @@
 class_name CameraTabletComponent
-extends UseComponent
+extends UseableUIComponent
 
 ## Held FNAF-style Security Camera Tablet.
 ## Left-click opens the multi-camera security monitor with channel filtering,
-## live CRT scanlines, static burst on camera switch, and signal-lost static
-## when a camera loses power.
+## live CRT scanlines, static burst on camera switch, signal-lost static when
+## a camera loses power, and a clickable vague tactical minimap.
 
 const FNAF_SHADER := preload("res://shaders/fnaf_camera_feed.gdshader")
 
 @export var description: String = (
 	"FNAF-style security monitor tablet. Left-click to open the camera feeds, "
-	+ "switch channels and cameras, or press Esc / Close to exit."
+	+ "click channels, cameras, or the minimap to switch views, or press Esc / Close to exit."
 )
 @export var default_channel: String = ""
 @export_range(0.05, 1.0, 0.05) var static_burst_duration: float = 0.28
 var hide_face_indicator: bool = true
 
-var _monitor: CanvasLayer = null
-var _actor: Node = null
-
-
-func can_use(_actor: Node) -> bool:
-	return true
-
-
-func use(actor: Node, _origin: Vector3, _direction: Vector3) -> void:
-	if _monitor != null and is_instance_valid(_monitor):
-		close_monitor()
-		return
-	open_monitor(actor)
-
-
-func alt_use(_actor: Node, _origin: Vector3, _direction: Vector3) -> void:
-	if _monitor != null and is_instance_valid(_monitor):
-		close_monitor()
-
-
-func tool_preview_hidden() -> void:
-	close_monitor()
-
 
 func open_monitor(actor: Node) -> void:
-	if actor == null or not actor.is_inside_tree():
-		return
-	var tree := actor.get_tree()
-	if tree == null or tree.root == null:
-		return
-
-	close_monitor()
-	_actor = actor
-
-	if _actor.has_method("set_movement_enabled"):
-		_actor.call("set_movement_enabled", false)
-	elif "movement_enabled" in _actor:
-		_actor.set("movement_enabled", false)
-	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
-
-	var overlay := _FnafMonitorOverlay.new()
-	overlay.name = "FnafCameraTabletUI"
-	overlay.layer = 60
-	tree.root.add_child(overlay)
-	overlay.setup(self, actor, default_channel, static_burst_duration, FNAF_SHADER)
-	_monitor = overlay
+	open_ui(actor)
 
 
 func close_monitor() -> void:
-	if _monitor != null and is_instance_valid(_monitor):
-		_monitor.queue_free()
-	_monitor = null
+	close_ui()
 
-	if _actor != null and is_instance_valid(_actor):
-		if _actor.has_method("set_movement_enabled"):
-			_actor.call("set_movement_enabled", true)
-		elif "movement_enabled" in _actor:
-			_actor.set("movement_enabled", true)
-		Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
-	_actor = null
+
+func _create_overlay(_actor: Node) -> CanvasLayer:
+	var overlay := _FnafMonitorOverlay.new()
+	overlay.name = "FnafCameraTabletUI"
+	overlay.layer = 60
+	return overlay
+
+
+func _on_overlay_opened(overlay: CanvasLayer, actor: Node) -> void:
+	var monitor := overlay as _FnafMonitorOverlay
+	if monitor != null:
+		monitor.setup(self, actor, default_channel, static_burst_duration, FNAF_SHADER)
+
+
+class _CameraMinimap:
+	extends Control
+
+	signal camera_clicked(index: int)
+
+	const PAD_PX: float = 14.0
+	const HIT_RADIUS_PX: float = 16.0
+
+	var _actor: Node = null
+	var _cameras: Array = []
+	var _selected_idx: int = 0
+	var _hovered_idx: int = -1
+	var _pulse_time: float = 0.0
+
+	var _map_texture: ImageTexture = null
+	var _world_min := Vector2(-20.0, -20.0)
+	var _world_max := Vector2(20.0, 20.0)
+	var _has_grid_bounds: bool = false
+	var _marker_positions: Array[Vector2] = []
+
+
+	func setup(actor: Node) -> void:
+		_actor = actor
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		custom_minimum_size = Vector2(220.0, 200.0)
+		_build_vague_floorplan()
+
+
+	func set_state(cameras: Array, selected_idx: int) -> void:
+		_cameras = cameras
+		_selected_idx = selected_idx
+		if not _has_grid_bounds:
+			_fit_bounds_to_entities()
+		queue_redraw()
+
+
+	func _process(delta: float) -> void:
+		_pulse_time += delta
+		queue_redraw()
+
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseMotion:
+			var prev := _hovered_idx
+			_hovered_idx = _find_hovered_camera((event as InputEventMouseMotion).position)
+			if _hovered_idx != prev:
+				mouse_default_cursor_shape = (
+					Control.CURSOR_POINTING_HAND if _hovered_idx >= 0 else Control.CURSOR_ARROW
+				)
+				queue_redraw()
+		elif event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+				var hit := _find_hovered_camera(mb.position)
+				if hit >= 0:
+					camera_clicked.emit(hit)
+					accept_event()
+
+
+	func _find_hovered_camera(local_pos: Vector2) -> int:
+		var best_idx: int = -1
+		var best_dist: float = HIT_RADIUS_PX
+		for i in range(mini(_marker_positions.size(), _cameras.size())):
+			var d: float = local_pos.distance_to(_marker_positions[i])
+			if d <= best_dist:
+				best_dist = d
+				best_idx = i
+		return best_idx
+
+
+	func _find_nav_grid() -> NavGridMap:
+		var tree := get_tree()
+		if tree == null or tree.root == null:
+			return null
+		var stack: Array[Node] = [tree.root]
+		while not stack.is_empty():
+			var n: Node = stack.pop_back()
+			if n is NavGridMap:
+				return n as NavGridMap
+			for child in n.get_children():
+				stack.append(child)
+		return null
+
+
+	func _build_vague_floorplan() -> void:
+		var grid := _find_nav_grid()
+		if grid == null:
+			_fit_bounds_to_entities()
+			return
+
+		var columns: Dictionary = MapRenderer.collect_columns(grid)
+		if columns.is_empty():
+			_fit_bounds_to_entities()
+			return
+
+		var bounds: Rect2i = MapRenderer.get_bounds(columns)
+		var min_world: Vector3 = grid.to_global(grid.map_to_local(Vector3i(bounds.position.x, 0, bounds.position.y)))
+		var max_world: Vector3 = grid.to_global(grid.map_to_local(Vector3i(
+			bounds.position.x + bounds.size.x - 1,
+			0,
+			bounds.position.y + bounds.size.y - 1
+		)))
+		_world_min = Vector2(minf(min_world.x, max_world.x) - 2.0, minf(min_world.z, max_world.z) - 2.0)
+		_world_max = Vector2(maxf(min_world.x, max_world.x) + 2.0, maxf(min_world.z, max_world.z) + 2.0)
+		_has_grid_bounds = true
+
+		var img: Image = MapRenderer.render_top_down(grid, "topo", 192)
+		if img != null:
+			_map_texture = ImageTexture.create_from_image(img)
+
+
+	func _fit_bounds_to_entities() -> void:
+		var pts: Array[Vector2] = []
+		if _actor is Node3D:
+			var p := (_actor as Node3D).global_position
+			pts.append(Vector2(p.x, p.z))
+		for cam in _cameras:
+			if cam is Node3D and is_instance_valid(cam):
+				var cp := (cam as Node3D).global_position
+				pts.append(Vector2(cp.x, cp.z))
+		if pts.is_empty():
+			_world_min = Vector2(-20.0, -20.0)
+			_world_max = Vector2(20.0, 20.0)
+			return
+		var lo := pts[0]
+		var hi := pts[0]
+		for pt in pts:
+			lo.x = minf(lo.x, pt.x)
+			lo.y = minf(lo.y, pt.y)
+			hi.x = maxf(hi.x, pt.x)
+			hi.y = maxf(hi.y, pt.y)
+		var pad := maxf(8.0, lo.distance_to(hi) * 0.25)
+		_world_min = lo - Vector2(pad, pad)
+		_world_max = hi + Vector2(pad, pad)
+
+
+	func _world_to_minimap(world_xz: Vector2) -> Vector2:
+		var draw_w: float = maxf(size.x - PAD_PX * 2.0, 1.0)
+		var draw_h: float = maxf(size.y - PAD_PX * 2.0, 1.0)
+		var span_x: float = maxf(_world_max.x - _world_min.x, 1.0)
+		var span_z: float = maxf(_world_max.y - _world_min.y, 1.0)
+		var scale_f: float = minf(draw_w / span_x, draw_h / span_z)
+		var used_w: float = span_x * scale_f
+		var used_h: float = span_z * scale_f
+		var ox: float = (size.x - used_w) * 0.5
+		var oz: float = (size.y - used_h) * 0.5
+		return Vector2(
+			ox + (world_xz.x - _world_min.x) * scale_f,
+			oz + (world_xz.y - _world_min.y) * scale_f
+		)
+
+
+	func _draw() -> void:
+		var rect := Rect2(Vector2.ZERO, size)
+		draw_rect(rect, Color(0.02, 0.05, 0.03, 0.92), true)
+
+		# Faint tactical grid
+		var grid_col := Color(0.18, 0.42, 0.25, 0.22)
+		var step_px: float = 28.0
+		var gx: float = step_px
+		while gx < size.x:
+			draw_line(Vector2(gx, 0.0), Vector2(gx, size.y), grid_col, 1.0)
+			gx += step_px
+		var gy: float = step_px
+		while gy < size.y:
+			draw_line(Vector2(0.0, gy), Vector2(size.x, gy), grid_col, 1.0)
+			gy += step_px
+
+		# Vague monochrome phosphor-green floorplan from MapRenderer
+		if _map_texture != null:
+			var top_left := _world_to_minimap(_world_min)
+			var bot_right := _world_to_minimap(_world_max)
+			var map_rect := Rect2(top_left, bot_right - top_left)
+			draw_texture_rect(_map_texture, map_rect, false, Color(0.32, 0.68, 0.42, 0.42))
+
+		var font := ThemeDB.fallback_font
+
+		# Player marker ("YOU")
+		if _actor is Node3D and is_instance_valid(_actor):
+			var p3 := (_actor as Node3D).global_position
+			var p2 := _world_to_minimap(Vector2(p3.x, p3.z))
+			draw_circle(p2, 4.0, Color(0.45, 0.85, 1.0, 0.9))
+			if font != null:
+				draw_string(font, p2 + Vector2(6.0, 4.0), "YOU", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.55, 0.9, 1.0, 0.85))
+
+		# Camera markers + live FOV wedges
+		_marker_positions.clear()
+		for i in range(_cameras.size()):
+			var cam = _cameras[i]
+			if not (cam is Node3D) or not is_instance_valid(cam):
+				_marker_positions.append(Vector2(-9999.0, -9999.0))
+				continue
+			var pos3: Vector3 = (cam as Node3D).global_position
+			var pos2: Vector2 = _world_to_minimap(Vector2(pos3.x, pos3.z))
+			_marker_positions.append(pos2)
+
+			var is_on: bool = bool(cam.call("is_camera_powered")) if cam.has_method("is_camera_powered") else true
+			var is_sel: bool = (i == _selected_idx)
+			var is_hov: bool = (i == _hovered_idx)
+
+			# Live facing FOV cone
+			var cam_node: Camera3D = cam.call("get_camera_node") as Camera3D if cam.has_method("get_camera_node") else null
+			if cam_node != null and is_instance_valid(cam_node) and is_on:
+				var fwd3: Vector3 = -cam_node.global_transform.basis.z
+				var fwd2 := Vector2(fwd3.x, fwd3.z)
+				if fwd2.length_squared() > 0.0001:
+					fwd2 = fwd2.normalized()
+					var cone_len: float = 26.0 if is_sel else 18.0
+					var half_angle: float = deg_to_rad(clampf(cam_node.fov * 0.45, 15.0, 50.0))
+					var left_dir := fwd2.rotated(-half_angle)
+					var right_dir := fwd2.rotated(half_angle)
+					var cone_col := Color(0.45, 1.0, 0.58, 0.28) if is_sel else Color(0.35, 0.8, 0.48, 0.14)
+					draw_colored_polygon(
+						PackedVector2Array([pos2, pos2 + left_dir * cone_len, pos2 + right_dir * cone_len]),
+						cone_col
+					)
+
+			var marker_col := Color(0.45, 1.0, 0.58, 1.0) if is_sel else (
+				Color(0.35, 0.78, 0.48, 0.9) if is_on else Color(0.95, 0.35, 0.32, 0.85)
+			)
+
+			if is_sel:
+				var pulse: float = 7.0 + sin(_pulse_time * 5.0) * 2.0
+				draw_arc(pos2, pulse, 0.0, TAU, 20, Color(0.55, 1.0, 0.65, 0.85), 1.5)
+			elif is_hov:
+				draw_arc(pos2, 8.5, 0.0, TAU, 20, Color(0.85, 1.0, 0.88, 0.9), 1.5)
+
+			var box_sz := 8.0 if is_sel else 6.0
+			draw_rect(Rect2(pos2 - Vector2(box_sz * 0.5, box_sz * 0.5), Vector2(box_sz, box_sz)), marker_col, true)
+
+			if font != null:
+				draw_string(
+					font,
+					pos2 + Vector2(7.0, 4.0),
+					"%02d" % (i + 1),
+					HORIZONTAL_ALIGNMENT_LEFT,
+					-1,
+					11,
+					marker_col
+				)
+
+		draw_rect(rect, Color(0.45, 0.75, 0.52, 0.65), false, 1.5)
 
 
 class _FnafMonitorOverlay:
@@ -98,10 +302,12 @@ class _FnafMonitorOverlay:
 	var _status_banner: Label = null
 	var _channel_row: HBoxContainer = null
 	var _cam_grid: GridContainer = null
+	var _minimap: _CameraMinimap = null
 
 	var _cameras: Array = []
 	var _selected_idx: int = 0
 	var _controlled_cam: Node = null
+	var _edge_pan_enabled: bool = false
 
 
 	func setup(
@@ -166,6 +372,8 @@ class _FnafMonitorOverlay:
 		_feed_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		_feed_rect.stretch_mode = TextureRect.STRETCH_SCALE
 		_feed_rect.texture = _subviewport.get_texture()
+		_feed_rect.mouse_filter = Control.MOUSE_FILTER_STOP
+		_feed_rect.gui_input.connect(_on_feed_gui_input)
 		_feed_mat = ShaderMaterial.new()
 		_feed_mat.shader = shader_res
 		_feed_rect.material = _feed_mat
@@ -217,7 +425,7 @@ class _FnafMonitorOverlay:
 
 		var close_btn := Button.new()
 		close_btn.text = "CLOSE [Esc]"
-		close_btn.pressed.connect(func(): if _owner_comp != null: _owner_comp.close_monitor())
+		close_btn.pressed.connect(func(): if _owner_comp != null: _owner_comp.close_ui())
 		top_hbox.add_child(close_btn)
 
 		# Center status banner (Signal Lost / No Cameras)
@@ -232,15 +440,15 @@ class _FnafMonitorOverlay:
 		_status_banner.add_theme_font_size_override("font_size", 26)
 		center.add_child(_status_banner)
 
-		# Bottom-right FNAF-style camera selector panel
+		# Unified bottom-right FNAF-style Site Map + Security Cameras panel
 		var panel := PanelContainer.new()
 		panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 		panel.anchor_left = 1.0
 		panel.anchor_top = 1.0
 		panel.anchor_right = 1.0
 		panel.anchor_bottom = 1.0
-		panel.offset_left = -380.0
-		panel.offset_top = -220.0
+		panel.offset_left = -384.0
+		panel.offset_top = -420.0
 		panel.offset_right = -24.0
 		panel.offset_bottom = -24.0
 		root.add_child(panel)
@@ -250,9 +458,16 @@ class _FnafMonitorOverlay:
 		panel.add_child(cam_vbox)
 
 		var cam_hdr := Label.new()
-		cam_hdr.text = "SECURITY CAMERAS  [Q: Next]"
+		cam_hdr.text = "SITE MAP & CAMERAS  [Q: Next]"
 		cam_hdr.add_theme_color_override("font_color", Color(0.8, 0.92, 0.84, 1.0))
 		cam_vbox.add_child(cam_hdr)
+
+		_minimap = _CameraMinimap.new()
+		_minimap.custom_minimum_size = Vector2(340.0, 195.0)
+		_minimap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_minimap.camera_clicked.connect(_on_minimap_camera_clicked)
+		cam_vbox.add_child(_minimap)
+		_minimap.setup(_actor)
 
 		var scroll := ScrollContainer.new()
 		scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -264,6 +479,22 @@ class _FnafMonitorOverlay:
 		_cam_grid.add_theme_constant_override("h_separation", 6)
 		_cam_grid.add_theme_constant_override("v_separation", 6)
 		scroll.add_child(_cam_grid)
+
+
+	func _on_feed_gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+				_edge_pan_enabled = not _edge_pan_enabled
+				_feed_rect.accept_event()
+
+
+	func _on_minimap_camera_clicked(index: int) -> void:
+		if index < 0 or index >= _cameras.size():
+			return
+		_selected_idx = index
+		_trigger_static_burst()
+		_refresh_lists()
 
 
 	func _on_cameras_changed() -> void:
@@ -332,6 +563,9 @@ class _FnafMonitorOverlay:
 			)
 			_cam_grid.add_child(btn)
 
+		if _minimap != null:
+			_minimap.set_state(_cameras, _selected_idx)
+
 
 	func _trigger_static_burst() -> void:
 		_burst_timer = _burst_duration
@@ -340,7 +574,7 @@ class _FnafMonitorOverlay:
 	func _input(event: InputEvent) -> void:
 		if event.is_action_pressed("ui_cancel") or event.is_action_pressed("interact"):
 			if _owner_comp != null:
-				_owner_comp.close_monitor()
+				_owner_comp.close_ui()
 			get_viewport().set_input_as_handled()
 			return
 		if event.is_action_pressed("ui_rotate") and not _cameras.is_empty():
@@ -376,7 +610,9 @@ class _FnafMonitorOverlay:
 			var lbl: String = String(cam.call("get_camera_label")) if cam.has_method("get_camera_label") else "CAM"
 			var ch: String = String(cam.call("get_channel")) if cam.has_method("get_channel") else ""
 			var can_pan: bool = bool(cam.call("is_controllable_from_tablet")) if cam.has_method("is_controllable_from_tablet") else false
-			var pan_hint: String = "  |  [A/D or Screen Edges: Pan]" if (is_on and can_pan) else ""
+			var pan_hint: String = ""
+			if is_on and can_pan:
+				pan_hint = "  |  [A/D: Pan | Click Screen: Edge Pan %s]" % ("ON" if _edge_pan_enabled else "OFF")
 			_cam_title_label.text = "CAM %02d  •  %s  [%s]%s" % [_selected_idx + 1, lbl, ch, pan_hint]
 
 			if not is_on:
@@ -413,7 +649,7 @@ class _FnafMonitorOverlay:
 			pan += 1.0
 		if Input.is_action_pressed("right") or Input.is_key_pressed(KEY_RIGHT):
 			pan -= 1.0
-		if is_zero_approx(pan):
+		if is_zero_approx(pan) and _edge_pan_enabled:
 			var vp := get_viewport()
 			if vp != null:
 				var vp_w: float = maxf(vp.get_visible_rect().size.x, 1.0)

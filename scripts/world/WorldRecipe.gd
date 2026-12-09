@@ -140,6 +140,26 @@ func sample_lod1_mip(chunk: Vector2i, context: Dictionary = {}) -> Dictionary:
 	return mip
 
 
+## Unified LOD3/LOD4 column sampler when no overlay requires 3D voxel snapshots.
+func sample_lod_region_columns(
+	region_origin_chunk: Vector2i,
+	span_chunks: int,
+	step: int,
+	active_mask: PackedByteArray = PackedByteArray()
+) -> Dictionary:
+	if generator == null or not generator.has_method("sample_lod_region_columns"):
+		return {}
+	for overlay in overlays:
+		if overlay != null and overlay.has_method("apply_lod_region_mip"):
+			return {}
+	return generator.sample_lod_region_columns(
+		region_origin_chunk,
+		span_chunks,
+		step,
+		active_mask
+	)
+
+
 ## Unified LOD3/LOD4 region sampler across the base generator and overlays.
 func sample_lod_region_mip(
 	region_origin_chunk: Vector2i,
