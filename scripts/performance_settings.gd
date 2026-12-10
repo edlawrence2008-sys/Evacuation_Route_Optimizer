@@ -74,6 +74,9 @@ var view_roll_index: int = 1
 
 # Sky / weather presentation. These are cosmetic and never affect simulation.
 var sky_time_mode: int = 0
+## Continuous time-of-day override in [0.0, 1.0) (0.0=06:00 Dawn, 0.25=12:00 Noon,
+## 0.5=18:00 Dusk, 0.75=00:00 Midnight), or < 0.0 for automatic day/night cycle.
+var sky_time_of_day: float = -1.0
 var sky_speed_index: int = 1
 var sun_visible: bool = true
 var moon_visible: bool = true
@@ -355,6 +358,7 @@ func apply_all() -> void:
 
 	var sky_settings := {
 		"time_mode": sky_time_mode,
+		"time_of_day": sky_time_of_day,
 		"cycle_speed": SKY_SPEEDS[clampi(sky_speed_index, 0, SKY_SPEEDS.size() - 1)],
 		"sun_disc": sun_visible,
 		"moon_disc": moon_visible,
@@ -638,6 +642,7 @@ func cycle_cloud_coverage() -> void:
 
 func reset_sky_clouds() -> void:
 	sky_time_mode = 0
+	sky_time_of_day = -1.0
 	sky_speed_index = 1
 	sun_visible = true
 	moon_visible = true
@@ -857,7 +862,19 @@ func clouds_name() -> String:
 
 
 func sky_time_name() -> String:
-	return SKY_TIME_NAMES[clampi(sky_time_mode, 0, SKY_TIME_NAMES.size() - 1)]
+	if sky_time_of_day < 0.0:
+		return "Cycle"
+	var hours_total: float = fposmod(6.0 + sky_time_of_day * 24.0, 24.0)
+	var hh: int = int(floor(hours_total)) % 24
+	var mm: int = int(floor((hours_total - floor(hours_total)) * 60.0))
+	var phase := "Night"
+	if hours_total >= 5.0 and hours_total < 8.0:
+		phase = "Dawn"
+	elif hours_total >= 8.0 and hours_total < 17.0:
+		phase = "Day"
+	elif hours_total >= 17.0 and hours_total < 20.0:
+		phase = "Dusk"
+	return "%02d:%02d (%s)" % [hh, mm, phase]
 
 
 func set_sun_azimuth(degrees: float) -> void:
@@ -888,13 +905,288 @@ func sun_azimuth_name() -> String:
 		cardinal = "W"
 	else:
 		cardinal = "NW"
-	var t: float = clampf((sky_sun_azimuth + 180.0) / 360.0, 0.0, 1.0)
-	var slots: int = 12
-	var knob: int = clampi(roundi(t * float(slots - 1)), 0, slots - 1)
-	var bar := ""
-	for i in range(slots):
-		bar += "|" if i == knob else "-"
-	return "[%s] %+d° (%s)" % [bar, deg, cardinal]
+	return "%+d° (%s)" % [deg, cardinal]
+
+
+const _SLIDER_ACTIONS: Array[String] = [
+	"render",
+	"distance",
+	"shadow_distance",
+	"foliage_distance",
+	"sky_time",
+	"sky_sun_azimuth",
+	"sky_speed",
+	"sky_storm_power",
+	"sky_fog_offset",
+	"cloud_speed",
+	"cloud_coverage",
+	"lod1_extra",
+	"lod2_extra",
+	"lod3_extra",
+	"lod4_extra",
+	"volume",
+	"music",
+	"fps",
+	"view_roll",
+	"agents",
+	"water_flow",
+	"water_equalize",
+	"water_budget",
+	"water_mesh",
+	"water_wave_detail",
+	"water_wave_cap",
+]
+
+
+func is_slider_action(action: String) -> bool:
+	return action in _SLIDER_ACTIONS
+
+
+func _ratio_from_int_steps(steps: Array[int], current: int) -> float:
+	if steps.size() <= 1:
+		return 0.0
+	var idx: int = _nearest_int_index(steps, current)
+	return float(idx) / float(steps.size() - 1)
+
+
+func _ratio_from_float_steps(steps: Array[float], current: float) -> float:
+	if steps.size() <= 1:
+		return 0.0
+	var idx: int = _nearest_float_index(steps, current)
+	return float(idx) / float(steps.size() - 1)
+
+
+func _nearest_int_index(steps: Array[int], current: int) -> int:
+	var best_idx: int = 0
+	var best_diff: int = 2147483647
+	for i in range(steps.size()):
+		if steps[i] == current:
+			return i
+		var diff: int = absi(steps[i] - current)
+		if diff < best_diff:
+			best_diff = diff
+			best_idx = i
+	return best_idx
+
+
+func _nearest_float_index(steps: Array[float], current: float) -> int:
+	var best_idx: int = 0
+	var best_diff: float = INF
+	for i in range(steps.size()):
+		var diff: float = absf(steps[i] - current)
+		if diff < best_diff:
+			best_diff = diff
+			best_idx = i
+	return best_idx
+
+
+func _int_from_ratio(steps: Array[int], ratio: float) -> int:
+	var idx: int = clampi(roundi(clampf(ratio, 0.0, 1.0) * float(steps.size() - 1)), 0, steps.size() - 1)
+	return steps[idx]
+
+
+func _float_from_ratio(steps: Array[float], ratio: float) -> float:
+	var idx: int = clampi(roundi(clampf(ratio, 0.0, 1.0) * float(steps.size() - 1)), 0, steps.size() - 1)
+	return steps[idx]
+
+
+func _index_from_ratio(count: int, ratio: float) -> int:
+	if count <= 1:
+		return 0
+	return clampi(roundi(clampf(ratio, 0.0, 1.0) * float(count - 1)), 0, count - 1)
+
+
+func get_slider_ratio(action: String) -> float:
+	match action:
+		"render":
+			return _ratio_from_float_steps(RENDER_SCALES, render_scale)
+		"distance":
+			return _ratio_from_int_steps(MESH_RADII, mesh_radius)
+		"shadow_distance":
+			return _ratio_from_float_steps(SHADOW_DISTANCES, shadow_distance)
+		"foliage_distance":
+			return _ratio_from_float_steps(FOLIAGE_SCALES, foliage_scale)
+		"sky_time":
+			if sky_time_of_day < 0.0:
+				return 0.0
+			return clampf(0.05 + sky_time_of_day * 0.95, 0.05, 1.0)
+		"sky_sun_azimuth":
+			return clampf((sky_sun_azimuth + 180.0) / 360.0, 0.0, 1.0)
+		"sky_speed":
+			return float(clampi(sky_speed_index, 0, SKY_SPEEDS.size() - 1)) / float(SKY_SPEEDS.size() - 1)
+		"sky_storm_power":
+			return float(clampi(storm_strength_index, 0, STORM_STRENGTHS.size() - 1)) / float(STORM_STRENGTHS.size() - 1)
+		"sky_fog_offset":
+			return _ratio_from_float_steps(FOG_OFFSETS, fog_distance_offset)
+		"cloud_speed":
+			return float(clampi(cloud_speed_index, 0, CLOUD_SPEEDS.size() - 1)) / float(CLOUD_SPEEDS.size() - 1)
+		"cloud_coverage":
+			return float(clampi(cloud_coverage_index, 0, CLOUD_COVERAGES.size() - 1)) / float(CLOUD_COVERAGES.size() - 1)
+		"lod1_extra":
+			return _ratio_from_int_steps(LOD1_EXTRA_RADII, lod1_extra_chunks)
+		"lod2_extra":
+			return _ratio_from_int_steps(LOD2_EXTRA_RADII, lod2_extra_chunks)
+		"lod3_extra":
+			return _ratio_from_int_steps(LOD3_EXTRA_RADII, lod3_extra_chunks)
+		"lod4_extra":
+			return _ratio_from_int_steps(LOD4_EXTRA_RADII, lod4_extra_chunks)
+		"volume":
+			return clampf(master_volume, 0.0, 1.0)
+		"music":
+			return clampf(music_volume, 0.0, 1.0)
+		"fps":
+			return _ratio_from_int_steps(FPS_CAPS, max_fps)
+		"view_roll":
+			return float(clampi(view_roll_index, 0, VIEW_ROLLS.size() - 1)) / float(VIEW_ROLLS.size() - 1)
+		"agents":
+			return _ratio_from_int_steps(AGENT_CAPS, agent_cap)
+		"water_flow":
+			return _ratio_from_float_steps(WATER_FLOW_STEPS, water_flow_interval)
+		"water_equalize":
+			return _ratio_from_float_steps(WATER_EQUALIZE_STEPS, water_equalize_interval)
+		"water_budget":
+			return _ratio_from_int_steps(WATER_UPDATE_BUDGETS, water_update_budget)
+		"water_mesh":
+			return _ratio_from_float_steps(WATER_MESH_RATES, water_mesh_interval)
+		"water_wave_detail":
+			return _ratio_from_float_steps(WATER_WAVE_STEPS, water_wave_step)
+		"water_wave_cap":
+			return _ratio_from_int_steps(WATER_WAVE_SAMPLES, water_wave_samples)
+		_:
+			return -1.0
+
+
+func set_slider_ratio(action: String, ratio: float) -> void:
+	var r: float = clampf(ratio, 0.0, 1.0)
+	match action:
+		"render":
+			var v := _float_from_ratio(RENDER_SCALES, r)
+			if not is_equal_approx(v, render_scale):
+				render_scale = v
+				_commit()
+		"distance":
+			var v := _int_from_ratio(MESH_RADII, r)
+			if v != mesh_radius:
+				mesh_radius = v
+				_commit()
+		"shadow_distance":
+			var v := _float_from_ratio(SHADOW_DISTANCES, r)
+			if not is_equal_approx(v, shadow_distance):
+				shadow_distance = v
+				_commit()
+		"foliage_distance":
+			var v := _float_from_ratio(FOLIAGE_SCALES, r)
+			if not is_equal_approx(v, foliage_scale):
+				foliage_scale = v
+				_commit()
+		"sky_time":
+			var new_tod: float = -1.0 if r <= 0.04 else snappedf(clampf((r - 0.05) / 0.95, 0.0, 0.995), 0.01)
+			if not is_equal_approx(new_tod, sky_time_of_day):
+				sky_time_of_day = new_tod
+				sky_time_mode = 0 if new_tod < 0.0 else 5
+				_commit()
+		"sky_sun_azimuth":
+			set_sun_azimuth(lerpf(-180.0, 180.0, r))
+		"sky_speed":
+			var idx := _index_from_ratio(SKY_SPEEDS.size(), r)
+			if idx != sky_speed_index:
+				sky_speed_index = idx
+				_commit()
+		"sky_storm_power":
+			var idx := _index_from_ratio(STORM_STRENGTHS.size(), r)
+			if idx != storm_strength_index:
+				storm_strength_index = idx
+				_commit()
+		"sky_fog_offset":
+			var v := _float_from_ratio(FOG_OFFSETS, r)
+			if not is_equal_approx(v, fog_distance_offset):
+				fog_distance_offset = v
+				_commit()
+		"cloud_speed":
+			var idx := _index_from_ratio(CLOUD_SPEEDS.size(), r)
+			if idx != cloud_speed_index:
+				cloud_speed_index = idx
+				_commit()
+		"cloud_coverage":
+			var idx := _index_from_ratio(CLOUD_COVERAGES.size(), r)
+			if idx != cloud_coverage_index:
+				cloud_coverage_index = idx
+				_commit()
+		"lod1_extra":
+			var v := _int_from_ratio(LOD1_EXTRA_RADII, r)
+			if v != lod1_extra_chunks:
+				lod1_extra_chunks = v
+				_commit()
+		"lod2_extra":
+			var v := _int_from_ratio(LOD2_EXTRA_RADII, r)
+			if v != lod2_extra_chunks:
+				lod2_extra_chunks = v
+				_commit()
+		"lod3_extra":
+			var v := _int_from_ratio(LOD3_EXTRA_RADII, r)
+			if v != lod3_extra_chunks:
+				lod3_extra_chunks = v
+				_commit()
+		"lod4_extra":
+			var v := _int_from_ratio(LOD4_EXTRA_RADII, r)
+			if v != lod4_extra_chunks:
+				lod4_extra_chunks = v
+				_commit()
+		"volume":
+			var v: float = snappedf(r, 0.05)
+			if not is_equal_approx(v, master_volume):
+				master_volume = v
+				_commit()
+		"music":
+			var v: float = snappedf(r, 0.05)
+			if not is_equal_approx(v, music_volume):
+				music_volume = v
+				_commit()
+		"fps":
+			var v := _int_from_ratio(FPS_CAPS, r)
+			if v != max_fps:
+				max_fps = v
+				_commit()
+		"view_roll":
+			var idx := _index_from_ratio(VIEW_ROLLS.size(), r)
+			if idx != view_roll_index:
+				view_roll_index = idx
+				_commit()
+		"agents":
+			var v := _int_from_ratio(AGENT_CAPS, r)
+			if v != agent_cap:
+				agent_cap = v
+				_commit()
+		"water_flow":
+			var v := _float_from_ratio(WATER_FLOW_STEPS, r)
+			if not is_equal_approx(v, water_flow_interval):
+				water_flow_interval = v
+				_commit()
+		"water_equalize":
+			var v := _float_from_ratio(WATER_EQUALIZE_STEPS, r)
+			if not is_equal_approx(v, water_equalize_interval):
+				water_equalize_interval = v
+				_commit()
+		"water_budget":
+			var v := _int_from_ratio(WATER_UPDATE_BUDGETS, r)
+			if v != water_update_budget:
+				water_update_budget = v
+				_commit()
+		"water_mesh":
+			var v := _float_from_ratio(WATER_MESH_RATES, r)
+			if not is_equal_approx(v, water_mesh_interval):
+				water_mesh_interval = v
+				_commit()
+		"water_wave_detail":
+			var v := _float_from_ratio(WATER_WAVE_STEPS, r)
+			if not is_equal_approx(v, water_wave_step):
+				water_wave_step = v
+				_commit()
+		"water_wave_cap":
+			var v := _int_from_ratio(WATER_WAVE_SAMPLES, r)
+			if v != water_wave_samples:
+				water_wave_samples = v
+				_commit()
 
 
 func sun_disc_name() -> String:
@@ -1036,6 +1328,7 @@ func save_settings() -> void:
 	config.set_value("lod", "lod1_shadows", lod1_cast_shadows)
 	config.set_value("lod", "lod2_shadows", lod2_cast_shadows)
 	config.set_value("sky", "time_mode", sky_time_mode)
+	config.set_value("sky", "time_of_day", sky_time_of_day)
 	config.set_value("sky", "speed_index", sky_speed_index)
 	config.set_value("sky", "sun_visible", sun_visible)
 	config.set_value("sky", "moon_visible", moon_visible)
@@ -1123,6 +1416,7 @@ func load_settings() -> void:
 		0,
 		SKY_TIME_NAMES.size() - 1
 	)
+	sky_time_of_day = float(config.get_value("sky", "time_of_day", -1.0))
 	sky_speed_index = clampi(
 		int(config.get_value("sky", "speed_index", 1)),
 		0,

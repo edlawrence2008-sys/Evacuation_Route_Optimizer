@@ -33,6 +33,16 @@ var _color_target: Color = Color.WHITE
 var _color_tween: Tween = null
 var _intro_tween: Tween = null
 
+const _SLIDER_WIDTH: float = 1.25
+const _SLIDER_HALF_W: float = 0.625
+var _slider_ratio: float = -1.0
+var _slider_fill: MeshInstance3D = null
+var _slider_fill_mat: StandardMaterial3D = null
+var _slider_track: MeshInstance3D = null
+var _slider_track_mat: StandardMaterial3D = null
+var _slider_knob: MeshInstance3D = null
+var _slider_knob_mat: StandardMaterial3D = null
+
 @onready var label: Label3D = $Label
 @onready var mesh: MeshInstance3D = $Mesh
 
@@ -129,11 +139,114 @@ func set_payload(value: String) -> void:
 	payload = value
 
 
+## Enables and updates a real 3D slider visual on this button.
+## Pass a ratio in [0.0, 1.0] to show the track, filled progress bar, and thumb
+## handle; pass < 0.0 to hide the slider visuals (regular button).
+func set_slider_ratio(ratio: float) -> void:
+	_slider_ratio = ratio
+	if ratio < 0.0:
+		if is_instance_valid(_slider_fill):
+			_slider_fill.visible = false
+		if is_instance_valid(_slider_track):
+			_slider_track.visible = false
+		if is_instance_valid(_slider_knob):
+			_slider_knob.visible = false
+		return
+
+	_ensure_slider_visuals()
+	var r: float = clampf(ratio, 0.0, 1.0)
+	_slider_track.visible = true
+	_slider_knob.visible = true
+
+	var fill_w: float = maxf(r * _SLIDER_WIDTH, 0.001)
+	_slider_fill.visible = r > 0.001
+	_slider_fill.scale = Vector3(fill_w / _SLIDER_WIDTH, 1.0, 1.0)
+	_slider_fill.position = Vector3(-_SLIDER_HALF_W + fill_w * 0.5, 0.0, 0.011)
+
+	var knob_x: float = lerpf(-_SLIDER_HALF_W + 0.025, _SLIDER_HALF_W - 0.025, r)
+	var knob_inv_x: float = 1.0 / maxf(absf(scale.x), 0.001)
+	_slider_knob.scale = Vector3(knob_inv_x, 1.0, 1.0)
+	_slider_knob.position = Vector3(knob_x, 0.0, 0.015)
+	_update_slider_colors()
+
+
+func _ensure_slider_visuals() -> void:
+	if is_instance_valid(_slider_fill):
+		return
+
+	_slider_fill_mat = StandardMaterial3D.new()
+	_slider_fill_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_slider_fill_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_slider_fill_mat.no_depth_test = true
+	_slider_fill_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_slider_fill_mat.render_priority = 4
+
+	var fill_mesh := BoxMesh.new()
+	fill_mesh.size = Vector3(_SLIDER_WIDTH, 0.145, 0.006)
+	_slider_fill = MeshInstance3D.new()
+	_slider_fill.name = "SliderFill"
+	_slider_fill.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_slider_fill.mesh = fill_mesh
+	_slider_fill.material_override = _slider_fill_mat
+	add_child(_slider_fill)
+
+	_slider_track_mat = StandardMaterial3D.new()
+	_slider_track_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_slider_track_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_slider_track_mat.no_depth_test = true
+	_slider_track_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_slider_track_mat.render_priority = 4
+
+	var track_mesh := BoxMesh.new()
+	track_mesh.size = Vector3(_SLIDER_WIDTH, 0.018, 0.005)
+	_slider_track = MeshInstance3D.new()
+	_slider_track.name = "SliderTrack"
+	_slider_track.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_slider_track.mesh = track_mesh
+	_slider_track.material_override = _slider_track_mat
+	_slider_track.position = Vector3(0.0, -0.064, 0.013)
+	add_child(_slider_track)
+
+	_slider_knob_mat = StandardMaterial3D.new()
+	_slider_knob_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_slider_knob_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_slider_knob_mat.no_depth_test = true
+	_slider_knob_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_slider_knob_mat.render_priority = 5
+
+	var knob_mesh := BoxMesh.new()
+	knob_mesh.size = Vector3(0.032, 0.16, 0.012)
+	_slider_knob = MeshInstance3D.new()
+	_slider_knob.name = "SliderKnob"
+	_slider_knob.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_slider_knob.mesh = knob_mesh
+	_slider_knob.material_override = _slider_knob_mat
+	add_child(_slider_knob)
+
+
+func _update_slider_colors() -> void:
+	if _slider_fill_mat == null:
+		return
+	var active: bool = _hovered or _selected
+	var fill_col := Color(0.86, 0.65, 0.14, 0.62) if active else Color(0.58, 0.42, 0.08, 0.48)
+	fill_col.a *= _visual_alpha
+	_slider_fill_mat.albedo_color = fill_col
+
+	var track_col := Color(0.95, 0.80, 0.25, 0.55) if active else Color(0.45, 0.36, 0.16, 0.45)
+	track_col.a *= _visual_alpha
+	_slider_track_mat.albedo_color = track_col
+
+	var knob_col := Color(1.0, 0.92, 0.45, 0.98) if active else Color(0.92, 0.74, 0.22, 0.90)
+	knob_col.a *= _visual_alpha
+	_slider_knob_mat.albedo_color = knob_col
+
+
 func set_hovered(value: bool) -> void:
 	if _hovered == value:
 		return
 	_hovered = value
 	_apply_color()
+	_update_slider_colors()
 
 
 func set_selected(value: bool) -> void:
@@ -153,6 +266,7 @@ func set_visual_alpha(value: float) -> void:
 		var tint: Color = label.modulate
 		tint.a = _visual_alpha
 		label.modulate = tint
+	_update_slider_colors()
 
 
 func _apply_color(instant: bool = false) -> void:

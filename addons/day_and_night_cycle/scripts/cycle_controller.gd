@@ -6,7 +6,7 @@ signal night_started
 ## Emitted when a settings/menu change is pushed into this controller.
 signal sky_param_changed(name: StringName)
 
-enum TimeMode { CYCLE, DAWN, DAY, DUSK, NIGHT }
+enum TimeMode { CYCLE, DAWN, DAY, DUSK, NIGHT, CUSTOM }
 
 #region Export
 @export_group("Presets")
@@ -605,12 +605,33 @@ func _apply_time_mode() -> void:
 
 
 func set_time_mode(mode: int) -> void:
-	var clamped := clampi(mode, 0, TimeMode.NIGHT)
+	var clamped := clampi(mode, 0, TimeMode.CUSTOM)
 	if time_mode == clamped:
 		return
 	time_mode = clamped
 	_apply_time_mode()
 	sky_param_changed.emit(&"time_mode")
+
+
+func set_time_of_day(normalized: float) -> void:
+	if normalized < 0.0:
+		time_mode = TimeMode.CYCLE
+		_applied_time_mode = TimeMode.CYCLE
+		sky_param_changed.emit(&"time_of_day")
+		return
+	_sample_cycle_length()
+	time_mode = TimeMode.CUSTOM
+	_applied_time_mode = TimeMode.CUSTOM
+	if day_data != null and night_data != null:
+		var t: float = clampf(normalized, 0.0, 0.9999)
+		if t < 0.5:
+			_current_time = (t * 2.0) * day_data.length
+		else:
+			_current_time = day_data.length + ((t - 0.5) * 2.0) * night_data.length
+		_is_day = _current_time < day_data.length
+		_was_day = _is_day
+		_process(0.0)
+	sky_param_changed.emit(&"time_of_day")
 
 
 func set_cycle_speed(value: float) -> void:
@@ -703,7 +724,9 @@ func _sync_lod_atmosphere() -> void:
 ## Applies the Graphics > Sky & Clouds menu state without touching authored
 ## values that are not in the payload.
 func apply_sky_settings(settings: Dictionary) -> void:
-	if settings.has("time_mode"):
+	if settings.has("time_of_day"):
+		set_time_of_day(float(settings["time_of_day"]))
+	elif settings.has("time_mode"):
 		set_time_mode(int(settings["time_mode"]))
 	if settings.has("cycle_speed"):
 		set_cycle_speed(float(settings["cycle_speed"]))
@@ -723,6 +746,7 @@ func apply_sky_settings(settings: Dictionary) -> void:
 		set_fog_distance(float(settings["fog_distance"]))
 	if settings.has("sun_azimuth"):
 		sun_azimuth_offset = clampf(float(settings["sun_azimuth"]), -180.0, 180.0)
+		_process(0.0)
 		sky_param_changed.emit(&"sun_azimuth_offset")
 
 

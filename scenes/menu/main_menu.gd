@@ -449,10 +449,10 @@ func _apply_slider_at(button: Area3D, screen_position: Vector2) -> void:
 	if not (hit_pos is Vector3):
 		return
 	var local_x: float = button.to_local(hit_pos as Vector3).x
-	var t: float = clampf((local_x + 0.52) / 1.04, 0.0, 1.0)
-	var deg: float = lerpf(-180.0, 180.0, t)
-	if String(button.action) == "sky_sun_azimuth":
-		PerformanceSettings.set_sun_azimuth(deg)
+	var t: float = clampf((local_x + 0.60) / 1.20, 0.0, 1.0)
+	var action := String(button.action)
+	if PerformanceSettings.is_slider_action(action):
+		PerformanceSettings.set_slider_ratio(action, t)
 		_refresh_labels()
 
 
@@ -483,6 +483,11 @@ func _click_at(screen_position: Vector2) -> void:
 
 	var action := String(button.action)
 	_play_ui(UI_SOUND_CLICK, -8.0)
+
+	if PerformanceSettings.is_slider_action(action):
+		_dragging_slider = button
+		_apply_slider_at(button, screen_position)
+		return
 
 	match action:
 		"saves":
@@ -722,6 +727,8 @@ func _refresh_labels() -> void:
 		var dynamic := _dynamic_caption(action)
 		if not dynamic.is_empty():
 			button.set_caption(dynamic)
+		if button.has_method("set_slider_ratio"):
+			button.set_slider_ratio(PerformanceSettings.get_slider_ratio(action))
 
 
 func _dynamic_caption(action: String) -> String:
