@@ -32,8 +32,10 @@ func _run() -> void:
 	_test_file_store()
 	_test_memory()
 	_test_step_slabs_retrofit()
+	_test_uniform_section_encoding()
 	await _test_collision_mesh()
 	await _test_box_greedy_and_threaded_mesher()
+	await _test_deferred_colliders_and_pooling()
 
 	print("checks=%d failures=%d" % [_checks, _failures])
 	print("=== %s ===" % ("PASS" if _failures == 0 else "FAIL"))
@@ -466,6 +468,119 @@ func _test_box_greedy_and_threaded_mesher() -> void:
 		col_tris == 12,
 		str(col_tris)
 	)
+
+	grid.free()
+
+
+func _test_uniform_section_encoding() -> void:
+	var Store := preload("res://scripts/world/VoxelSectionStore.gd")
+	var store := Store.new()
+	var chunk := Vector2i(0, 0)
+	var sy: int = -1
+
+	store.fill_section_uniform(chunk, sy, 1, 0)
+	var sec = store._columns[chunk][sy]
+	_expect("uniform: mode == MODE_UNIFORM", sec.mode == Store.Section.MODE_UNIFORM, str(sec.mode))
+	_expect("uniform: zero-payload indices & palette", sec.indices.is_empty() and sec.palette.is_empty())
+	_expect("uniform: get_section_uniform_item == 1", store.get_section_uniform_item(chunk, sy) == 1)
+	_expect("uniform: get_cell_item == 1", store.get_cell_item(Vector3i(5, -8, 7)) == 1)
+
+	# Materialize on differing set_cell
+	store.set_cell(Vector3i(0, -16, 0), 2, 0)
+	_expect("uniform: set_cell materializes to MODE_DENSE", sec.mode == Store.Section.MODE_DENSE, str(sec.mode))
+	_expect("uniform: modified cell == 2", store.get_cell_item(Vector3i(0, -16, 0)) == 2)
+	_expect("uniform: neighbor cell still == 1", store.get_cell_item(Vector3i(1, -16, 0)) == 1)
+
+	# Fill_column_range over all 4096 cells with same item collapses back to MODE_UNIFORM
+	var collapse_store := Store.new()
+	for lx in 16:
+		for lz in 16:
+			collapse_store.fill_column_range(chunk, lx, lz, -16, -1, 1, 0)
+	var csec = collapse_store._columns[chunk][sy]
+	_expect("uniform: fill_column_range collapses to MODE_UNIFORM", csec.mode == Store.Section.MODE_UNIFORM, str(csec.mode))
+
+	# Remove cell from uniform section materializes and decrements count
+	var rem_store := Store.new()
+	rem_store.fill_section_uniform(chunk, sy, 1, 0)
+	rem_store.remove_cell(Vector3i(0, -16, 0))
+	var rsec = rem_store._columns[chunk][sy]
+	_expect("uniform: remove_cell materializes to MODE_DENSE", rsec.mode == Store.Section.MODE_DENSE)
+	_expect("uniform: remove_cell count == 4095", rsec.count == 4095, str(rsec.count))
+
+	# Serialization size & round-trip (import_column + decode_column)
+	var blob: PackedByteArray = store.serialize_column(chunk)
+	# Use fresh uniform store for compact blob check
+	var ustore := Store.new()
+	ustore.fill_section_uniform(chunk, sy, 1, 0)
+	var ublob: PackedByteArray = ustore.serialize_column(chunk)
+	_expect("uniform: serialized blob < 64 bytes", ublob.size() < 64, str(ublob.size()))
+
+	var imported := Store.new()
+	var valid := PackedInt32Array([1, 2])
+	_expect("uniform: import_column succeeds", imported.import_column(chunk, ublob, valid, -256, 255))
+	var isec = imported._columns[chunk][sy]
+	_expect("uniform: imported mode == MODE_UNIFORM", isec.mode == Store.Section.MODE_UNIFORM)
+	_expect("uniform: imported count == 4096", imported.get_column_cell_count(chunk) == 4096)
+
+	var decoded: Array[Dictionary] = Store.decode_column(chunk, ublob)
+	_expect("uniform: decode_column count == 4096", decoded.size() == 4096, str(decoded.size()))
+	_expect("uniform: decode_column item == 1", decoded.size() == 4096 and int(decoded[0]["item"]) == 1)
+
+
+func _test_deferred_colliders_and_pooling() -> void:
+	var grid := _make_grid(true)
+	await process_frame
+	var mesher = grid.get_mesher()
+	_expect("pool/col: mesher exists", mesher != null)
+	if mesher == null:
+		grid.free()
+		return
+
+	mesher.threaded_meshing = true
+	mesher.collider_budget_usec = 1
+	mesher.collider_radius_chunks = 0
+
+	for cx in 4:
+		var ox: int = cx * 16
+		for lx in 16:
+			for lz in 16:
+				grid.place_block(Vector3i(ox + lx, 0, lz), 1, 0)
+
+	mesher.set_view_center(Vector2i(0, 0), 8)
+	mesher._spawn_chunk_built = false
+	mesher.process()
+
+	_expect("deferred: spawn chunk (0,0) has immediate collision", grid.has_chunk_collision(Vector2i(0, 0)))
+
+	for _i in 30:
+		await process_frame
+	await physics_frame
+
+	var stats: Dictionary = mesher.get_collision_stats()
+	_expect("deferred: pending drains to 0", int(stats.get("pending", -1)) == 0, str(stats))
+	_expect("deferred: all 4 chunks have collision", int(stats.get("bodies", 0)) == 4, str(stats))
+
+	# Distance culling
+	mesher.collider_radius_chunks = 1
+	mesher.set_view_center(Vector2i(0, 0), 8)
+	await process_frame
+	_expect("col radius: chunk (0,0) kept", grid.has_chunk_collision(Vector2i(0, 0)))
+	_expect("col radius: chunk (3,0) culled", not grid.has_chunk_collision(Vector2i(3, 0)))
+
+	# Pooling: removing chunk parks mesh & body in pools
+	mesher._remove_chunk_node(Vector2i(0, 0))
+	_expect("pool: chunk mesh pooled", mesher._chunk_mesh_pool.size() >= 1, str(mesher._chunk_mesh_pool.size()))
+	_expect("pool: collision body pooled", mesher._collision_body_pool.size() >= 1, str(mesher._collision_body_pool.size()))
+
+	# clear_chunks drains pools and frees _root children
+	mesher.clear_chunks()
+	await process_frame
+	await process_frame
+	_expect("pool: clear_chunks empties mesh pool", mesher._chunk_mesh_pool.is_empty())
+	_expect("pool: clear_chunks empties body pool", mesher._collision_body_pool.is_empty())
+	_expect("pool: clear_chunks empties lod pool", mesher._lod_region_pool.is_empty())
+	var root_node: Node3D = mesher.get_chunk_root()
+	_expect("pool: root has 0 children after clear_chunks", root_node == null or root_node.get_child_count() == 0, str(root_node.get_child_count() if root_node != null else 0))
 
 	grid.free()
 

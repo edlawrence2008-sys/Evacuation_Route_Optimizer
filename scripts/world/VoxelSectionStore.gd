@@ -68,6 +68,7 @@ class Section:
 	const MODE_EMPTY: int = 0
 	const MODE_SPARSE: int = 1
 	const MODE_DENSE: int = 2
+	const MODE_UNIFORM: int = 3
 
 	# Sparse -> dense at 96 cells, dense -> sparse at 32. The gap is hysteresis:
 	# an edit that crosses one boundary does not immediately cross back.
@@ -77,6 +78,7 @@ class Section:
 	var mode: int = MODE_EMPTY
 	var count: int = 0
 	var bits: int = 1
+	var uniform_cell: int = INVALID
 	# Set when the section has more distinct values than 8 bits can index.
 	# Sparse stays authoritative from then on; prevents convert-loop recursion.
 	var dense_disabled: bool = false
@@ -94,15 +96,20 @@ class Section:
 		return mode == MODE_EMPTY or count == 0
 
 	func is_uniform_solid() -> bool:
-		return mode == MODE_DENSE and count == VOLUME and palette.size() == 2
+		return mode == MODE_UNIFORM or (mode == MODE_DENSE and count == VOLUME and palette.size() == 2)
 
 	func uniform_value() -> int:
-		return palette[1] if is_uniform_solid() else -1
+		if mode == MODE_UNIFORM:
+			return uniform_cell
+		if mode == MODE_DENSE and count == VOLUME and palette.size() == 2:
+			return palette[1]
+		return -1
 
 	func uniform_item() -> int:
-		if not is_uniform_solid():
+		var v: int = uniform_value()
+		if v < 0:
 			return -1
-		return (palette[1] >> ITEM_SHIFT) & ITEM_MASK
+		return (v >> ITEM_SHIFT) & ITEM_MASK
 
 	## Creates an independent copy safe to read from a worker thread.
 	func clone_immutable() -> Section:
@@ -110,6 +117,7 @@ class Section:
 		copy.mode = mode
 		copy.count = count
 		copy.bits = bits
+		copy.uniform_cell = uniform_cell
 		copy.dense_disabled = dense_disabled
 		if mode == MODE_DENSE:
 			copy.palette = palette.duplicate()
@@ -122,7 +130,10 @@ class Section:
 	## Collects distinct non-air packed values into `out_seen` (int -> true).
 	## O(palette.size()) for dense sections instead of scanning all 4096 cells.
 	func collect_distinct_values(out_seen: Dictionary) -> void:
-		if mode == MODE_DENSE:
+		if mode == MODE_UNIFORM:
+			if uniform_cell >= 0:
+				out_seen[uniform_cell] = true
+		elif mode == MODE_DENSE:
 			for i in range(1, palette.size()):
 				var val: int = palette[i]
 				if val >= 0:
@@ -137,17 +148,35 @@ class Section:
 		if value < 0:
 			_reset()
 			return
+		mode = MODE_UNIFORM
+		count = VOLUME
+		bits = 0
+		uniform_cell = value
+		dense_disabled = false
+		palette = PackedInt32Array()
+		palette_lookup.clear()
+		indices = PackedByteArray()
+		sparse_indices = PackedInt32Array()
+		sparse_values = PackedInt32Array()
+
+	func _materialize_uniform_to_dense() -> void:
+		if mode != MODE_UNIFORM:
+			return
+		var val: int = uniform_cell
 		mode = MODE_DENSE
 		count = VOLUME
 		bits = 1
+		uniform_cell = INVALID
 		dense_disabled = false
-		palette = PackedInt32Array([-1, value])
-		palette_lookup = {-1: 0, value: 1}
+		palette = PackedInt32Array([-1, val])
+		palette_lookup = {-1: 0, val: 1}
 		indices = PackedByteArray()
 		indices.resize(VOLUME >> 3)
 		indices.fill(0xFF)
-		sparse_indices = PackedInt32Array()
-		sparse_values = PackedInt32Array()
+
+	func _try_collapse_uniform() -> void:
+		if mode == MODE_DENSE and count == VOLUME and palette.size() == 2:
+			fill_uniform(palette[1])
 
 	func fill_local_y_range(
 		lx: int,
@@ -163,8 +192,10 @@ class Section:
 			for ly in range(ly_from, ly_to + 1):
 				remove_value(base_xz + (ly << 8))
 			return
-		if is_uniform_solid() and palette[1] == value:
+		if is_uniform_solid() and uniform_value() == value:
 			return
+		if mode == MODE_UNIFORM:
+			_materialize_uniform_to_dense()
 		var ly: int = ly_from
 		if mode == MODE_EMPTY:
 			if (ly_to - ly_from + 1) >= 4 and not dense_disabled:
@@ -196,9 +227,12 @@ class Section:
 				count += 1
 			_write_index(local, palette_index)
 			ly += 1
+		_try_collapse_uniform()
 
 	func get_value(local: int) -> int:
 		match mode:
+			MODE_UNIFORM:
+				return uniform_cell
 			MODE_SPARSE:
 				var at: int = _sparse_find(local)
 				if at >= 0:
@@ -221,12 +255,19 @@ class Section:
 			MODE_EMPTY:
 				_begin_sparse()
 				_sparse_set(local, value)
+			MODE_UNIFORM:
+				if value == uniform_cell:
+					return
+				_materialize_uniform_to_dense()
+				_dense_set(local, value)
 			MODE_SPARSE:
 				_sparse_set(local, value)
 			MODE_DENSE:
 				_dense_set(local, value)
 
 	func remove_value(local: int) -> void:
+		if mode == MODE_UNIFORM:
+			_materialize_uniform_to_dense()
 		match mode:
 			MODE_SPARSE:
 				var at: int = _sparse_find(local)
@@ -248,7 +289,14 @@ class Section:
 					_to_sparse()
 
 	func append_cells(out: Array, base_x: int, base_y: int, base_z: int) -> void:
-		if mode == MODE_SPARSE:
+		if mode == MODE_UNIFORM:
+			for ly in SIZE:
+				var wy: int = base_y + ly
+				for lz in SIZE:
+					var wz: int = base_z + lz
+					for lx in SIZE:
+						out.append(Vector3i(base_x + lx, wy, wz))
+		elif mode == MODE_SPARSE:
 			for i in sparse_indices.size():
 				var local: int = sparse_indices[i]
 				out.append(Vector3i(
@@ -266,7 +314,22 @@ class Section:
 					))
 
 	func append_entries(out: Array, base_x: int, base_y: int, base_z: int) -> void:
-		if mode == MODE_SPARSE:
+		if mode == MODE_UNIFORM:
+			var item: int = (uniform_cell >> ITEM_SHIFT) & ITEM_MASK
+			var ori: int = uniform_cell & ORIENT_MASK
+			var col: int = ((uniform_cell >> COLOR_SHIFT) & COLOR_MASK) - 1
+			for ly in SIZE:
+				var wy: int = base_y + ly
+				for lz in SIZE:
+					var wz: int = base_z + lz
+					for lx in SIZE:
+						out.append({
+							"position": Vector3i(base_x + lx, wy, wz),
+							"item": item,
+							"orientation": ori,
+							"color": col,
+						})
+		elif mode == MODE_SPARSE:
 			for i in sparse_indices.size():
 				var local: int = sparse_indices[i]
 				var value: int = sparse_values[i]
@@ -306,7 +369,16 @@ class Section:
 		base_y: int,
 		base_z: int
 	) -> void:
-		if mode == MODE_SPARSE:
+		if mode == MODE_UNIFORM:
+			var item: int = (uniform_cell >> ITEM_SHIFT) & ITEM_MASK
+			for ly in SIZE:
+				var wy: int = base_y + ly
+				for lz in SIZE:
+					var wz: int = base_z + lz
+					for lx in SIZE:
+						out_cells.append(Vector3i(base_x + lx, wy, wz))
+						out_items.append(item)
+		elif mode == MODE_SPARSE:
 			for i in sparse_indices.size():
 				var local: int = sparse_indices[i]
 				out_cells.append(Vector3i(
@@ -335,6 +407,16 @@ class Section:
 		base_y: int,
 		base_z: int
 	) -> void:
+		if mode == MODE_UNIFORM or (mode == MODE_DENSE and is_uniform_solid()):
+			var uniform_val: int = uniform_value()
+			for ly in SIZE:
+				var wy: int = base_y + ly
+				for lz in SIZE:
+					var wz: int = base_z + lz
+					for lx in SIZE:
+						out_cells.append(Vector3i(base_x + lx, wy, wz))
+						out_values.append(uniform_val)
+			return
 		if mode == MODE_SPARSE:
 			for i in sparse_indices.size():
 				var local: int = sparse_indices[i]
@@ -345,16 +427,6 @@ class Section:
 				))
 				out_values.append(sparse_values[i])
 		elif mode == MODE_DENSE:
-			if is_uniform_solid():
-				var uniform_val: int = palette[1]
-				for ly in SIZE:
-					var wy: int = base_y + ly
-					for lz in SIZE:
-						var wz: int = base_z + lz
-						for lx in SIZE:
-							out_cells.append(Vector3i(base_x + lx, wy, wz))
-							out_values.append(uniform_val)
-				return
 			for local in VOLUME:
 				var palette_index: int = _read_index(local)
 				if palette_index == 0:
@@ -392,9 +464,9 @@ class Section:
 					out_y.append(base_y + (local >> 8))
 					out_other.append(local & 15)
 					out_values.append(sparse_values[i])
-		elif mode == MODE_DENSE:
+		elif mode == MODE_DENSE or mode == MODE_UNIFORM:
 			var uniform: bool = is_uniform_solid()
-			var uniform_val: int = palette[1] if uniform else -1
+			var uniform_val: int = uniform_value() if uniform else -1
 			for ly in SIZE:
 				var wy: int = base_y + ly
 				var y_off: int = ly << 8
@@ -424,6 +496,8 @@ class Section:
 						out_values.append(val)
 
 	func get_min_local_y() -> int:
+		if mode == MODE_UNIFORM:
+			return 0
 		var lowest: int = 16
 		if mode == MODE_SPARSE:
 			for local in sparse_indices:
@@ -435,6 +509,8 @@ class Section:
 		return lowest
 
 	func get_max_local_y() -> int:
+		if mode == MODE_UNIFORM:
+			return 15
 		var highest: int = -1
 		if mode == MODE_SPARSE:
 			for local in sparse_indices:
@@ -467,6 +543,7 @@ class Section:
 	func _reset() -> void:
 		mode = MODE_EMPTY
 		count = 0
+		uniform_cell = INVALID
 		dense_disabled = false
 		palette = PackedInt32Array()
 		palette_lookup.clear()
@@ -670,6 +747,7 @@ class Section:
 
 		if was_air:
 			count += 1
+		_try_collapse_uniform()
 
 
 ## Column key from a world cell.
@@ -847,6 +925,7 @@ func set_dense_section_raw(
 	for i in palette.size():
 		section.palette_lookup[palette[i]] = i
 	section.indices = indices
+	section._try_collapse_uniform()
 	if not _cache_valid or column != _cached_column:
 		_cached_sections = _columns.get(column, {})
 		_cached_column = column
@@ -1114,6 +1193,15 @@ static func filter_sections_in_place(
 		var section: Section = sections[sy]
 		var base_y: int = sy * SIZE
 		var fully_inside_y: bool = base_y >= min_y and base_y + SIZE - 1 <= max_y
+		if section.mode == Section.MODE_UNIFORM:
+			var item: int = unpack_item(section.uniform_cell)
+			if fully_inside_y and valid_item_set.has(item):
+				continue
+			if not valid_item_set.has(item):
+				sections.erase(sy)
+				skipped += section.count
+				continue
+			section._materialize_uniform_to_dense()
 		if section.mode == Section.MODE_DENSE:
 			var all_valid: bool = fully_inside_y
 			if all_valid:
@@ -1275,6 +1363,13 @@ func serialize_column(column: Vector2i) -> PackedByteArray:
 		_write_s16(out, sy)
 		_write_u8(out, section.mode)
 		_write_u8(out, section.bits)
+
+		if section.mode == Section.MODE_UNIFORM:
+			_write_u16(out, 1)
+			_write_u32(out, section.uniform_cell)
+			_write_u32(out, section.count)
+			continue
+
 		_write_u16(out, section.palette.size())
 
 		for value in section.palette:
@@ -1396,8 +1491,10 @@ func import_column(
 
 		if mode == Section.MODE_DENSE and palette_size < 1:
 			return false
+		if mode == Section.MODE_UNIFORM and palette_size != 1:
+			return false
 
-		if mode != Section.MODE_SPARSE and mode != Section.MODE_DENSE:
+		if mode != Section.MODE_SPARSE and mode != Section.MODE_DENSE and mode != Section.MODE_UNIFORM:
 			return false
 
 		if sy * SIZE + SIZE - 1 < min_y or sy * SIZE > max_y:
@@ -1424,7 +1521,11 @@ func import_column(
 		var count: int = cursor.u32()
 		var section := Section.new()
 
-		if mode == Section.MODE_DENSE:
+		if mode == Section.MODE_UNIFORM:
+			if palette[0] < 0 or count != VOLUME:
+				return false
+			section.fill_uniform(palette[0])
+		elif mode == Section.MODE_DENSE:
 			if bits != 1 and bits != 2 and bits != 4 and bits != 8:
 				return false
 
@@ -1443,6 +1544,7 @@ func import_column(
 
 			section.indices = cursor.take(byte_count)
 			section.count = count
+			section._try_collapse_uniform()
 		elif mode == Section.MODE_SPARSE:
 			if cursor.remaining() < 4:
 				return false
@@ -1536,7 +1638,25 @@ static func decode_column(
 		var _count: int = cursor.u32()
 		var base_y: int = sy * SIZE
 
-		if mode == Section.MODE_DENSE:
+		if mode == Section.MODE_UNIFORM:
+			if palette.size() < 1:
+				return result
+			var value: int = palette[0]
+			var item: int = unpack_item(value)
+			var ori: int = unpack_orientation(value)
+			var col: int = unpack_color_index(value)
+			for ly in SIZE:
+				var wy: int = base_y + ly
+				for lz in SIZE:
+					var wz: int = base_z + lz
+					for lx in SIZE:
+						result.append({
+							"position": Vector3i(base_x + lx, wy, wz),
+							"item": item,
+							"orientation": ori,
+							"color": col,
+						})
+		elif mode == Section.MODE_DENSE:
 			if bits != 1 and bits != 2 and bits != 4 and bits != 8:
 				return result
 

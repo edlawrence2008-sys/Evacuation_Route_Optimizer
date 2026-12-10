@@ -55,6 +55,10 @@ const NEIGHBOR_CHUNKS: Array[Vector2i] = [
 ## cleared. Collision follows the mesh radius, so it is always present for
 ## chunks an agent or the player can reach.
 @export var build_collision: bool = true
+## Maximum main-thread microseconds per frame spent baking deferred trimesh colliders (0 = unlimited).
+@export var collider_budget_usec: int = 2000
+## Collision radius in chunks around view/secondary centers (0 = match LOD0/mesh radius).
+@export var collider_radius_chunks: int = 0
 ## Full-detail radius (chunks) with collision; beyond this uses super-chunk LODs.
 ## Pinned as a future user setting.
 @export var lod0_radius_chunks: int = 6
@@ -101,7 +105,13 @@ var _running: bool = false
 var _view_center: Vector2i = Vector2i.ZERO
 var _secondary_centers: Array[Vector2i] = []
 var _secondary_radius: int = 4
+const MAX_POOL_SIZE: int = 128
+
 var _collision_nodes: Dictionary = {}
+var _pending_colliders: Dictionary = {}
+var _chunk_mesh_pool: Array[MeshInstance3D] = []
+var _collision_body_pool: Array[StaticBody3D] = []
+var _lod_region_pool: Array[MeshInstance3D] = []
 var _spawn_chunk_built: bool = false
 var _chunk_generation: Dictionary = {}
 var _in_flight_jobs: Dictionary = {}
@@ -274,8 +284,12 @@ func stop() -> void:
 	if is_instance_valid(_root):
 		_root.queue_free()
 
+	_chunk_mesh_pool.clear()
+	_collision_body_pool.clear()
+	_lod_region_pool.clear()
 	_chunk_nodes.clear()
 	_collision_nodes.clear()
+	_pending_colliders.clear()
 	_lod_region_nodes.clear()
 	_dirty.clear()
 	_dirty_lod_regions.clear()
@@ -350,7 +364,8 @@ func process() -> void:
 				and job.generation == int(_chunk_generation.get(job_chunk, 0))
 				and desired == 0
 			):
-				_commit_job_result(job)
+				var need_immediate: bool = job_chunk == _view_center and not has_chunk_collision(job_chunk)
+				_commit_job_result(job, need_immediate)
 				built += 1
 				if (
 					(max_builds_per_frame > 0 and built >= max_builds_per_frame)
@@ -415,6 +430,8 @@ func process() -> void:
 				}
 			if Time.get_ticks_usec() - start_usec >= build_budget_usec:
 				break
+
+	_process_pending_colliders()
 
 	# Transition dirty LOD1/2 chunks into super-chunk region queues, then drain
 	# and dispatch threaded super-chunk region builds — respecting shared frame budget.
@@ -600,6 +617,19 @@ func set_view_center(center: Vector2i, radius: int = -1) -> void:
 		_enqueue_direct_lod_regions(false)
 		_prune_lod_regions()
 
+	if collider_radius_chunks > 0:
+		for chunk: Vector2i in _collision_nodes.keys():
+			if not _within_collider_radius(chunk):
+				_remove_collision(chunk)
+		for chunk: Vector2i in _pending_colliders.keys():
+			if not _within_collider_radius(chunk):
+				_pending_colliders.erase(chunk)
+		if build_collision:
+			for chunk: Vector2i in _chunk_nodes.keys():
+				if _chunk_lod.get(chunk, -1) == 0 and _within_collider_radius(chunk):
+					if not has_chunk_collision(chunk) and not _pending_colliders.has(chunk):
+						_mark_dirty(chunk)
+
 
 ## Registers secondary full-detail centers (e.g. destination side of a wrap or
 ## cube-face seam) so destination chunks mesh and build collision ahead of time.
@@ -637,6 +667,26 @@ func _within_mesh_radius(chunk: Vector2i) -> bool:
 	if dx * dx + dz * dz <= mesh_radius_chunks * mesh_radius_chunks:
 		return true
 	return _within_secondary_centers(chunk)
+
+
+func _within_collider_radius(chunk: Vector2i) -> bool:
+	if collider_radius_chunks <= 0:
+		return true
+
+	var dx: int = chunk.x - _view_center.x
+	var dz: int = chunk.y - _view_center.y
+	if dx * dx + dz * dz <= collider_radius_chunks * collider_radius_chunks:
+		return true
+	if _secondary_centers.is_empty():
+		return false
+	var sec_r: int = maxi(collider_radius_chunks, _secondary_radius)
+	var sec_r_sq: int = sec_r * sec_r
+	for sc: Vector2i in _secondary_centers:
+		var sdx: int = chunk.x - sc.x
+		var sdz: int = chunk.y - sc.y
+		if sdx * sdx + sdz * sdz <= sec_r_sq:
+			return true
+	return false
 
 
 func queue_chunk(chunk: Vector2i, include_neighbors: bool = false) -> void:
@@ -1107,7 +1157,7 @@ func _rebuild_chunk(chunk: Vector2i) -> void:
 		return
 
 	_execute_job(job)
-	_commit_job_result(job)
+	_commit_job_result(job, true)
 
 
 ## Captures an immutable section-level snapshot of one chunk and pre-populates
@@ -2955,7 +3005,7 @@ static func _emit_ctm_item_mesh_job(
 # Committing meshes
 # ---------------------------------------------------------------------------
 
-func _commit_job_result(job: ChunkBuildJob) -> void:
+func _commit_job_result(job: ChunkBuildJob, immediate_collision: bool = true) -> void:
 	var prev_lod: int = int(_chunk_lod.get(job.chunk, -1))
 	_chunk_lod[job.chunk] = 0
 	if prev_lod > 0 and _lod_enabled:
@@ -2977,7 +3027,7 @@ func _commit_job_result(job: ChunkBuildJob) -> void:
 			col_arrays
 		)
 
-	_commit_chunk(job.chunk, job.surfaces, collision_mesh)
+	_commit_chunk(job.chunk, job.surfaces, collision_mesh, immediate_collision)
 
 	if job.debug_colors:
 		print(
@@ -2994,7 +3044,8 @@ func _commit_job_result(job: ChunkBuildJob) -> void:
 func _commit_chunk(
 	chunk: Vector2i,
 	surfaces: Dictionary,
-	collision_mesh: ArrayMesh = null
+	collision_mesh: ArrayMesh = null,
+	immediate_collision: bool = true
 ) -> void:
 	# Reuse the chunk's ArrayMesh instead of allocating a new mesh resource on
 	# every rebuild. The node and its RID survive, and only the surface buffers
@@ -3002,10 +3053,7 @@ func _commit_chunk(
 	var node: MeshInstance3D = _chunk_nodes.get(chunk)
 
 	if node == null or not is_instance_valid(node):
-		node = MeshInstance3D.new()
-		node.name = "Chunk_%d_%d" % [chunk.x, chunk.y]
-		node.mesh = ArrayMesh.new()
-		_root.add_child(node)
+		node = _acquire_chunk_mesh_node(chunk)
 		_chunk_nodes[chunk] = node
 
 	var mesh := node.mesh as ArrayMesh
@@ -3046,11 +3094,18 @@ func _commit_chunk(
 		_remove_chunk_node(chunk)
 		return
 
-	if _chunk_lod.get(chunk, 0) == 0:
-		_commit_collision(
-			chunk,
-			collision_mesh if collision_mesh != null else mesh
-		)
+	if _chunk_lod.get(chunk, 0) == 0 and build_collision and _within_collider_radius(chunk):
+		var col_source: ArrayMesh = collision_mesh if collision_mesh != null else mesh
+		if immediate_collision:
+			_pending_colliders.erase(chunk)
+			_commit_collision(chunk, col_source)
+		else:
+			var existing_body: StaticBody3D = _collision_nodes.get(chunk)
+			if existing_body != null and is_instance_valid(existing_body):
+				var existing_shape := existing_body.get_node_or_null("Shape") as CollisionShape3D
+				if existing_shape != null:
+					existing_shape.disabled = true
+			_pending_colliders[chunk] = col_source
 	else:
 		_remove_collision(chunk)
 
@@ -3282,7 +3337,7 @@ func _drop_lod0_node(chunk: Vector2i) -> void:
 
 	var node: MeshInstance3D = _chunk_nodes.get(chunk)
 	if node != null and is_instance_valid(node):
-		node.queue_free()
+		_release_chunk_mesh_node(node)
 	_chunk_nodes.erase(chunk)
 
 
@@ -3645,12 +3700,7 @@ func _commit_lod_region_job(job: VoxelLodBuilderScript.LodRegionJob) -> void:
 
 	var node: MeshInstance3D = _lod_region_nodes.get(job.region_key)
 	if node == null or not is_instance_valid(node):
-		node = MeshInstance3D.new()
-		node.name = "LodRegion_L%d_%d_%d" % [
-			job.region_key.x, job.region_key.y, job.region_key.z
-		]
-		node.mesh = ArrayMesh.new()
-		_root.add_child(node)
+		node = _acquire_lod_region_node(job.region_key)
 		_lod_region_nodes[job.region_key] = node
 
 	var cast: bool = (
@@ -3690,7 +3740,7 @@ func _remove_lod_region_node(region_key: Vector3i) -> void:
 
 	var node: MeshInstance3D = _lod_region_nodes.get(region_key)
 	if node != null and is_instance_valid(node):
-		node.queue_free()
+		_release_lod_region_node(node)
 	_lod_region_nodes.erase(region_key)
 
 
@@ -3738,26 +3788,55 @@ func _prune_lod_regions() -> void:
 			_remove_lod_region_node(region_key)
 
 
+func _process_pending_colliders() -> void:
+	if not build_collision or _pending_colliders.is_empty():
+		return
+
+	var col_start: int = Time.get_ticks_usec()
+	while not _pending_colliders.is_empty():
+		var best := NO_CHUNK
+		var best_dist: int = 2147483647
+		for c: Vector2i in _pending_colliders.keys():
+			var dx: int = c.x - _view_center.x
+			var dz: int = c.y - _view_center.y
+			var dist_sq: int = dx * dx + dz * dz
+			if dist_sq < best_dist:
+				best_dist = dist_sq
+				best = c
+
+		if best == NO_CHUNK:
+			break
+
+		var col_mesh := _pending_colliders[best] as ArrayMesh
+		_pending_colliders.erase(best)
+
+		if (
+			col_mesh == null
+			or not _chunk_nodes.has(best)
+			or _chunk_lod.get(best, -1) != 0
+			or not _within_collider_radius(best)
+		):
+			continue
+
+		_commit_collision(best, col_mesh)
+
+		if collider_budget_usec > 0 and Time.get_ticks_usec() - col_start >= collider_budget_usec:
+			break
+
+
 ## Mirrors the visual mesh as a static trimesh. The body lives under `_root`, so
 ## it inherits the grid transform and the mesh's grid-local vertex space.
 func _commit_collision(chunk: Vector2i, mesh: ArrayMesh) -> void:
 	if not build_collision:
 		return
+	if mesh == null or mesh.get_surface_count() == 0:
+		_remove_collision(chunk)
+		return
 
 	var body: StaticBody3D = _collision_nodes.get(chunk)
 
 	if body == null or not is_instance_valid(body):
-		body = StaticBody3D.new()
-		body.name = "ChunkBody_%d_%d" % [chunk.x, chunk.y]
-		body.collision_layer = _grid.collision_layer
-		body.collision_mask = _grid.collision_mask
-		body.set_meta("nav_grid", _grid)
-
-		var shape_node := CollisionShape3D.new()
-		shape_node.name = "Shape"
-		body.add_child(shape_node)
-
-		_root.add_child(body)
+		body = _acquire_collision_body(chunk)
 		_collision_nodes[chunk] = body
 
 	var shape_start: int = Time.get_ticks_usec()
@@ -3771,13 +3850,15 @@ func _commit_collision(chunk: Vector2i, mesh: ArrayMesh) -> void:
 
 	var collision_shape: CollisionShape3D = body.get_node("Shape")
 	collision_shape.shape = shape
+	collision_shape.disabled = false
 
 
 func _remove_collision(chunk: Vector2i) -> void:
+	_pending_colliders.erase(chunk)
 	var body: StaticBody3D = _collision_nodes.get(chunk)
 
 	if body != null and is_instance_valid(body):
-		body.queue_free()
+		_release_collision_body(body)
 
 	_collision_nodes.erase(chunk)
 
@@ -3793,7 +3874,11 @@ func get_chunk_root() -> Node3D:
 ## True once this chunk has a committed trimesh collision body. Used by save
 ## loading to keep the player frozen until the ground under them exists.
 func has_chunk_collision(chunk: Vector2i) -> bool:
-	return _collision_nodes.has(chunk)
+	var body: StaticBody3D = _collision_nodes.get(chunk)
+	if body == null or not is_instance_valid(body):
+		return false
+	var cs := body.get_node_or_null("Shape") as CollisionShape3D
+	return cs != null and not cs.disabled and cs.shape != null
 
 
 ## Enables distance LOD. Ordinary maps leave this off; `/lod on` enables it.
@@ -3811,6 +3896,10 @@ func set_lod_enabled(enabled: bool) -> void:
 		_in_flight_lod_jobs.clear()
 		for region_key: Vector3i in _lod_region_nodes.keys():
 			_remove_lod_region_node(region_key)
+		for node: MeshInstance3D in _lod_region_pool:
+			if node != null and is_instance_valid(node):
+				node.queue_free()
+		_lod_region_pool.clear()
 		_dirty_lod_regions.clear()
 		_lod_dirty_release_msec.clear()
 		_lod_dirty_deadline_msec.clear()
@@ -3894,6 +3983,7 @@ func save_chunk_lod_to_cache(chunk: Vector2i) -> bool:
 func get_collision_stats() -> Dictionary:
 	return {
 		"bodies": _collision_nodes.size(),
+		"pending": _pending_colliders.size(),
 		"builds": collision_builds,
 		"build_usec": collision_build_usec,
 	}
@@ -3902,6 +3992,7 @@ func get_collision_stats() -> Dictionary:
 ## Frees every chunk mesh, LOD region mesh, and collision body without stopping the mesher.
 func clear_chunks() -> void:
 	_wait_for_all_jobs()
+	_pending_colliders.clear()
 
 	for chunk: Vector2i in _chunk_nodes.keys():
 		_remove_chunk_node(chunk)
@@ -3917,6 +4008,7 @@ func clear_chunks() -> void:
 	_lod_region_masks.clear()
 	_chunk_mip1.clear()
 	_chunk_mip2.clear()
+	_clear_pools()
 
 
 func get_lod_stats() -> Dictionary:
@@ -3989,9 +4081,126 @@ func _remove_chunk_node(chunk: Vector2i) -> void:
 	var node: MeshInstance3D = _chunk_nodes.get(chunk)
 
 	if node != null and is_instance_valid(node):
-		node.queue_free()
+		_release_chunk_mesh_node(node)
 
 	_chunk_nodes.erase(chunk)
+
+
+func _acquire_chunk_mesh_node(chunk: Vector2i) -> MeshInstance3D:
+	var target_name := "Chunk_%d_%d" % [chunk.x, chunk.y]
+	while not _chunk_mesh_pool.is_empty():
+		var pooled: MeshInstance3D = _chunk_mesh_pool.pop_back()
+		if pooled != null and is_instance_valid(pooled):
+			pooled.name = target_name
+			pooled.visible = true
+			if pooled.mesh is ArrayMesh:
+				(pooled.mesh as ArrayMesh).clear_surfaces()
+			else:
+				pooled.mesh = ArrayMesh.new()
+			return pooled
+	var node := MeshInstance3D.new()
+	node.name = target_name
+	node.mesh = ArrayMesh.new()
+	_root.add_child(node)
+	return node
+
+
+func _release_chunk_mesh_node(node: MeshInstance3D) -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	if _chunk_mesh_pool.size() < MAX_POOL_SIZE and _root != null and is_instance_valid(_root):
+		node.visible = false
+		if node.mesh is ArrayMesh:
+			(node.mesh as ArrayMesh).clear_surfaces()
+		_chunk_mesh_pool.append(node)
+	else:
+		node.queue_free()
+
+
+func _acquire_collision_body(chunk: Vector2i) -> StaticBody3D:
+	var target_name := "ChunkBody_%d_%d" % [chunk.x, chunk.y]
+	while not _collision_body_pool.is_empty():
+		var pooled: StaticBody3D = _collision_body_pool.pop_back()
+		if pooled != null and is_instance_valid(pooled):
+			pooled.name = target_name
+			pooled.collision_layer = _grid.collision_layer
+			pooled.collision_mask = _grid.collision_mask
+			pooled.set_meta("nav_grid", _grid)
+			var cs := pooled.get_node_or_null("Shape") as CollisionShape3D
+			if cs != null:
+				cs.disabled = true
+				cs.shape = null
+			return pooled
+	var body := StaticBody3D.new()
+	body.name = target_name
+	body.collision_layer = _grid.collision_layer
+	body.collision_mask = _grid.collision_mask
+	body.set_meta("nav_grid", _grid)
+	var shape_node := CollisionShape3D.new()
+	shape_node.name = "Shape"
+	shape_node.disabled = true
+	body.add_child(shape_node)
+	_root.add_child(body)
+	return body
+
+
+func _release_collision_body(body: StaticBody3D) -> void:
+	if body == null or not is_instance_valid(body):
+		return
+	var cs := body.get_node_or_null("Shape") as CollisionShape3D
+	if cs != null:
+		cs.disabled = true
+		cs.shape = null
+	if _collision_body_pool.size() < MAX_POOL_SIZE and _root != null and is_instance_valid(_root):
+		_collision_body_pool.append(body)
+	else:
+		body.queue_free()
+
+
+func _acquire_lod_region_node(region_key: Vector3i) -> MeshInstance3D:
+	var target_name := "LodRegion_L%d_%d_%d" % [region_key.x, region_key.y, region_key.z]
+	while not _lod_region_pool.is_empty():
+		var pooled: MeshInstance3D = _lod_region_pool.pop_back()
+		if pooled != null and is_instance_valid(pooled):
+			pooled.name = target_name
+			pooled.visible = true
+			if pooled.mesh is ArrayMesh:
+				(pooled.mesh as ArrayMesh).clear_surfaces()
+			else:
+				pooled.mesh = ArrayMesh.new()
+			return pooled
+	var node := MeshInstance3D.new()
+	node.name = target_name
+	node.mesh = ArrayMesh.new()
+	_root.add_child(node)
+	return node
+
+
+func _release_lod_region_node(node: MeshInstance3D) -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	if _lod_region_pool.size() < MAX_POOL_SIZE and _root != null and is_instance_valid(_root):
+		node.visible = false
+		if node.mesh is ArrayMesh:
+			(node.mesh as ArrayMesh).clear_surfaces()
+		_lod_region_pool.append(node)
+	else:
+		node.queue_free()
+
+
+func _clear_pools() -> void:
+	for node: MeshInstance3D in _chunk_mesh_pool:
+		if node != null and is_instance_valid(node):
+			node.queue_free()
+	_chunk_mesh_pool.clear()
+	for body: StaticBody3D in _collision_body_pool:
+		if body != null and is_instance_valid(body):
+			body.queue_free()
+	_collision_body_pool.clear()
+	for node: MeshInstance3D in _lod_region_pool:
+		if node != null and is_instance_valid(node):
+			node.queue_free()
+	_lod_region_pool.clear()
 
 
 static func _build_tangents_for_normals(normals: PackedVector3Array) -> PackedFloat32Array:
