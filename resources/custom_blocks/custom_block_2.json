@@ -1,0 +1,45 @@
+{
+	"cbm_group": "bars",
+	"cbm_kind": "bar_connect",
+	"directional_kind": -1,
+	"display_name": "bars_nonuniform_grid_colorbase",
+	"faces": {
+		"+x": {
+			"rot": 0,
+			"texture": "res://textures/blocks/bars_nonuniform_grid_colorbase.png"
+		},
+		"+y": {
+			"rot": 0,
+			"texture": "res://textures/blocks/bars_nonuniform_grid_colorbase.png"
+		},
+		"+z": {
+			"rot": 0,
+			"texture": "res://textures/blocks/bars_nonuniform_grid_colorbase.png"
+		},
+		"-x": {
+			"rot": 0,
+			"texture": "res://textures/blocks/bars_nonuniform_grid_colorbase.png"
+		},
+		"-y": {
+			"rot": 0,
+			"texture": "res://textures/blocks/bars_nonuniform_grid_colorbase.png"
+		},
+		"-z": {
+			"rot": 0,
+			"texture": "res://textures/blocks/bars_nonuniform_grid_colorbase.png"
+		}
+	},
+	"is_colorbase": true,
+	"material_id": "metal",
+	"slug": "custom_block_2",
+	"transparent": true,
+	"variant_ids": {
+		"bar_bottom": 10006,
+		"bar_center": 10004,
+		"bar_side": 10007,
+		"bar_top": 10005
+	},
+	"variants": [
+		"bar"
+	]
+}

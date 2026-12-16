@@ -1,0 +1,42 @@
+{
+	"cbm_group": "fence",
+	"cbm_kind": "fence",
+	"directional_kind": 2,
+	"display_name": "metal_support_colorbase",
+	"faces": {
+		"+x": {
+			"rot": 0,
+			"texture": "res://textures/blocks/metal_seamless.png"
+		},
+		"+y": {
+			"rot": 0,
+			"texture": "res://textures/blocks/metal_seamless.png"
+		},
+		"+z": {
+			"rot": 0,
+			"texture": "res://textures/blocks/metal_seamless.png"
+		},
+		"-x": {
+			"rot": 0,
+			"texture": "res://textures/blocks/metal_seamless.png"
+		},
+		"-y": {
+			"rot": 0,
+			"texture": "res://textures/blocks/metal_seamless.png"
+		},
+		"-z": {
+			"rot": 0,
+			"texture": "res://textures/blocks/metal_seamless.png"
+		}
+	},
+	"is_colorbase": true,
+	"material_id": "metal",
+	"slug": "custom_block_4",
+	"transparent": false,
+	"variant_ids": {
+		"block": 10012
+	},
+	"variants": [
+		"block"
+	]
+}

@@ -1,0 +1,18 @@
+{
+	"next_id": 10013,
+	"slot_to_id": {
+		"custom_block_1:bar_bottom": 10002,
+		"custom_block_1:bar_center": 10000,
+		"custom_block_1:bar_side": 10003,
+		"custom_block_1:bar_top": 10001,
+		"custom_block_2:bar_bottom": 10006,
+		"custom_block_2:bar_center": 10004,
+		"custom_block_2:bar_side": 10007,
+		"custom_block_2:bar_top": 10005,
+		"custom_block_3:bar_bottom": 10010,
+		"custom_block_3:bar_center": 10008,
+		"custom_block_3:bar_side": 10011,
+		"custom_block_3:bar_top": 10009,
+		"custom_block_4:block": 10012
+	}
+}

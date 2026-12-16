@@ -50,21 +50,29 @@ const FALLBACK_STABILITY_REACH: int = 4
 ## Longest prefixes first so "stairs_upsidedown_" wins over "stairs_".
 const SHAPE_PREFIXES: Array[String] = [
 	"stairs_upsidedown_",
+	"panel_stairs_",
 	"slab_bottom_",
 	"slab_top_",
 	"slab_side_",
 	"panel_bottom_",
 	"panel_top_",
 	"panel_side_",
+	"bar_center_",
+	"bar_bottom_",
+	"bar_top_",
+	"bar_side_",
 	"stairs_",
 	"slab_",
 	"panel_",
+	"bar_",
 	"stair_",
 	"connect_",
 ]
 
 static var _materials: Array = []
 static var _variants: Dictionary = {}
+static var _version: int = 3
+static var _description: String = ""
 static var _loaded := false
 
 
@@ -89,12 +97,106 @@ static func _ensure_loaded() -> void:
 		return
 
 	var data: Dictionary = parsed
+	_version = int(data.get("version", 3))
+	_description = String(data.get("description", ""))
 	var materials: Variant = data.get("materials", [])
 	if materials is Array:
 		_materials = materials
 	var variants: Variant = data.get("variant_modifiers", {})
 	if variants is Dictionary:
 		_variants = variants
+
+
+static func all_materials() -> Array:
+	_ensure_loaded()
+	return _materials.duplicate(true)
+
+
+static func variant_modifiers() -> Dictionary:
+	_ensure_loaded()
+	return _variants.duplicate(true)
+
+
+static func save_material(definition: Dictionary, path: String = DATA_PATH) -> Error:
+	var mat_id := String(definition.get("id", "")).strip_edges().to_lower()
+	if mat_id.is_empty():
+		return ERR_INVALID_PARAMETER
+
+	var data: Dictionary = _read_raw_json(path)
+	var mats: Array = []
+	var raw_mats: Variant = data.get("materials", [])
+	if raw_mats is Array:
+		mats = (raw_mats as Array).duplicate(true)
+
+	var clean_def := definition.duplicate(true)
+	clean_def["id"] = mat_id
+
+	var replaced := false
+	for i in mats.size():
+		if mats[i] is Dictionary and String((mats[i] as Dictionary).get("id", "")) == mat_id:
+			mats[i] = clean_def
+			replaced = true
+			break
+	if not replaced:
+		mats.append(clean_def)
+
+	mats.sort_custom(func(a: Variant, b: Variant) -> bool:
+		var ida := String((a as Dictionary).get("id", "")) if a is Dictionary else ""
+		var idb := String((b as Dictionary).get("id", "")) if b is Dictionary else ""
+		return ida < idb
+	)
+	data["materials"] = mats
+
+	var err := _write_raw_json(data, path)
+	if err == OK and path == DATA_PATH:
+		reload()
+	return err
+
+
+static func delete_material(mat_id: String, path: String = DATA_PATH) -> Error:
+	var clean_id := mat_id.strip_edges().to_lower()
+	if clean_id.is_empty():
+		return ERR_INVALID_PARAMETER
+
+	var data: Dictionary = _read_raw_json(path)
+	var mats: Array = []
+	var raw_mats: Variant = data.get("materials", [])
+	if raw_mats is Array:
+		for entry: Variant in (raw_mats as Array):
+			if entry is Dictionary and String((entry as Dictionary).get("id", "")) == clean_id:
+				continue
+			mats.append(entry)
+	data["materials"] = mats
+
+	var err := _write_raw_json(data, path)
+	if err == OK and path == DATA_PATH:
+		reload()
+	return err
+
+
+static func _read_raw_json(path: String) -> Dictionary:
+	if FileAccess.file_exists(path):
+		var file := FileAccess.open(path, FileAccess.READ)
+		if file != null:
+			var parsed: Variant = JSON.parse_string(file.get_as_text())
+			file.close()
+			if parsed is Dictionary:
+				return parsed as Dictionary
+	return {
+		"version": _version if _version > 0 else 3,
+		"description": _description,
+		"materials": _materials.duplicate(true),
+		"variant_modifiers": _variants.duplicate(true),
+	}
+
+
+static func _write_raw_json(data: Dictionary, path: String) -> Error:
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		return FileAccess.get_open_error()
+	file.store_string(JSON.stringify(data, "  "))
+	file.close()
+	return OK
 
 
 ## Reloads the JSON. Useful for editor tools and tests.
@@ -111,6 +213,8 @@ static func material_name(item_name: String) -> String:
 	var clean := item_name
 	if clean.begins_with("Auto_"):
 		clean = clean.substr(5)
+	elif clean.begins_with("Custom_"):
+		clean = clean.substr(7)
 	var lower := clean.to_lower()
 
 	# CTM items carry Connect_ before the shape prefix:
@@ -149,6 +253,19 @@ static func material_name(item_name: String) -> String:
 static func material_for(item_name: String) -> Dictionary:
 	_ensure_loaded()
 	var name := material_name(item_name)
+
+	if item_name.begins_with("Custom_"):
+		var tree := Engine.get_main_loop() as SceneTree
+		if tree != null:
+			var reg := tree.root.get_node_or_null("CustomBlockRegistry")
+			if reg != null and reg.has_method("get_definition"):
+				var def: Variant = reg.call("get_definition", name)
+				if def != null:
+					var target_mat_id := String(def.get("material_id"))
+					for material: Variant in _materials:
+						if material is Dictionary and String((material as Dictionary).get("id", "")) == target_mat_id:
+							return material as Dictionary
+
 	var best: Dictionary = {}
 	var best_length := -1
 
@@ -200,9 +317,15 @@ static func variant_of(item_name: String) -> String:
 	var lower := item_name.to_lower()
 	if lower.begins_with("auto_"):
 		lower = lower.substr(5)
+	elif lower.begins_with("custom_"):
+		lower = lower.substr(7)
 	if lower.begins_with("connect_"):
 		lower = lower.substr(8)
 
+	if lower.begins_with("panel_stairs_"):
+		return "panel_stairs"
+	if lower.begins_with("bar_"):
+		return "bar"
 	if lower.begins_with("slab_"):
 		return "slab"
 	if lower.begins_with("panel_"):

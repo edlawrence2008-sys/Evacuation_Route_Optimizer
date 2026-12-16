@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bn7q1eri7xsll"
-path="res://.godot/imported/Unity_Setup.png-2b2bbd1f84a5a0db300aab7eba36229a.ctex"
+uid="uid://cfrapvjkkj4qg"
+path="res://.godot/imported/bars_shoji_lattice_colorbase.png-1213ec0fa916b6c20d2533138fc1f6b3.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://addons/RagbaseV2/Unity_Setup.png"
-dest_files=["res://.godot/imported/Unity_Setup.png-2b2bbd1f84a5a0db300aab7eba36229a.ctex"]
+source_file="res://textures/blocks/bars_shoji_lattice_colorbase.png"
+dest_files=["res://.godot/imported/bars_shoji_lattice_colorbase.png-1213ec0fa916b6c20d2533138fc1f6b3.ctex"]
 
 [params]
 

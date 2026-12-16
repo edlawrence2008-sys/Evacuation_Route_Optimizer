@@ -43,11 +43,16 @@ static func build_store_mesh(
 	var full_opaque_cells: Dictionary = {}
 	var full_cube_cache: Dictionary = {}
 	var ctm_groups: Dictionary = {}
+	var cbm_cells: Array[Vector3i] = []
 	var missing: Array[Vector3i] = []
 
 	for cell: Vector3i in all_cells:
 		var packed: int = store.get_value(cell)
 		var item: int = VoxelSectionStore.unpack_item(packed)
+
+		if item >= 0 and ctm_grid != null and ctm_grid.is_cbm_item(item):
+			cbm_cells.append(cell)
+			continue
 
 		# Full connected-texture blocks use the same per-face CTM atlas path
 		# as the world mesher; the item mesh's authored UVs cannot connect.
@@ -113,6 +118,7 @@ static func build_store_mesh(
 		groups.is_empty()
 		and greedy_groups.is_empty()
 		and ctm_groups.is_empty()
+		and cbm_cells.is_empty()
 		and missing.is_empty()
 	):
 		return null
@@ -191,6 +197,18 @@ static func build_store_mesh(
 			material if material != null else fallback
 		)
 
+	if not cbm_cells.is_empty() and ctm_grid != null:
+		_append_cbm_cells(
+			result,
+			store,
+			mesh_library,
+			ctm_grid,
+			block_size,
+			orientation_provider,
+			full_opaque_cells,
+			cbm_cells
+		)
+
 	if not missing.is_empty():
 		var box := BoxMesh.new()
 		box.size = block_size * 0.92
@@ -232,7 +250,123 @@ static func is_full_block_item(
 		"slab" in lower
 		or "stair" in lower
 		or "panel" in lower
+		or "_bar_" in lower
+		or lower.begins_with("bar_")
 	)
+
+
+static func _append_cbm_cells(
+	result: ArrayMesh,
+	store: VoxelSectionStore,
+	mesh_library: MeshLibrary,
+	grid: NavGridMap,
+	block_size: Vector3,
+	orientation_provider: Callable,
+	full_opaque_cells: Dictionary,
+	cbm_cells: Array[Vector3i]
+) -> void:
+	var surface_builders: Dictionary = {}
+	var surface_mats: Dictionary = {}
+
+	for cell: Vector3i in cbm_cells:
+		var packed: int = store.get_value(cell)
+		var item: int = VoxelSectionStore.unpack_item(packed)
+		var orientation: int = VoxelSectionStore.unpack_orientation(packed)
+		var spec: Dictionary = grid.get_cbm_spec(item)
+		var parts_map: Variant = spec.get("parts", {})
+		if spec.is_empty() or not (parts_map is Dictionary):
+			continue
+
+		var kind := String(spec.get("kind", "none"))
+		var selected_meshes: Array[Dictionary] = []
+
+		match kind:
+			"fence", "wall", "bar_connect":
+				var px := _store_cbm_connects(store, mesh_library, grid, full_opaque_cells, cell + Vector3i(1, 0, 0), spec)
+				var nx := _store_cbm_connects(store, mesh_library, grid, full_opaque_cells, cell + Vector3i(-1, 0, 0), spec)
+				var pz := _store_cbm_connects(store, mesh_library, grid, full_opaque_cells, cell + Vector3i(0, 0, 1), spec)
+				var nz := _store_cbm_connects(store, mesh_library, grid, full_opaque_cells, cell + Vector3i(0, 0, -1), spec)
+				var mask := (1 if px else 0) | (2 if nx else 0) | (4 if pz else 0) | (8 if nz else 0)
+
+				if kind == "fence":
+					var p := (parts_map as Dictionary).get("post") as Mesh
+					if p != null:
+						selected_meshes.append({"mesh": p, "basis": Basis.IDENTITY})
+				elif kind == "wall":
+					var has_above := store.get_value(cell + Vector3i(0, 1, 0)) >= 0
+					var is_straight := (mask == 3 or mask == 12)
+					var post_key := "post_low" if (is_straight and not has_above) else "post_tall"
+					var p := (parts_map as Dictionary).get(post_key) as Mesh
+					if p != null:
+						selected_meshes.append({"mesh": p, "basis": Basis.IDENTITY})
+				elif kind == "bar_connect":
+					if mask != 3 and mask != 12:
+						var p := (parts_map as Dictionary).get("post") as Mesh
+						if p != null:
+							selected_meshes.append({"mesh": p, "basis": Basis.IDENTITY})
+
+				if px and (parts_map as Dictionary).has("arm_+x"):
+					selected_meshes.append({"mesh": (parts_map as Dictionary)["arm_+x"], "basis": Basis.IDENTITY})
+				if nx and (parts_map as Dictionary).has("arm_-x"):
+					selected_meshes.append({"mesh": (parts_map as Dictionary)["arm_-x"], "basis": Basis.IDENTITY})
+				if pz and (parts_map as Dictionary).has("arm_+z"):
+					selected_meshes.append({"mesh": (parts_map as Dictionary)["arm_+z"], "basis": Basis.IDENTITY})
+				if nz and (parts_map as Dictionary).has("arm_-z"):
+					selected_meshes.append({"mesh": (parts_map as Dictionary)["arm_-z"], "basis": Basis.IDENTITY})
+
+			"stairs_connect":
+				var basis := _basis_for(orientation, orientation_provider)
+				var p := (parts_map as Dictionary).get("straight") as Mesh
+				if p != null:
+					selected_meshes.append({"mesh": p, "basis": basis})
+
+		var cell_pos := Vector3(cell) * block_size
+		for entry: Dictionary in selected_meshes:
+			var pmesh := entry["mesh"] as Mesh
+			var pbasis: Basis = entry["basis"]
+			if pmesh == null:
+				continue
+			for s_idx in pmesh.get_surface_count():
+				var mat: Material = pmesh.surface_get_material(s_idx)
+				var mat_key := str(mat.get_instance_id()) if mat != null else "null"
+				if not surface_builders.has(mat_key):
+					var st := SurfaceTool.new()
+					st.begin(Mesh.PRIMITIVE_TRIANGLES)
+					surface_builders[mat_key] = st
+					surface_mats[mat_key] = mat
+				var builder: SurfaceTool = surface_builders[mat_key]
+				builder.append_from(pmesh, s_idx, Transform3D(pbasis, cell_pos))
+
+	for mat_key: Variant in surface_builders:
+		var builder: SurfaceTool = surface_builders[mat_key]
+		builder.commit(result)
+		var mat: Material = surface_mats[mat_key]
+		if mat != null:
+			result.surface_set_material(result.get_surface_count() - 1, mat)
+
+
+static func _store_cbm_connects(
+	store: VoxelSectionStore,
+	mesh_library: MeshLibrary,
+	grid: NavGridMap,
+	full_opaque_cells: Dictionary,
+	nb_cell: Vector3i,
+	self_spec: Dictionary
+) -> bool:
+	if full_opaque_cells.has(nb_cell):
+		return true
+	var packed := store.get_value(nb_cell)
+	if packed < 0:
+		return false
+	var nb_item := VoxelSectionStore.unpack_item(packed)
+	if grid.is_cbm_item(nb_item):
+		var nb_spec := grid.get_cbm_spec(nb_item)
+		var g1 := String(self_spec.get("group", ""))
+		var g2 := String(nb_spec.get("group", ""))
+		if not g1.is_empty() and g1 == g2:
+			return true
+		return String(self_spec.get("kind", "")) == String(nb_spec.get("kind", ""))
+	return is_full_block_item(mesh_library, nb_item)
 
 
 static func is_greedy_cube_item(

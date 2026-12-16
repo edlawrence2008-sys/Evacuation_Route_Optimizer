@@ -2805,13 +2805,20 @@ func _show_area_preview(
 	ghost_material.albedo_color = _preview_color(destroying, no_op)
 	ghost_area.visible = true
 
+static func _strip_item_namespace(item_name: String) -> String:
+	if item_name.begins_with("Auto_Connect_"):
+		return item_name.substr(13)
+	if item_name.begins_with("Auto_"):
+		return item_name.substr(5)
+	if item_name.begins_with("Custom_"):
+		return item_name.substr(7)
+	return item_name
+
+
 ## Returns the material suffix for any slab variant, or "" for other items.
 func _slab_material(item_name: String) -> String:
-	var clean := item_name.trim_prefix("Auto_")
+	var clean := _strip_item_namespace(item_name)
 	var lower := clean.to_lower()
-	if lower.begins_with("connect_"):
-		clean = clean.substr(8)
-		lower = clean.to_lower()
 
 	for prefix in ["slab_top_", "slab_bottom_", "slab_side_", "slab_"]:
 		if lower.begins_with(prefix):
@@ -2822,11 +2829,8 @@ func _slab_material(item_name: String) -> String:
 
 ## Returns the material suffix for any panel variant, or "" for other items.
 func _panel_material(item_name: String) -> String:
-	var clean := item_name.trim_prefix("Auto_")
+	var clean := _strip_item_namespace(item_name)
 	var lower := clean.to_lower()
-	if lower.begins_with("connect_"):
-		clean = clean.substr(8)
-		lower = clean.to_lower()
 
 	for prefix in ["panel_top_", "panel_bottom_", "panel_side_", "panel_"]:
 		if lower.begins_with(prefix):
@@ -2835,13 +2839,33 @@ func _panel_material(item_name: String) -> String:
 	return ""
 
 
+## Returns the material suffix for any panel_stairs variant, or "" for other items.
+func _panel_stair_material(item_name: String) -> String:
+	var clean := _strip_item_namespace(item_name)
+	var lower := clean.to_lower()
+
+	if lower.begins_with("panel_stairs_"):
+		return clean.substr(13)
+
+	return ""
+
+
+## Returns the material suffix for any bar variant, or "" for other items.
+func _bar_material(item_name: String) -> String:
+	var clean := _strip_item_namespace(item_name)
+	var lower := clean.to_lower()
+
+	for prefix in ["bar_center_", "bar_top_", "bar_bottom_", "bar_side_", "bar_"]:
+		if lower.begins_with(prefix):
+			return clean.substr(prefix.length())
+
+	return ""
+
+
 ## Returns the material suffix for any stair variant, or "" for other items.
 func _stair_material(item_name: String) -> String:
-	var clean := item_name.trim_prefix("Auto_")
+	var clean := _strip_item_namespace(item_name)
 	var lower := clean.to_lower()
-	if lower.begins_with("connect_"):
-		clean = clean.substr(8)
-		lower = clean.to_lower()
 
 	if lower.begins_with("stairs_upsidedown_"):
 		return clean.substr(18)
@@ -2875,13 +2899,26 @@ func _resolve_placement(
 		grid_map.mesh_library.get_item_name(selected_item)
 	)
 	var ctm := item_name.begins_with("Auto_Connect_")
+	var is_custom := item_name.begins_with("Custom_")
+	var item_prefix := "Custom_" if is_custom else ("Auto_Connect_" if ctm else "Auto_")
+
+	if grid_map.is_cbm_item(selected_item):
+		var cbm_kind := String(grid_map.get_cbm_spec(selected_item).get("kind", "none"))
+		if cbm_kind in ["fence", "wall"]:
+			resolved["orientation"] = 0
+			return resolved
+
 	var slab_material := _slab_material(item_name)
 	var panel_material := _panel_material(item_name)
+	var panel_stair_material := _panel_stair_material(item_name)
+	var bar_material := _bar_material(item_name)
 	var stair_material := _stair_material(item_name)
 
 	if (
 		slab_material.is_empty()
 		and panel_material.is_empty()
+		and panel_stair_material.is_empty()
+		and bar_material.is_empty()
 		and stair_material.is_empty()
 	):
 		return resolved
@@ -2895,6 +2932,18 @@ func _resolve_placement(
 	var axis: Vector3 = face_info["axis"]
 	var zone: int = int(face_info["zone"])
 
+	if not panel_stair_material.is_empty():
+		var pstair_item := _find_library_item(item_prefix + "Panel_Stairs_" + panel_stair_material)
+		if pstair_item != -1:
+			resolved["item"] = pstair_item
+			var face_orientation := _stair_orientation_from_face(face_info)
+			resolved["orientation"] = (
+				face_orientation
+				if face_orientation != -1
+				else _placement_orientation(pstair_item, cells)
+			)
+		return resolved
+
 	if not stair_material.is_empty():
 		# One inventory stair entry serves every quadrant. The stair's taller
 		# back half is placed on the clicked quadrant, exactly like the
@@ -2902,8 +2951,7 @@ func _resolve_placement(
 		# left/right quadrants give a sideways stair, and wall top/bottom
 		# quadrants roll it so the back is up/down.
 		var stair_item := _find_library_item(
-			("Auto_Connect_Stairs_" if ctm else "Auto_Stairs_")
-			+ stair_material
+			item_prefix + "Stairs_" + stair_material
 		)
 		if stair_item != -1:
 			resolved["item"] = stair_item
@@ -2917,6 +2965,72 @@ func _resolve_placement(
 
 	var tangent_u: Vector3 = face_info["tangent_u"]
 	var tangent_v: Vector3 = face_info["tangent_v"]
+
+	if not bar_material.is_empty():
+		if zone == FACE_ZONE_CENTER:
+			var center_item := _find_library_item(item_prefix + "Bar_Center_" + bar_material)
+			if center_item != -1:
+				resolved["item"] = center_item
+				var is_bar_cbm := (
+					grid_map.is_cbm_item(center_item)
+					and String(grid_map.get_cbm_spec(center_item).get("kind", "")) == "bar_connect"
+				)
+				if is_bar_cbm:
+					resolved["orientation"] = 0
+				elif absf(axis.y) <= 0.5:
+					var wall_dir := Vector3i(roundi(axis.x), 0, roundi(axis.z))
+					if _manual_rotation != 0:
+						wall_dir = _rotate_cardinal(wall_dir, _manual_rotation)
+					resolved["orientation"] = grid_map.get_stair_orientation(wall_dir, Vector3.BACK)
+				else:
+					resolved["orientation"] = _placement_orientation(center_item, cells)
+			return resolved
+
+		var bar_variant := ""
+		var bar_side_dir := Vector3.ZERO
+		if absf(axis.y) > 0.5:
+			bar_variant = "Side"
+			match zone:
+				FACE_ZONE_RIGHT:
+					bar_side_dir = tangent_u
+				FACE_ZONE_LEFT:
+					bar_side_dir = -tangent_u
+				FACE_ZONE_TOP:
+					bar_side_dir = tangent_v
+				FACE_ZONE_BOTTOM:
+					bar_side_dir = -tangent_v
+		else:
+			match zone:
+				FACE_ZONE_TOP:
+					bar_variant = "Top"
+				FACE_ZONE_BOTTOM:
+					bar_variant = "Bottom"
+				FACE_ZONE_LEFT:
+					bar_variant = "Side"
+					bar_side_dir = -tangent_u
+				FACE_ZONE_RIGHT:
+					bar_variant = "Side"
+					bar_side_dir = tangent_u
+
+		var bar_item := -1
+		var bar_ori := 0
+		if bar_variant == "Side":
+			bar_side_dir.y = 0.0
+			if bar_side_dir.length_squared() >= 0.0001:
+				bar_side_dir = bar_side_dir.normalized()
+				bar_item = _find_library_item(item_prefix + "Bar_Side_" + bar_material)
+				bar_ori = grid_map.get_stair_orientation(
+					Vector3i(roundi(bar_side_dir.x), 0, roundi(bar_side_dir.z)),
+					Vector3.RIGHT
+				)
+		elif not bar_variant.is_empty():
+			bar_item = _find_library_item(item_prefix + "Bar_" + bar_variant + "_" + bar_material)
+
+		if bar_item != -1:
+			resolved["item"] = bar_item
+			resolved["orientation"] = bar_ori
+		return resolved
+
 	var plate_shape := "Panel" if not panel_material.is_empty() else "Slab"
 	var plate_material := panel_material if not panel_material.is_empty() else slab_material
 	var variant := ""
@@ -2968,8 +3082,7 @@ func _resolve_placement(
 
 		side_direction = side_direction.normalized()
 		variant_item = _find_library_item(
-			("Auto_Connect_" if ctm else "Auto_")
-			+ plate_shape + "_Side_" + plate_material
+			item_prefix + plate_shape + "_Side_" + plate_material
 		)
 		orientation = grid_map.get_stair_orientation(
 			Vector3i(
@@ -2981,8 +3094,7 @@ func _resolve_placement(
 		)
 	else:
 		variant_item = _find_library_item(
-			("Auto_Connect_" if ctm else "Auto_")
-			+ plate_shape + "_" + variant + "_" + plate_material
+			item_prefix + plate_shape + "_" + variant + "_" + plate_material
 		)
 
 	if variant_item == -1:
@@ -3071,6 +3183,37 @@ func _placement_orientation(item: int, cells: Array[Vector3i]) -> int:
 				direction,
 				stair_front_axis
 			)
+
+		var dir_kind: int = grid_map.get_directional_kind(item)
+		if dir_kind == NavGridMap.DirectionalKind.CARDINAL:
+			return grid_map.get_stair_orientation(direction, Vector3.BACK)
+		elif dir_kind == NavGridMap.DirectionalKind.FACING:
+			var face_axis: Vector3 = _last_face_info.get("axis", Vector3(direction))
+			if absf(face_axis.y) > 0.5:
+				var up_dir := Vector3.UP if face_axis.y > 0.0 else Vector3.DOWN
+				var fwd := Vector3(direction).normalized()
+				var right := up_dir.cross(fwd)
+				if right.length_squared() < 0.0001:
+					right = Vector3.RIGHT
+				right = right.normalized()
+				var b := Basis(right, fwd, up_dir)
+				if _manual_rotation != 0:
+					b = Basis(up_dir, -PI * 0.5 * float(_manual_rotation)) * b
+				return grid_map.get_orthogonal_index_from_basis(b)
+			var h_dir := Vector3i(roundi(face_axis.x), 0, roundi(face_axis.z))
+			if _manual_rotation != 0:
+				h_dir = _rotate_cardinal(h_dir, _manual_rotation)
+			return grid_map.get_stair_orientation(h_dir, Vector3.BACK)
+		elif dir_kind == NavGridMap.DirectionalKind.PILLAR:
+			var face_axis: Vector3 = _last_face_info.get("axis", Vector3.UP)
+			if absf(face_axis.x) > 0.5:
+				return grid_map.get_orthogonal_index_from_basis(Basis(Vector3.UP, Vector3.RIGHT, Vector3.BACK))
+			if absf(face_axis.z) > 0.5:
+				return grid_map.get_orthogonal_index_from_basis(Basis(Vector3.RIGHT, Vector3.BACK, Vector3.DOWN))
+			return 0
+
+		if "bar_center_" in raw_name.to_lower():
+			return grid_map.get_stair_orientation(direction, Vector3.BACK)
 
 	return 0
 
@@ -4442,6 +4585,7 @@ func _ensure_sublevel_area_preview(
 
 	_sublevel_area_preview = MultiMeshInstance3D.new()
 	_sublevel_area_preview.name = "SubLevelAreaPreview"
+	_sublevel_area_preview.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	_sublevel_area_preview.cast_shadow = (
 		GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	)

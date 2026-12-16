@@ -199,6 +199,8 @@ enum DirectionalKind {
 }
 
 var _directional_kinds: Dictionary = {} # item id -> DirectionalKind
+## Connected-block-model (CBM) specs keyed by item id.
+var _cbm_specs: Dictionary = {}
 ## Connected-texture item id -> runtime atlas material. Shared by the full
 ## block and its slab/stair variants so they sample one atlas.
 var _ctm_materials: Dictionary = {}
@@ -454,6 +456,10 @@ func _ready() -> void:
 	# cell grid can be dropped. Without the mesher (disabled, or no MeshLibrary
 	# to build from), GridMap stays authoritative for collision.
 	_grid_mirror_enabled = not enable_greedy_meshing or mesh_library == null
+
+	var custom_registry := get_node_or_null("/root/CustomBlockRegistry")
+	if custom_registry != null and custom_registry.has_method("inject_into_grid"):
+		custom_registry.call("inject_into_grid", self)
 
 	initialize_navigation()
 	_build_ctm_items()
@@ -778,6 +784,10 @@ func reset_world() -> void:
 
 	if _grid_mirror_enabled:
 		clear()
+
+	var custom_registry := get_node_or_null("/root/CustomBlockRegistry")
+	if custom_registry != null and custom_registry.has_method("inject_into_grid"):
+		custom_registry.call("inject_into_grid", self)
 
 	initialize_navigation()
 
@@ -2552,6 +2562,22 @@ func set_directional_kind(item: int, kind: DirectionalKind) -> void:
 
 func get_directional_kind(item: int) -> int:
 	return int(_directional_kinds.get(item, -1))
+
+
+func set_cbm_spec(item: int, spec: Dictionary) -> void:
+	_cbm_specs[item] = spec
+
+
+func get_cbm_spec(item: int) -> Dictionary:
+	return _cbm_specs.get(item, {}) as Dictionary
+
+
+func is_cbm_item(item: int) -> bool:
+	return _cbm_specs.has(item)
+
+
+func clear_cbm_specs() -> void:
+	_cbm_specs.clear()
 
 
 ## Scans the MeshLibrary for connected-texture items and builds their runtime

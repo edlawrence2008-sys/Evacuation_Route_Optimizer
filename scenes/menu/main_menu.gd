@@ -6,6 +6,7 @@ extends Node3D
 
 const MENU_LAYER: int = 1 << 9
 const CREDITS_SCENE := "res://scenes/menu/credits.tscn"
+const BLOCK_EDITOR_SCENE := "res://scenes/menu/block_editor.tscn"
 
 const PIXEL_FONT: Font = preload("res://font/dogica.ttf")
 
@@ -494,6 +495,8 @@ func _click_at(screen_position: Vector2) -> void:
 			_open_saves()
 		"extras":
 			_show_view("extras")
+		"block_editor":
+			_open_block_editor()
 		"credits":
 			_open_credits()
 		"settings":
@@ -711,6 +714,14 @@ func _open_credits() -> void:
 
 	if error != OK:
 		_hint.text = "COULD NOT LOAD CREDITS"
+
+
+func _open_block_editor() -> void:
+	_play_ui(UI_SOUND_TRANSITION, -9.0)
+	var error := get_tree().change_scene_to_file(BLOCK_EDITOR_SCENE)
+
+	if error != OK:
+		_hint.text = "COULD NOT LOAD BLOCK EDITOR"
 
 
 func _quit_game() -> void:

@@ -878,10 +878,10 @@ func sky_time_name() -> String:
 
 
 func set_sun_azimuth(degrees: float) -> void:
-	var snapped: float = snappedf(clampf(degrees, -180.0, 180.0), 5.0)
-	if is_equal_approx(snapped, sky_sun_azimuth):
+	var snapped_deg: float = snappedf(clampf(degrees, -180.0, 180.0), 5.0)
+	if is_equal_approx(snapped_deg, sky_sun_azimuth):
 		return
-	sky_sun_azimuth = snapped
+	sky_sun_azimuth = snapped_deg
 	_commit()
 
 

@@ -1,0 +1,45 @@
+{
+	"cbm_group": "bars",
+	"cbm_kind": "bar_connect",
+	"directional_kind": -1,
+	"display_name": "bars_stair_balustrade_thintall_colorbase",
+	"faces": {
+		"+x": {
+			"rot": 0,
+			"texture": "res://textures/blocks/bars_stair_balustrade_thintall_colorbase.png"
+		},
+		"+y": {
+			"rot": 0,
+			"texture": "res://textures/blocks/bars_stair_balustrade_thintall_colorbase.png"
+		},
+		"+z": {
+			"rot": 0,
+			"texture": "res://textures/blocks/bars_stair_balustrade_thintall_colorbase.png"
+		},
+		"-x": {
+			"rot": 0,
+			"texture": "res://textures/blocks/bars_stair_balustrade_thintall_colorbase.png"
+		},
+		"-y": {
+			"rot": 0,
+			"texture": "res://textures/blocks/bars_stair_balustrade_thintall_colorbase.png"
+		},
+		"-z": {
+			"rot": 0,
+			"texture": "res://textures/blocks/bars_stair_balustrade_thintall_colorbase.png"
+		}
+	},
+	"is_colorbase": true,
+	"material_id": "metal",
+	"slug": "custom_block_3",
+	"transparent": true,
+	"variant_ids": {
+		"bar_bottom": 10010,
+		"bar_center": 10008,
+		"bar_side": 10011,
+		"bar_top": 10009
+	},
+	"variants": [
+		"bar"
+	]
+}

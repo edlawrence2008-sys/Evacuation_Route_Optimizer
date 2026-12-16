@@ -173,27 +173,37 @@ selected_color = Color(0.55, 0.42, 0.06, 0.35)
 
 [node name="ExtrasPanel" type="Node3D" parent="Panel" unique_id=492531899]
 
+[node name="BlockEditor" parent="Panel/ExtrasPanel" unique_id=1884124353 instance=ExtResource("2_btn")]
+transform = Transform3D(1, 0, 0, 0, 1.5, 0, 0, 0, 1, -0.68, 0.35, 0.035)
+action = &"block_editor"
+caption = "BLOCK EDITOR"
+label_font = ExtResource("6_pixel")
+label_size = 64
+label_pixel = 0.0024
+dim_unselected = true
+base_color = Color(0.14, 0.11, 0.06, 0)
+hover_color = Color(0.35, 0.26, 0.04, 0.28)
+selected_color = Color(0.55, 0.42, 0.06, 0.35)
+
 [node name="Credits" parent="Panel/ExtrasPanel" unique_id=1884124352 instance=ExtResource("2_btn")]
-transform = Transform3D(1, 0, 0, 0, 1.5, 0, 0, 0, 1, 0.68, 0.34, 0.035)
+transform = Transform3D(1, 0, 0, 0, 1.5, 0, 0, 0, 1, 0.68, 0.35, 0.035)
 action = &"credits"
 caption = "CREDITS"
 label_font = ExtResource("6_pixel")
-label_size = 72
+label_size = 64
 label_pixel = 0.0024
-label_left = true
 dim_unselected = true
 base_color = Color(0.14, 0.11, 0.06, 0)
 hover_color = Color(0.35, 0.26, 0.04, 0.28)
 selected_color = Color(0.55, 0.42, 0.06, 0.35)
 
 [node name="Back" parent="Panel/ExtrasPanel" unique_id=1119715087 instance=ExtResource("2_btn")]
-transform = Transform3D(1, 0, 0, 0, 1.5, 0, 0, 0, 1, 0.68, -0.22, 0.035)
+transform = Transform3D(1, 0, 0, 0, 1.5, 0, 0, 0, 1, 0, -0.02, 0.035)
 action = &"back_main"
 caption = "BACK"
 label_font = ExtResource("6_pixel")
-label_size = 72
+label_size = 64
 label_pixel = 0.0024
-label_left = true
 dim_unselected = true
 base_color = Color(0.14, 0.11, 0.06, 0)
 hover_color = Color(0.35, 0.26, 0.04, 0.28)

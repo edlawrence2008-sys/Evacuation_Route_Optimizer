@@ -667,7 +667,12 @@ func _refresh_filters() -> void:
 ## stair group per material.
 func _get_item_tags(item_name: String) -> Array[String]:
 	var tags: Array[String] = []
-	var clean = item_name.trim_prefix("Auto_")
+	var clean := item_name
+	if clean.begins_with("Auto_"):
+		clean = clean.substr(5)
+	elif clean.begins_with("Custom_"):
+		clean = clean.substr(7)
+		tags.append("Custom")
 	clean = clean.replace(" ", "_")
 	var lower = clean.to_lower()
 
@@ -675,7 +680,25 @@ func _get_item_tags(item_name: String) -> Array[String]:
 	if lower.begins_with("connect_"):
 		clean = clean.substr(8)
 		lower = clean.to_lower()
-	if lower.begins_with("slab_top_"):
+	if lower.begins_with("panel_stairs_"):
+		tags.append("Panel Stairs")
+		clean = clean.substr(13)
+	elif lower.begins_with("bar_center_"):
+		tags.append("Bar")
+		clean = clean.substr(11)
+	elif lower.begins_with("bar_top_"):
+		tags.append("Bar")
+		clean = clean.substr(8)
+	elif lower.begins_with("bar_bottom_"):
+		tags.append("Bar")
+		clean = clean.substr(11)
+	elif lower.begins_with("bar_side_"):
+		tags.append("Bar")
+		clean = clean.substr(9)
+	elif lower.begins_with("bar_"):
+		tags.append("Bar")
+		clean = clean.substr(4)
+	elif lower.begins_with("slab_top_"):
 		tags.append("Slab")
 		clean = clean.substr(9)
 	elif lower.begins_with("slab_bottom_"):
@@ -746,6 +769,14 @@ func _is_hidden_block_variant(item_name: String) -> bool:
 		or lower.begins_with("auto_panel_bottom_")
 		or lower.begins_with("auto_panel_side_")
 		or lower.begins_with("auto_stairs_upsidedown_")
+		or lower.begins_with("custom_slab_bottom_")
+		or lower.begins_with("custom_slab_side_")
+		or lower.begins_with("custom_panel_bottom_")
+		or lower.begins_with("custom_panel_side_")
+		or lower.begins_with("custom_bar_top_")
+		or lower.begins_with("custom_bar_bottom_")
+		or lower.begins_with("custom_bar_side_")
+		or lower.begins_with("custom_stairs_upsidedown_")
 	)
 
 func _on_filter_toggled(tag: String, toggled: bool) -> void:
@@ -856,9 +887,10 @@ func _add_block_button(
 	)
 	btn.item_hovered.connect(_on_block_hovered)
 	btn.item_unhovered.connect(_on_item_unhovered)
+	var has_chooser := variants.size() > 1 or color_index >= 0
 	if btn.has_method("set_variants"):
-		btn.set_variants(group_id, variants.size() > 1)
-	if variants.size() > 1:
+		btn.set_variants(group_id, has_chooser)
+	if has_chooser:
 		btn.variants_requested.connect(_on_block_variants_requested)
 
 
@@ -981,9 +1013,11 @@ func _collect_block_groups() -> Dictionary:
 		var tags: Array[String] = _get_item_tags(item_name)
 		var material_name: String = BlockMaterialsDB.material_label(item_name)
 		if material_name.is_empty():
-			material_name = (
-				tags[tags.size() - 1] if not tags.is_empty() else "Other"
-			)
+			for t: String in tags:
+				if t != "Custom":
+					material_name = t
+			if material_name.is_empty():
+				material_name = "Other"
 		var group_id: String = BlockMaterialsDB.block_group_id(item_name)
 		if group_id.is_empty():
 			group_id = item_name
@@ -1235,7 +1269,8 @@ func _show_block_variants(
 	preserve_position: bool = false
 ) -> void:
 	var variants := _visible_variants_for_group(group_id)
-	if variants.size() <= 1:
+	var has_colors := not _group_color_indices(group_id).is_empty()
+	if variants.is_empty() or (variants.size() <= 1 and not has_colors):
 		return
 	_hide_palettes_panel(false)
 	_ensure_variants_panel()
@@ -2666,7 +2701,11 @@ func _palette_item_data(palette_id: String) -> Dictionary:
 
 
 func _format_item_title(item_name: String) -> String:
-	var clean := item_name.trim_prefix("Auto_")
+	var clean := item_name
+	if clean.begins_with("Auto_"):
+		clean = clean.substr(5)
+	elif clean.begins_with("Custom_"):
+		clean = clean.substr(7)
 	var lower := clean.to_lower()
 	var material_name := clean
 	var shape := ""
@@ -2675,6 +2714,24 @@ func _format_item_title(item_name: String) -> String:
 		return "Water " + clean.substr(6).capitalize()
 	if lower.begins_with("connect_"):
 		material_name = clean.substr(8)
+	elif lower.begins_with("panel_stairs_"):
+		material_name = clean.substr(13)
+		shape = "Panel Stairs"
+	elif lower.begins_with("bar_center_"):
+		material_name = clean.substr(11)
+		shape = "Bar"
+	elif lower.begins_with("bar_top_"):
+		material_name = clean.substr(8)
+		shape = "Bar"
+	elif lower.begins_with("bar_bottom_"):
+		material_name = clean.substr(11)
+		shape = "Bar"
+	elif lower.begins_with("bar_side_"):
+		material_name = clean.substr(9)
+		shape = "Bar"
+	elif lower.begins_with("bar_"):
+		material_name = clean.substr(4)
+		shape = "Bar"
 	elif lower.begins_with("slab_top_"):
 		material_name = clean.substr(9)
 		shape = "Slab"
@@ -2709,7 +2766,15 @@ func _format_item_title(item_name: String) -> String:
 		material_name = clean.substr(6)
 		shape = "Stairs"
 
+	if material_name.to_lower().ends_with("_colorbase"):
+		material_name = material_name.substr(0, material_name.length() - 10)
 	var pretty := material_name.replace("_", " ").capitalize()
+	if item_name.begins_with("Custom_"):
+		var reg := get_node_or_null("/root/CustomBlockRegistry")
+		if reg != null and reg.has_method("get_definition"):
+			var def: Variant = reg.call("get_definition", material_name)
+			if def != null:
+				pretty = String(def.get("display_name"))
 	if shape.is_empty():
 		return pretty
 	return "%s %s" % [pretty, shape]

@@ -98,6 +98,7 @@ var _item_info: Dictionary = {}
 var _item_opaque_cube_flags: PackedByteArray = PackedByteArray()
 var _item_part_cache: Dictionary = {}
 var _oriented_part_cache: Dictionary = {}
+var _cbm_part_cache: Dictionary = {}
 var _box_bounds_cache: Dictionary = {}
 ## AO-enabled duplicates of item-mesh materials, keyed by source material id.
 var _item_ao_material_cache: Dictionary = {}
@@ -211,6 +212,9 @@ class ChunkBuildJob:
 	var box_bounds: Dictionary = {}
 	var ctm_materials: Dictionary = {}
 	var ctm_bases: Dictionary = {}
+	var cbm_specs: Dictionary = {}
+	var cbm_parts: Dictionary = {}
+	var orientation_bases: Dictionary = {}
 	var ao_materials: Dictionary = {}
 	var debug_material: StandardMaterial3D = null
 	var surfaces: Dictionary = {}
@@ -754,6 +758,7 @@ func _build_item_info() -> void:
 	_item_info.clear()
 	_item_part_cache.clear()
 	_oriented_part_cache.clear()
+	_cbm_part_cache.clear()
 	_box_bounds_cache.clear()
 	_item_ao_material_cache.clear()
 
@@ -770,6 +775,7 @@ func _build_item_info() -> void:
 			"mesh_transform": Transform3D.IDENTITY,
 			"opaque": false,
 			"ctm": false,
+			"cbm": false,
 			"material": null,
 			"ao_material": null,
 		}
@@ -799,27 +805,6 @@ func _build_item_info() -> void:
 				and mesh.get_surface_count() == 1
 				and _grid.get_directional_kind(id) == -1
 			)
-			if (
-				not info["cube"]
-				and not size_matches
-				and covers_all
-				and mesh.get_surface_count() == 1
-				and _fits_subcube(bounds, expected_size, tolerance)
-			):
-				info["box"] = true
-				info["box_bounds"] = bounds
-
-			var material: Material = mesh.surface_get_material(0)
-			var ao_mat: Material = material
-
-			if material is BaseMaterial3D:
-				ao_mat = _item_ao_material(material as BaseMaterial3D)
-				if baked_ao_enabled and info["cube"]:
-					material = ao_mat
-
-			info["material"] = material
-			info["ao_material"] = ao_mat
-
 			var opaque: bool = true
 
 			for surface_index in mesh.get_surface_count():
@@ -837,6 +822,29 @@ func _build_item_info() -> void:
 
 			info["opaque"] = opaque
 
+			if (
+				not info["cube"]
+				and not size_matches
+				and covers_all
+				and opaque
+				and mesh.get_surface_count() == 1
+				and _grid.get_directional_kind(id) == -1
+				and _fits_subcube(bounds, expected_size, tolerance)
+			):
+				info["box"] = true
+				info["box_bounds"] = bounds
+
+			var material: Material = mesh.surface_get_material(0)
+			var ao_mat: Material = material
+
+			if material is BaseMaterial3D:
+				ao_mat = _item_ao_material(material as BaseMaterial3D)
+				if baked_ao_enabled and info["cube"]:
+					material = ao_mat
+
+			info["material"] = material
+			info["ao_material"] = ao_mat
+
 		# Connected-texture items each face separately so they can pick the
 		# atlas tile for their neighbour mask. Full blocks stay in the cube
 		# branch; slabs/stairs keep `cube = false` and are emitted as item
@@ -847,6 +855,21 @@ func _build_item_info() -> void:
 			info["opaque"] = false
 			info["material"] = _grid.get_ctm_material(id)
 			info["ao_material"] = info["material"]
+
+		if _grid.is_cbm_item(id):
+			info["cbm"] = true
+			info["cube"] = false
+			info["box"] = false
+			info["opaque"] = false
+			var spec := _grid.get_cbm_spec(id)
+			var raw_parts: Variant = spec.get("parts", {})
+			var cached_parts: Dictionary = {}
+			if raw_parts is Dictionary:
+				for part_name: Variant in (raw_parts as Dictionary):
+					var pmesh := (raw_parts as Dictionary)[part_name] as Mesh
+					if pmesh != null:
+						cached_parts[String(part_name)] = _extract_mesh_surface_parts(pmesh)
+			_cbm_part_cache[id] = cached_parts
 
 		_item_info[id] = info
 
@@ -1273,6 +1296,31 @@ func _cache_job_item(
 		if is_interior and not job.ctm_materials.has(item):
 			job.ctm_materials[item] = _grid.get_ctm_material(item)
 
+	if bool(info.get("cbm", false)):
+		if not job.cbm_specs.has(item):
+			var raw_spec := _grid.get_cbm_spec(item)
+			job.cbm_specs[item] = {
+				"kind": String(raw_spec.get("kind", "none")),
+				"group": String(raw_spec.get("group", "")),
+				"shape": String(raw_spec.get("shape", "block")),
+				"upside_down": bool(raw_spec.get("upside_down", false)),
+			}
+		if not job.orientation_bases.has(orientation):
+			job.orientation_bases[orientation] = _grid.get_orientation_basis(orientation)
+		if is_interior and not job.cbm_parts.has(item):
+			var cbm_dict: Dictionary = _cbm_part_cache.get(item, {})
+			job.cbm_parts[item] = cbm_dict
+			if (
+				(job.baked_ao and not job.debug_colors and not job.suppress_ao)
+				or job.has_colored_cells
+			):
+				for pname: Variant in cbm_dict:
+					var p_arr: Array = cbm_dict[pname]
+					for part: Dictionary in p_arr:
+						var mat: Material = part.get("material")
+						if mat is BaseMaterial3D and not job.ao_materials.has(mat):
+							job.ao_materials[mat] = _item_ao_material(mat as BaseMaterial3D)
+
 	var key: int = (item << 5) | (orientation & 31)
 	if bool(info.get("box", false)) and not job.box_bounds.has(key):
 		job.box_bounds[key] = _get_box_bounds(item, orientation)
@@ -1574,6 +1622,19 @@ static func _execute_job(job: ChunkBuildJob) -> void:
 		var orientation: int = job.snap_orientations[idx]
 		var color_code: int = int(job.snap_colors[idx])
 		var local: Vector3i = cell - job.origin
+
+		if bool(info.get("cbm", false)):
+			if job.build_collision:
+				if extra_collision == null:
+					extra_collision = MeshSurface.new()
+				_emit_cbm_item_job(
+					job, surfaces, cell, idx, item, orientation, extra_collision
+				)
+			else:
+				_emit_cbm_item_job(
+					job, surfaces, cell, idx, item, orientation, null
+				)
+			continue
 
 		if bool(info.get("ctm", false)):
 			if bool(info.get("cube", false)):
@@ -2584,6 +2645,225 @@ static func _emit_item_mesh_job(
 				surface.indices.append(first_index + index)
 				if extra_collision != null:
 					extra_collision.indices.append(col_first + index)
+
+
+func _extract_mesh_surface_parts(mesh: Mesh) -> Array:
+	var parts: Array = []
+	if mesh == null:
+		return parts
+	for surface_index: int in mesh.get_surface_count():
+		var arrays: Array = mesh.surface_get_arrays(surface_index)
+		if arrays.is_empty() or arrays[Mesh.ARRAY_VERTEX] == null:
+			continue
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		if vertices.is_empty():
+			continue
+		var normals: PackedVector3Array = PackedVector3Array()
+		if arrays[Mesh.ARRAY_NORMAL] != null:
+			normals = arrays[Mesh.ARRAY_NORMAL]
+		var uvs: PackedVector2Array = PackedVector2Array()
+		if arrays[Mesh.ARRAY_TEX_UV] != null:
+			uvs = arrays[Mesh.ARRAY_TEX_UV]
+		var indices: PackedInt32Array = PackedInt32Array()
+		if arrays[Mesh.ARRAY_INDEX] != null:
+			indices = arrays[Mesh.ARRAY_INDEX]
+		parts.append({
+			"material": mesh.surface_get_material(surface_index),
+			"vertices": vertices,
+			"normals": normals,
+			"uvs": uvs,
+			"indices": indices,
+		})
+	return parts
+
+
+static func _cbm_connects_to(job: ChunkBuildJob, nidx: int, self_spec: Dictionary) -> bool:
+	if nidx < 0 or nidx >= job.snap_items.size():
+		return false
+	if job.snap_opaque[nidx] != 0:
+		return true
+	var nb_item: int = job.snap_items[nidx]
+	if nb_item < 0 or not job.cbm_specs.has(nb_item):
+		return false
+	var nb_spec: Dictionary = job.cbm_specs[nb_item]
+	var self_group := String(self_spec.get("group", ""))
+	var nb_group := String(nb_spec.get("group", ""))
+	if not self_group.is_empty() and self_group == nb_group:
+		return true
+	return String(self_spec.get("kind", "")) == String(nb_spec.get("kind", ""))
+
+
+static func _emit_cbm_part_list(
+	job: ChunkBuildJob,
+	surfaces: Dictionary,
+	cell: Vector3i,
+	parts: Array,
+	basis: Basis,
+	extra_collision: MeshSurface
+) -> void:
+	if parts.is_empty():
+		return
+	var cell_center: Vector3 = _job_cell_min(job, cell) + job.center_offset
+	var use_ao: bool = (
+		job.baked_ao and not job.debug_colors and not job.suppress_ao
+	)
+	var include_colors: bool = job.debug_colors or use_ao or job.has_colored_cells
+	var color_code: int = _job_snap_color_code(job, cell)
+	var tint: Color = _job_color_tint(job, color_code)
+	var has_rot: bool = basis != Basis.IDENTITY
+
+	for part: Dictionary in parts:
+		var material: Material = part["material"]
+		if (use_ao or job.has_colored_cells) and job.ao_materials.has(material):
+			material = job.ao_materials[material]
+		var surface: MeshSurface = _job_surface(job, surfaces, material)
+		var vertices: PackedVector3Array = part["vertices"]
+		var normals: PackedVector3Array = part["normals"]
+		var uvs: PackedVector2Array = part["uvs"]
+		var indices: PackedInt32Array = part["indices"]
+		var first_index: int = surface.vertices.size()
+		var col_first: int = (
+			extra_collision.vertices.size() if extra_collision != null else 0
+		)
+
+		for vi: int in vertices.size():
+			var v: Vector3 = vertices[vi]
+			if has_rot:
+				v = basis * v
+			var local_vertex: Vector3 = cell_center + v
+			surface.vertices.append(local_vertex)
+			if extra_collision != null:
+				extra_collision.vertices.append(local_vertex)
+
+			var n: Vector3 = normals[vi] if vi < normals.size() else Vector3.UP
+			if has_rot:
+				n = (basis * n).normalized()
+			surface.normals.append(n)
+			surface.uvs.append(uvs[vi] if vi < uvs.size() else Vector2.ZERO)
+
+			if job.debug_colors:
+				surface.colors.append(Color.WHITE)
+			elif include_colors:
+				if use_ao:
+					var ao: Color = _item_vertex_ao_job(job, cell, local_vertex, n)
+					surface.colors.append(Color(ao.r * tint.r, ao.g * tint.g, ao.b * tint.b, 1.0))
+				else:
+					surface.colors.append(tint)
+
+		if indices.is_empty():
+			for vi: int in vertices.size():
+				surface.indices.append(first_index + vi)
+				if extra_collision != null:
+					extra_collision.indices.append(col_first + vi)
+		else:
+			for index: int in indices:
+				surface.indices.append(first_index + index)
+				if extra_collision != null:
+					extra_collision.indices.append(col_first + index)
+
+
+static func _cbm_stair_axes(job: ChunkBuildJob, orientation: int) -> Dictionary:
+	var b: Basis = job.orientation_bases.get(orientation, Basis.IDENTITY)
+	var front := Vector3i(
+		roundi(b.z.x),
+		roundi(b.z.y),
+		roundi(b.z.z)
+	)
+	var right := Vector3i(
+		roundi(b.x.x),
+		roundi(b.x.y),
+		roundi(b.x.z)
+	)
+	var up := Vector3i(
+		roundi(b.y.x),
+		roundi(b.y.y),
+		roundi(b.y.z)
+	)
+	return {"front": front, "right": right, "up": up, "basis": b}
+
+
+static func _emit_cbm_item_job(
+	job: ChunkBuildJob,
+	surfaces: Dictionary,
+	cell: Vector3i,
+	idx: int,
+	item: int,
+	orientation: int,
+	extra_collision: MeshSurface
+) -> void:
+	var spec: Dictionary = job.cbm_specs.get(item, {})
+	var parts_map: Dictionary = job.cbm_parts.get(item, {})
+	if spec.is_empty() or parts_map.is_empty():
+		return
+
+	var kind := String(spec.get("kind", "none"))
+	match kind:
+		"fence", "wall", "bar_connect":
+			var px := _cbm_connects_to(job, idx + 1, spec)
+			var nx := _cbm_connects_to(job, idx - 1, spec)
+			var pz := _cbm_connects_to(job, idx + job.snap_dims.x, spec)
+			var nz := _cbm_connects_to(job, idx - job.snap_dims.x, spec)
+			var mask := (1 if px else 0) | (2 if nx else 0) | (4 if pz else 0) | (8 if nz else 0)
+
+			if kind == "fence":
+				_emit_cbm_part_list(job, surfaces, cell, parts_map.get("post", []), Basis.IDENTITY, extra_collision)
+			elif kind == "wall":
+				var above_idx := idx + job.snap_slice
+				var has_above := above_idx >= 0 and above_idx < job.snap_items.size() and job.snap_items[above_idx] >= 0
+				var is_straight := (mask == 3 or mask == 12)
+				var post_key := "post_low" if (is_straight and not has_above) else "post_tall"
+				_emit_cbm_part_list(job, surfaces, cell, parts_map.get(post_key, []), Basis.IDENTITY, extra_collision)
+			elif kind == "bar_connect":
+				if mask != 3 and mask != 12:
+					_emit_cbm_part_list(job, surfaces, cell, parts_map.get("post", []), Basis.IDENTITY, extra_collision)
+
+			if px:
+				_emit_cbm_part_list(job, surfaces, cell, parts_map.get("arm_+x", []), Basis.IDENTITY, extra_collision)
+			if nx:
+				_emit_cbm_part_list(job, surfaces, cell, parts_map.get("arm_-x", []), Basis.IDENTITY, extra_collision)
+			if pz:
+				_emit_cbm_part_list(job, surfaces, cell, parts_map.get("arm_+z", []), Basis.IDENTITY, extra_collision)
+			if nz:
+				_emit_cbm_part_list(job, surfaces, cell, parts_map.get("arm_-z", []), Basis.IDENTITY, extra_collision)
+
+		"stairs_connect":
+			var axes := _cbm_stair_axes(job, orientation)
+			var front: Vector3i = axes["front"]
+			var right: Vector3i = axes["right"]
+			var up: Vector3i = axes["up"]
+			var basis: Basis = axes["basis"]
+			var part_key := "straight"
+
+			# Check outer corner (neighbor in -front / back direction) and inner corner (neighbor in +front direction).
+			var back_nidx := _job_snap_index(job, cell - front)
+			var front_nidx := _job_snap_index(job, cell + front)
+
+			var matched_outer := false
+			if back_nidx >= 0:
+				var nb_item := job.snap_items[back_nidx]
+				var nb_spec: Dictionary = job.cbm_specs.get(nb_item, {})
+				if String(nb_spec.get("kind", "")) == "stairs_connect":
+					var nb_axes := _cbm_stair_axes(job, job.snap_orientations[back_nidx])
+					if nb_axes["up"] == up:
+						if nb_axes["front"] == right:
+							part_key = "outer_right"
+							matched_outer = true
+						elif nb_axes["front"] == -right:
+							part_key = "outer_left"
+							matched_outer = true
+
+			if not matched_outer and front_nidx >= 0:
+				var nb_item := job.snap_items[front_nidx]
+				var nb_spec: Dictionary = job.cbm_specs.get(nb_item, {})
+				if String(nb_spec.get("kind", "")) == "stairs_connect":
+					var nb_axes := _cbm_stair_axes(job, job.snap_orientations[front_nidx])
+					if nb_axes["up"] == up:
+						if nb_axes["front"] == right:
+							part_key = "inner_right"
+						elif nb_axes["front"] == -right:
+							part_key = "inner_left"
+
+			_emit_cbm_part_list(job, surfaces, cell, parts_map.get(part_key, parts_map.get("straight", [])), basis, extra_collision)
 
 
 # ---------------------------------------------------------------------------

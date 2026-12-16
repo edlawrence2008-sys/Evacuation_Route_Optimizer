@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bdad324woq2un"
-path="res://.godot/imported/UnrealEngine_Setup.png-22d6689acf4044f01d3d63f6a90c623a.ctex"
+uid="uid://cuxw5q45ihaxq"
+path="res://.godot/imported/bars_stair_balustrade_thintall_colorbase.png-68cab4ce4f1f700363a55ca422106a96.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://addons/RagbaseV2/UnrealEngine_Setup.png"
-dest_files=["res://.godot/imported/UnrealEngine_Setup.png-22d6689acf4044f01d3d63f6a90c623a.ctex"]
+source_file="res://textures/blocks/bars_stair_balustrade_thintall_colorbase.png"
+dest_files=["res://.godot/imported/bars_stair_balustrade_thintall_colorbase.png-68cab4ce4f1f700363a55ca422106a96.ctex"]
 
 [params]
 

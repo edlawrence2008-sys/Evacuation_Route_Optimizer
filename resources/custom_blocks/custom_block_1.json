@@ -1,0 +1,45 @@
+{
+	"cbm_group": "bars",
+	"cbm_kind": "bar_connect",
+	"directional_kind": -1,
+	"display_name": "bars_shoji_lattice_colorbase",
+	"faces": {
+		"+x": {
+			"rot": 0,
+			"texture": "res://textures/blocks/bars_shoji_lattice_colorbase.png"
+		},
+		"+y": {
+			"rot": 0,
+			"texture": "res://textures/blocks/bars_shoji_lattice_colorbase.png"
+		},
+		"+z": {
+			"rot": 0,
+			"texture": "res://textures/blocks/bars_shoji_lattice_colorbase.png"
+		},
+		"-x": {
+			"rot": 0,
+			"texture": "res://textures/blocks/bars_shoji_lattice_colorbase.png"
+		},
+		"-y": {
+			"rot": 0,
+			"texture": "res://textures/blocks/bars_shoji_lattice_colorbase.png"
+		},
+		"-z": {
+			"rot": 0,
+			"texture": "res://textures/blocks/bars_shoji_lattice_colorbase.png"
+		}
+	},
+	"is_colorbase": true,
+	"material_id": "metal",
+	"slug": "custom_block_1",
+	"transparent": true,
+	"variant_ids": {
+		"bar_bottom": 10002,
+		"bar_center": 10000,
+		"bar_side": 10003,
+		"bar_top": 10001
+	},
+	"variants": [
+		"bar"
+	]
+}
