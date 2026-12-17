@@ -127,8 +127,8 @@ per-tick sampling because the force varies smoothly with distance.
 | `body_radius` | 0.25 | m | Matches the `Member.tscn` sphere; shoulder half-width for a dense crowd |
 | `body_mass` | 78 | kg | Approximate adult mean; Helbing et al. use 80 kg |
 | `movement_speed` | 1.34 | m/s | Weidmann (1993) mean free walking speed |
-| `desired_speed_std` | 0.26 | m/s | Weidmann (1993) standard deviation |
-| `desired_speed_min/max` | 0.6 / 2.2 | m/s | Truncation to keep the tail physical |
+| `desired_speed_std` | 0.20 | m/s | Able-bodied drill spread; Gwynne & Boyce (2016), Shi et al. (2009). Override to 0.26 m/s (Weidmann, 1993) for mixed-mobility crowds |
+| `desired_speed_min/max` | 0.9 / 1.9 | m/s | Able-bodied adult drill bounds (Gwynne & Boyce, 2016; Shi et al., 2009); override to 0.6 / 2.2 m/s for mixed-mobility crowds |
 | `social_cutoff` | 1.2 | m | Cost cutoff; with B = 0.08 m the force is negligible there |
 | `density_radius` | 1.4 | m | Local density probe; roughly two body diameters |
 | `vertical_tolerance` | 0.9 | m | Pair interaction band; below one voxel so stacked floors do not push through slabs |
@@ -243,10 +243,14 @@ redundant and should be left at its default only for comparison.
 
 ### 5.1 Desired speed
 
-`movement_speed = 1.34 m/s` is the mean. With
+`movement_speed = 1.34 m/s` is the mean (Weidmann, 1993). With
 `use_desired_speed_distribution = true`, each agent samples a truncated normal
-(`std = 0.26 m/s`, clamped to 0.6-2.2 m/s) once at spawn. The legacy uniform
-spread (`max_extra_speed`) is only used when the distribution is disabled.
+(`std = 0.20 m/s`, clamped to `0.9-1.9 m/s`) once at spawn, representing an
+able-bodied drill population without mobility-impaired subgroups (Gwynne & Boyce,
+2016; Shi et al., 2009). Scenarios modelling mixed-mobility general-public
+crowds can override `desired_speed_std = 0.26` and `desired_speed_min/max = 0.6/2.2`.
+The legacy uniform spread (`max_extra_speed`) is only used when the distribution
+is disabled.
 
 ### 5.2 Pre-movement
 
@@ -295,12 +299,20 @@ above is unchanged.
 
 ### 5.4 Stuck handling and right-of-way
 
-Stuck detection is unchanged in shape: insufficient progress toward the current
-waypoint (or nav cell, in flow mode) over `stuck_time_threshold` counts as a
-jam. A deadlock yield is deterministic: the higher `agent_serial` backs away
-diagonally at `YIELD_SPEED_SCALE` for `YIELD_DURATION`; the lower serial keeps
-moving. The yield is rejected if either the diagonal or the straight-back path
+Stuck detection checks insufficient progress toward the current waypoint (or
+nav cell, in flow mode) over `stuck_time_threshold`. A deadlock yield is
+deterministic and restricted to opposing or cross-flow blockers (not
+same-direction queue members): the higher `agent_serial` backs away diagonally
+at `YIELD_SPEED_SCALE` for `YIELD_DURATION`; the lower serial keeps right-of-way
+without accruing an evacuation failure. Agents waiting behind a same-direction
+queue or an exit-holding neighbour report congestion heat without abandoning
+their assigned exit, and `_evacuation_failures` resets whenever the agent makes
+progress. The yield is rejected if either the diagonal or the straight-back path
 has no ground support. `allow_yielding` gates the routine.
+
+Flow-field arrival stops at `min(waypoint_arrival_distance + 0.5, 0.85)` m so
+agents step inside the 1.0 m `EvacPoint` trigger cylinder rather than stopping
+outside it.
 
 In kinematic mode the random stuck-hop and the obstacle hop are disabled. They
 were workarounds for engine collision, and a hop could carry an agent through a
@@ -581,10 +593,16 @@ Most of the model is exported on `CrowdManager` and `Member`. The safe knobs:
 
 ## 10. References
 
+- Gwynne, S. M. V., & Boyce, K. E. (2016). *Engineering data.* In M. J. Hurley
+  (Ed.), *SFPE Handbook of Fire Protection Engineering* (5th ed., pp.
+  2429-2551). Springer. https://doi.org/10.1007/978-1-4939-2565-0_64
 - Helbing, D., & Molnár, P. (1995). *Social force model for pedestrian
   dynamics.* Physical Review E, 51(5), 4282-4286.
 - Helbing, D., Farkas, I., & Vicsek, T. (2000). *Simulating dynamical features
   of escape panic.* Nature, 407, 487-490.
+- Shi, L., Xie, Q., Cheng, X., Chen, L., Zhou, Y., & Zhang, R. (2009).
+  *Developing a database for emergency evacuation model.* Building and
+  Environment, 44(8), 1724-1729. https://doi.org/10.1016/j.buildenv.2008.11.008
 - Weidmann, U. (1993). *Transporttechnik der Fussgänger.* ETH Zürich,
   Schriftenreihe des IVT 90.
 - Moussaïd, M., Helbing, D., & Theraulaz, G. (2011). *How simple rules determine

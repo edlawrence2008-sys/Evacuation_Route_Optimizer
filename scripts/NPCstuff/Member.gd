@@ -28,9 +28,10 @@ signal destination_changed(info: Dictionary)
 
 @export_group("Personality & Stats")
 @export var npc_name: String = "Villager"
-## Mean free-walking speed, m/s. Weidmann (1993) reports 1.34 m/s with a
-## 0.26 m/s standard deviation for mixed pedestrian traffic; that is the
-## default distribution (see use_desired_speed_distribution).
+## Mean free-walking speed, m/s. Weidmann (1993) reports 1.34 m/s across mixed
+## pedestrian traffic; default spread and bounds (SD 0.20 m/s, 0.9-1.9 m/s)
+## represent an able-bodied drill population (Gwynne & Boyce, 2016; Shi et al.,
+## 2009). Override to SD 0.26 m/s, 0.6-2.2 m/s for mixed-mobility populations.
 @export var movement_speed: float = 1.34
 @export var enable_energy: bool = false
 @export var energy: float = 100.0
@@ -175,11 +176,13 @@ signal destination_changed(info: Dictionary)
 ## quickly an agent reaches its desired velocity.
 @export_range(0.05, 2.0, 0.01) var relaxation_time: float = 0.5
 ## Sample the individual desired speed from a truncated normal distribution
-## instead of using movement_speed verbatim.
+## instead of using movement_speed verbatim. Defaults (SD 0.20, 0.9-1.9 m/s)
+## reflect an able-bodied adult drill population (Gwynne & Boyce, 2016; Shi et
+## al., 2009); mixed-mobility scenarios can widen to SD 0.26, 0.6-2.2 m/s.
 @export var use_desired_speed_distribution: bool = true
-@export var desired_speed_std: float = 0.26
-@export var desired_speed_min: float = 0.6
-@export var desired_speed_max: float = 2.2
+@export var desired_speed_std: float = 0.20
+@export var desired_speed_min: float = 0.9
+@export var desired_speed_max: float = 1.9
 ## Multiplier on the crowd solver's psychological force. 1 = as solved.
 @export_range(0.0, 2.0, 0.01) var social_force_scale: float = 1.0
 ## Multiplier on the wall repulsion. 1 = as configured on the grid map.
@@ -1048,7 +1051,7 @@ func _physics_process(delta: float) -> void:
 
 				if (
 					global_position.distance_to(_flow_target)
-					<= waypoint_arrival_distance + 1.0
+					<= minf(waypoint_arrival_distance + 0.5, 0.85)
 				):
 					_complete_flow_arrival()
 					wants_to_move = false
@@ -2240,6 +2243,7 @@ func _update_stuck_detection(
 
 	if progress >= required:
 		_stuck_strikes = 0
+		_evacuation_failures = 0
 		return
 
 	_stuck_strikes += 1
@@ -2250,6 +2254,7 @@ func _update_stuck_detection(
 func _reset_stuck() -> void:
 	stuck_timer = 0.0
 	_stuck_strikes = 0
+	_evacuation_failures = 0
 	_stuck_sample_index = -1
 	_has_stuck_flow_cell = false
 	_restore_layer_2()
@@ -2474,10 +2479,14 @@ func _find_blocking_npc() -> CharacterBody3D:
 		if to_other.dot(forward) < 0.5:
 			continue
 
-		# Yield to a head-on blocker, or to a slow blocker at a corner.
-		# Same-direction spacious traffic is handled by normal steering.
+		# Yield only to opposing or cross-flow blockers, not to same-direction
+		# queue members waiting for an exit. In a single-direction queue,
+		# slowing down is normal fundamental-diagram flow, not a deadlock.
+		if bool(other.get("_exit_hold_active")):
+			continue
+
 		var other_forward: Variant = other.get("_last_move_direction")
-		var other_oncoming: bool = false
+		var other_opposing_or_cross: bool = false
 
 		if other_forward is Vector3:
 			var other_flat: Vector3 = other_forward
@@ -2485,20 +2494,17 @@ func _find_blocking_npc() -> CharacterBody3D:
 
 			if other_flat.length_squared() > 0.01:
 				other_flat = other_flat.normalized()
-				other_oncoming = to_other.dot(other_flat) <= -0.2
-
-		var other_intended: Variant = other.get("actual_movement_speed")
-		var other_slow: bool = false
-
-		if other_intended is float:
-			other_slow = (
-				other.velocity.length()
-				< float(other_intended) * 0.5
-			)
+				other_opposing_or_cross = (
+					to_other.dot(other_flat) <= -0.2
+					or forward.dot(other_flat) < 0.25
+				)
+			else:
+				# Stationary non-queuing agent blocking the way.
+				other_opposing_or_cross = other.velocity.length_squared() < 0.01
 		else:
-			other_slow = other.velocity.length_squared() < 0.01
+			other_opposing_or_cross = other.velocity.length_squared() < 0.01
 
-		if not other_oncoming and not other_slow:
+		if not other_opposing_or_cross:
 			continue
 
 		if distance <= best_distance:
@@ -2508,30 +2514,109 @@ func _find_blocking_npc() -> CharacterBody3D:
 	return best
 
 
+## True when the agent is immediately behind a same-direction evacuee or an
+## agent already holding in an exit queue. Slow progress in that situation is
+## normal queue delay, not a geometric deadlock or failed route.
+func _is_waiting_in_queue() -> bool:
+	if crowd_manager == null:
+		return false
+
+	var forward: Vector3 = _last_move_direction
+	forward.y = 0.0
+
+	if forward.length_squared() < 0.01:
+		forward = _desired_direction
+		forward.y = 0.0
+
+	if forward.length_squared() < 0.01:
+		return false
+
+	forward = forward.normalized()
+	var nearby: Array[CharacterBody3D] = crowd_manager.get_nearby_npcs(
+		global_position,
+		max_neighbors
+	)
+
+	for other: CharacterBody3D in nearby:
+		if other == self or other == null or not is_instance_valid(other):
+			continue
+
+		if int(other.get("current_state")) == State.DEAD:
+			continue
+
+		var difference: Vector3 = other.global_position - global_position
+
+		if absf(difference.y) > 1.2:
+			continue
+
+		difference.y = 0.0
+		var distance: float = difference.length()
+
+		if distance < 0.05 or distance > YIELD_DETECT_RADIUS * 1.2:
+			continue
+
+		var to_other: Vector3 = difference / distance
+
+		if to_other.dot(forward) < 0.4:
+			continue
+
+		if bool(other.get("_exit_hold_active")):
+			return true
+
+		var other_forward: Variant = other.get("_last_move_direction")
+
+		if other_forward is Vector3:
+			var other_flat: Vector3 = other_forward
+			other_flat.y = 0.0
+
+			if (
+				other_flat.length_squared() > 0.01
+				and forward.dot(other_flat.normalized()) >= 0.25
+			):
+				return true
+
+	return false
+
+
 func _on_stuck(is_grounded: bool) -> void:
 	var blocker: CharacterBody3D = _find_blocking_npc()
 	_report_congestion(blocker)
 	var yielded: bool = _try_deadlock_yield(blocker)
 
-	if not yielded:
-		_disable_layer_2()
-
-		match _stuck_strikes:
-			1:
-				_random_hop(is_grounded)
-
-			2:
-				_random_hop(is_grounded)
-				_repath()
-
-			_:
-				_random_hop(is_grounded)
-				_restore_layer_2()
-
-	# A yield already ends with a congestion-weighted repath, so do not also
-	# count it as an evacuation failure.
 	if yielded:
 		return
+
+	# If we hold right-of-way over an opposing blocker (lower agent_serial),
+	# wait for them to yield instead of treating it as an evacuation failure.
+	if blocker != null and allow_yielding:
+		var other_serial: int = agent_serial
+
+		if blocker.has_method("get_agent_serial"):
+			other_serial = int(blocker.get_agent_serial())
+		elif blocker.has_method("get_instance_id"):
+			other_serial = int(blocker.get_instance_id())
+
+		if agent_serial < other_serial:
+			return
+
+	# Waiting behind a same-direction queue is normal exit/corridor congestion,
+	# not a failed exit; do not abandon the assigned exit.
+	if current_state == State.SEEKING_EVAC and _is_waiting_in_queue():
+		return
+
+	_disable_layer_2()
+
+	match _stuck_strikes:
+		1:
+			_random_hop(is_grounded)
+
+		2:
+			_random_hop(is_grounded)
+			_repath()
+
+		_:
+			_random_hop(is_grounded)
+			_restore_layer_2()
 
 	if current_state == State.SEEKING_EVAC:
 		_evacuation_failures += 1
@@ -3466,7 +3551,7 @@ func _on_path_received(
 	if (
 		target != Vector3.ZERO
 		and global_position.distance_to(target)
-		<= waypoint_arrival_distance + 1.0
+		<= minf(waypoint_arrival_distance + 0.5, 0.85)
 	):
 		_finish_path()
 		return

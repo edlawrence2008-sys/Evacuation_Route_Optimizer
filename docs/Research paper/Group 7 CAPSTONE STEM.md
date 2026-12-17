@@ -682,7 +682,7 @@ The fixed crowd parameters are: *A* = 2000 N, *B* = 0.08 m, *λ* = 0.35, *k* = 1
 
 #### **3.13.2 Desired Speed, Pre-Movement, and Baseline Exit Choice**
 
-Desired speed is sampled once per agent from a truncated normal distribution with mean 1.34 m/s and standard deviation 0.26 m/s, clamped to 0.6-2.2 m/s (Weidmann, 1993). Pre-movement delay is lognormal with a configurable arithmetic mean (6.0 s in all experiment scenarios; 45 s truncation) and shape 0.7. These are literature-based priors, not a calibration to a specific building.
+Desired speed is sampled once per agent from a truncated normal distribution with mean 1.34 m/s (Weidmann, 1993). For an able-bodied drill population without mobility-impaired subgroups, the model defaults to a standard deviation of 0.20 m/s clamped to 0.9–1.9 m/s, consistent with empirical adult unimpeded walking-speed compilations (Gwynne & Boyce, 2016; Shi et al., 2009; where speeds near 0.6 m/s represent mobility-impaired or assisted walkers rather than able-bodied drill participants). The preliminary S1/S2 blocks reported in Chapter 4 were run prior to this refinement under Weidmann's (1993) broader mixed-population spread (SD 0.26 m/s, clamped to 0.6–2.2 m/s). Pre-movement delay is lognormal with a configurable arithmetic mean (6.0 s in all experiment scenarios; 45 s truncation) and shape 0.7. These are literature-based priors, not a calibration to a specific building.
 
 When the optimizer is off, exit choice is a multinomial logit draw over
 
@@ -733,8 +733,8 @@ The following table separates literature values from engineering assumptions and
 | Parameter | Value | Source / basis | Type |
 |---|---|---|---|
 | Desired speed mean | 1.34 m/s | Weidmann (1993) | Literature |
-| Desired speed SD | 0.26 m/s | Weidmann (1993); re-checked against Bosina and Weidmann (2016) | Literature |
-| Desired speed truncation | 0.6-2.2 m/s | Keeps the distribution physical | Assumption |
+| Desired speed SD | 0.20 m/s (drill default); 0.26 m/s (S1/S2 prelim mixed-population) | Weidmann (1993); Bosina and Weidmann (2016); Gwynne and Boyce (2016); Shi et al. (2009) | Literature |
+| Desired speed truncation | 0.9–1.9 m/s (drill default); 0.6–2.2 m/s (S1/S2 prelim) | Able-bodied adult drill range (Gwynne & Boyce, 2016; Shi et al., 2009) vs. mixed-mobility tail | Literature / Assumption |
 | SFM *A* / *B* | 2000 N / 0.08 m | Helbing and Molnar (1995); Helbing, Farkas and Vicsek (2000) | Literature |
 | Contact *k* / *κ* / *τ* | 120 000 N/m / 240 000 kg/(m·s) / 0.5 s | Helbing, Farkas and Vicsek (2000) | Literature |
 | Anisotropy *λ* | 0.35 | Anisotropic SFM form; value chosen for moderate front/back asymmetry | Tuning |
@@ -1152,6 +1152,8 @@ Greenhouse, S. W., & Geisser, S. (1959). On methods in the analysis of profile d
 
 Guo, R.-Y. (2018). Potential-based dynamic pedestrian flow assignment. *Transportation Research Part C: Emerging Technologies, 91*, 263–275. https://doi.org/10.1016/j.trc.2018.04.011
 
+Gwynne, S. M. V., & Boyce, K. E. (2016). Engineering data. In M. J. Hurley (Ed.), *SFPE handbook of fire protection engineering* (5th ed., pp. 2429–2551). Springer. https://doi.org/10.1007/978-1-4939-2565-0_64
+
 Haghani, M., & Sarvi, M. (2016). Human exit choice in crowded built environments: Investigating underlying behavioural differences between normal egress and emergency evacuations. *Fire Safety Journal, 85*, 1–9. https://doi.org/10.1016/j.firesaf.2016.07.003
 
 Hao, Y., Zhang, B., Shao, C., & Xing, Y. (2014). Exit selection strategy in pedestrian evacuation simulation with multi-exits. *Chinese Physics B, 23*(5), Article 050512. https://doi.org/10.1088/1674-1056/23/5/050512
@@ -1201,6 +1203,8 @@ Senanayake, G., Kieu, M., Zou, Y., & Dirks, K. N. (2024). Agent-based simulation
 Seyfried, A., Steffen, B., Klingsch, W., & Boltes, M. (2005). The fundamental diagram of pedestrian movement revisited. *Journal of Statistical Mechanics: Theory and Experiment, 2005*(10), Article P10002. https://doi.org/10.1088/1742-5468/2005/10/P10002
 
 Seyfried, A., Passon, O., Steffen, B., Boltes, M., Rupprecht, T., & Klingsch, W. (2009). New insights into pedestrian flow through bottlenecks. *Transportation Science, 43*(3), 395–406. https://doi.org/10.1287/trsc.1090.0263
+
+Shi, L., Xie, Q., Cheng, X., Chen, L., Zhou, Y., & Zhang, R. (2009). Developing a database for emergency evacuation model. *Building and Environment, 44*(8), 1724–1729. https://doi.org/10.1016/j.buildenv.2008.11.008
 
 Shrout, P. E., & Fleiss, J. L. (1979). Intraclass correlations: Uses in assessing rater reliability. *Psychological Bulletin, 86*(2), 420–428. https://doi.org/10.1037/0033-2909.86.2.420
 
