@@ -129,6 +129,10 @@ per-tick sampling because the force varies smoothly with distance.
 | `movement_speed` | 1.34 | m/s | Weidmann (1993) mean free walking speed |
 | `desired_speed_std` | 0.20 | m/s | Able-bodied drill spread; Gwynne & Boyce (2016), Shi et al. (2009). Override to 0.26 m/s (Weidmann, 1993) for mixed-mobility crowds |
 | `desired_speed_min/max` | 0.9 / 1.9 | m/s | Able-bodied adult drill bounds (Gwynne & Boyce, 2016; Shi et al., 2009); override to 0.6 / 2.2 m/s for mixed-mobility crowds |
+| `enable_speed_adaptation` | true | - | Enables dynamic evacuation catch-up speed (Helbing et al., 2000 impatience + forward pack pace-matching) |
+| `catchup_max_speed` | 1.6 | m/s | Brisk-walk ceiling for slower evacuees catching up to a receding pack (Gwynne & Boyce, 2016; Helbing et al., 2000) |
+| `catchup_peer_radius` | 4.0 | m | Forward cone radius for social pace-matching with faster same-direction peers |
+| `impatience_rate` | 0.15 | 1/s | Rate at which impatience/trailing urgency ramps desired speed toward `catchup_max_speed` |
 | `social_cutoff` | 1.2 | m | Cost cutoff; with B = 0.08 m the force is negligible there |
 | `density_radius` | 1.4 | m | Local density probe; roughly two body diameters |
 | `vertical_tolerance` | 0.9 | m | Pair interaction band; below one voxel so stacked floors do not push through slabs |
@@ -251,6 +255,16 @@ able-bodied drill population without mobility-impaired subgroups (Gwynne & Boyce
 crowds can override `desired_speed_std = 0.26` and `desired_speed_min/max = 0.6/2.2`.
 The legacy uniform spread (`max_extra_speed`) is only used when the distribution
 is disabled.
+
+When `enable_speed_adaptation = true` during evacuation (`SEEKING_EVAC`),
+slower agents dynamically adapt their effective desired speed toward a brisk
+evacuation walk (`catchup_max_speed = 1.6 m/s`, bounded by `desired_speed_max`)
+via two mechanisms evaluated at the 0.15 s brain tick: (1) Helbing, Farkas &
+Vicsek (2000) impatience `p_i(t)` that ramps up when actual progress lags
+behind baseline speed or when a slower evacuee trails in low-density open
+space (`local_density < 0.8 p/m^2`) after 3 s of evacuation, and (2) social
+pace-matching toward faster same-direction peers within `catchup_peer_radius`
+(4.0 m) ahead. Baseline `desired_speed` is preserved for measurement snapshots.
 
 ### 5.2 Pre-movement
 

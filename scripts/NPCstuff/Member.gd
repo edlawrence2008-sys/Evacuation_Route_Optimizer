@@ -183,6 +183,18 @@ signal destination_changed(info: Dictionary)
 @export var desired_speed_std: float = 0.20
 @export var desired_speed_min: float = 0.9
 @export var desired_speed_max: float = 1.9
+## Adaptive evacuation speed (Helbing, Farkas & Vicsek 2000 impatience +
+## social pace-matching with faster peers ahead). Prevents slow evacuees from
+## lagging far behind a receding pack while capping at a brisk walk.
+@export var enable_speed_adaptation: bool = true
+## Brisk-walk ceiling (m/s) that slower evacuees can accelerate up to when
+## catching up to a pack or recovering from delay.
+@export_range(0.5, 3.0, 0.05) var catchup_max_speed: float = 1.6
+## Forward distance (m) over which an evacuee matches faster same-direction peers.
+@export_range(0.5, 8.0, 0.25) var catchup_peer_radius: float = 4.0
+## Rate (1/s) at which impatience / trailing urgency ramps desired speed toward
+## catchup_max_speed when lagging behind baseline or trailing in open space.
+@export_range(0.0, 1.0, 0.01) var impatience_rate: float = 0.15
 ## Multiplier on the crowd solver's psychological force. 1 = as solved.
 @export_range(0.0, 2.0, 0.01) var social_force_scale: float = 1.0
 ## Multiplier on the wall repulsion. 1 = as configured on the grid map.
@@ -289,6 +301,11 @@ var agent_serial: int = 0
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 ## Desired (free) walking speed sampled once at spawn.
 var desired_speed: float = 1.34
+## Helbing et al. (2000) impatience p_i(t) in [0, 1] and elapsed evacuation
+## movement time used for adaptive catch-up speed.
+var _impatience: float = 0.0
+var _evac_elapsed: float = 0.0
+var _smoothed_speed: float = 1.34
 ## Unit vector the agent wants to walk along. Read by the crowd solver for
 ## the anisotropy weight.
 var _desired_direction: Vector3 = Vector3.ZERO
@@ -602,6 +619,10 @@ func apply_demo_state(state: Dictionary) -> void:
 
 	if recorded_speed > 0.0:
 		desired_speed = maxf(0.1, recorded_speed)
+		actual_movement_speed = desired_speed
+		_smoothed_speed = desired_speed
+	_impatience = 0.0
+	_evac_elapsed = 0.0
 
 	is_evacuee = bool(state.get("is_evacuee", is_evacuee))
 	contact_force = maxf(0.0, float(state.get("contact_force", 0.0)))
@@ -772,6 +793,9 @@ func _sanitize_agent_settings() -> void:
 	desired_speed_std = maxf(0.0, desired_speed_std)
 	desired_speed_min = maxf(0.05, desired_speed_min)
 	desired_speed_max = maxf(desired_speed_min, desired_speed_max)
+	catchup_max_speed = clampf(catchup_max_speed, desired_speed_min, desired_speed_max)
+	catchup_peer_radius = maxf(0.5, catchup_peer_radius)
+	impatience_rate = maxf(0.0, impatience_rate)
 	max_horizontal_speed = maxf(0.5, max_horizontal_speed)
 	kinematic_step_height = maxf(0.1, kinematic_step_height)
 	kinematic_snap_down_height = clampf(
@@ -809,6 +833,9 @@ func _refresh_derived_stats() -> void:
 		)
 
 	actual_movement_speed = desired_speed
+	_smoothed_speed = desired_speed
+	_impatience = 0.0
+	_evac_elapsed = 0.0
 
 	var cell_size: float = gridmap.cell_size.x if gridmap else 1.0
 	var effective_lane_strength: float = (
@@ -2673,6 +2700,10 @@ func set_evacuation_mode(enabled: bool) -> void:
 	is_awaiting_path = false
 	_repath_pending = false
 	_evacuation_failures = 0
+	_impatience = 0.0
+	_evac_elapsed = 0.0
+	actual_movement_speed = desired_speed
+	_smoothed_speed = desired_speed
 	_failed_evac_points.clear()
 	current_path.clear()
 	path_index = 0
@@ -2697,6 +2728,7 @@ func _process_npc_brain(elapsed_time: float) -> void:
 		energy -= elapsed_time * 0.3
 
 	_update_crowd_health(elapsed_time)
+	_update_evacuation_speed(elapsed_time)
 
 	if current_state == State.ARRIVED:
 		# A finite exit holds the agent while it waits for a service slot or
@@ -2754,6 +2786,113 @@ func _process_npc_brain(elapsed_time: float) -> void:
 
 		State.SEEKING_EVAC:
 			_update_route_watchdog(elapsed_time)
+
+
+## Adaptive evacuation speed combining Helbing, Farkas & Vicsek (2000)
+## impatience with social pace-matching toward faster same-direction peers
+## ahead. Runs at LOGIC_TICK_RATE (~6.7 Hz) and adjusts actual_movement_speed
+## without altering the recorded baseline desired_speed.
+func _update_evacuation_speed(elapsed_time: float) -> void:
+	if not enable_speed_adaptation or current_state != State.SEEKING_EVAC:
+		_impatience = 0.0
+		_evac_elapsed = 0.0
+		actual_movement_speed = move_toward(
+			actual_movement_speed,
+			desired_speed,
+			0.5 * elapsed_time
+		)
+		return
+
+	var base_speed: float = maxf(desired_speed, 0.1)
+	var ceiling: float = clampf(
+		maxf(base_speed, catchup_max_speed),
+		desired_speed_min,
+		desired_speed_max
+	)
+
+	if ceiling <= base_speed + 0.01:
+		actual_movement_speed = base_speed
+		return
+
+	_evac_elapsed += elapsed_time
+	var flat_speed: float = Vector2(velocity.x, velocity.z).length()
+	_smoothed_speed = lerpf(
+		_smoothed_speed,
+		flat_speed,
+		clampf(elapsed_time * 1.5, 0.0, 1.0)
+	)
+
+	# 1. Helbing et al. (2000) impatience p_i(t): increases when actual
+	# progress lags behind desired speed, or when a slower evacuee is trailing
+	# in low-density open space after evacuation is underway.
+	var lag: float = clampf(1.0 - _smoothed_speed / base_speed, 0.0, 1.0)
+	if lag > 0.25:
+		_impatience = minf(1.0, _impatience + lag * impatience_rate * elapsed_time)
+	elif _evac_elapsed >= 3.0 and local_density < 0.8:
+		_impatience = minf(
+			1.0,
+			_impatience + impatience_rate * 0.75 * elapsed_time
+		)
+
+	var target_speed: float = lerpf(base_speed, ceiling, _impatience)
+
+	# 2. Social pace-matching: if faster peers ahead in the same direction are
+	# pulling away, accelerate smoothly to keep up with the pack.
+	if crowd_manager != null and _desired_direction.length_squared() > 0.01:
+		var forward: Vector3 = _desired_direction
+		forward.y = 0.0
+		if forward.length_squared() > 0.01:
+			forward = forward.normalized()
+			var nearby: Array[CharacterBody3D] = crowd_manager.get_nearby_npcs(
+				global_position,
+				8,
+				catchup_peer_radius
+			)
+			var fastest_peer: float = base_speed
+
+			for other: CharacterBody3D in nearby:
+				if other == self or other == null or not is_instance_valid(other):
+					continue
+				if int(other.get("current_state")) != State.SEEKING_EVAC:
+					continue
+
+				var diff: Vector3 = other.global_position - global_position
+				if absf(diff.y) > 1.2:
+					continue
+				diff.y = 0.0
+				var dist_sq: float = diff.length_squared()
+				if dist_sq < 0.01:
+					continue
+
+				var to_other: Vector3 = diff / sqrt(dist_sq)
+				if to_other.dot(forward) < 0.35:
+					continue
+
+				var other_dir_var: Variant = other.get("_desired_direction")
+				if not (other_dir_var is Vector3):
+					continue
+				var other_dir: Vector3 = other_dir_var
+				other_dir.y = 0.0
+				if other_dir.length_squared() < 0.01:
+					continue
+				if forward.dot(other_dir.normalized()) < 0.4:
+					continue
+
+				var other_speed: float = Vector2(
+					other.velocity.x,
+					other.velocity.z
+				).length()
+				if other_speed > fastest_peer:
+					fastest_peer = other_speed
+
+			if fastest_peer > target_speed:
+				target_speed = minf(fastest_peer, ceiling)
+
+	actual_movement_speed = move_toward(
+		actual_movement_speed,
+		target_speed,
+		0.45 * elapsed_time
+	)
 
 
 ## Crush injury model. The crowd solver measures density inside the density
