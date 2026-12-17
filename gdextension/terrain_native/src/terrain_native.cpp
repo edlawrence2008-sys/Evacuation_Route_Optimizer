@@ -1,9 +1,11 @@
-#include "terrain_native.h"
+﻿#include "terrain_native.h"
 
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/color.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/packed_color_array.hpp>
+#include <godot_cpp/variant/packed_float32_array.hpp>
+#include <godot_cpp/variant/packed_vector2_array.hpp>
 #include <godot_cpp/variant/packed_vector3_array.hpp>
 #include <algorithm>
 #include <array>
@@ -184,6 +186,28 @@ void TerrainNative::_bind_methods() {
 					"item_opaque",
 					"palette_colors"),
 			&TerrainNative::mesh_lod_columns);
+
+	ClassDB::bind_method(
+			D_METHOD("mesh_lod0_cubes",
+					"snap_items",
+					"snap_opaque",
+					"snap_colors",
+					"origin",
+					"dims",
+					"snap_origin",
+					"snap_dims",
+					"cell_size",
+					"item_is_cube",
+					"item_is_opaque",
+					"item_array_layers",
+					"item_array_albedos",
+					"item_array_roughness",
+					"palette_colors",
+					"use_ao",
+					"build_occluders",
+					"build_separate_collision",
+					"seam_epsilon"),
+			&TerrainNative::mesh_lod0_cubes);
 }
 
 PackedInt32Array TerrainNative::generate_chunk_heights(
@@ -1159,4 +1183,518 @@ Dictionary TerrainNative::mesh_lod_columns(
 	}
 
 	return buf.to_dictionary();
+}
+
+Dictionary TerrainNative::mesh_lod0_cubes(
+		const PackedInt32Array &snap_items,
+		const PackedByteArray &snap_opaque,
+		const PackedByteArray &snap_colors,
+		Vector3i origin,
+		Vector3i dims,
+		Vector3i snap_origin,
+		Vector3i snap_dims,
+		Vector3 cell_size,
+		const PackedByteArray &item_is_cube,
+		const PackedByteArray &item_is_opaque,
+		const PackedInt32Array &item_array_layers,
+		const PackedColorArray &item_array_albedos,
+		const PackedFloat32Array &item_array_roughness,
+		const PackedColorArray &palette_colors,
+		bool use_ao,
+		bool build_occluders,
+		bool build_separate_collision,
+		float seam_epsilon) const {
+	Dictionary out;
+	if (dims.x <= 0 || dims.y <= 0 || dims.z <= 0) {
+		return out;
+	}
+
+	const int32_t snap_slice = snap_dims.x * snap_dims.z;
+	const int32_t snap_total = snap_slice * snap_dims.y;
+	if (snap_items.size() < snap_total || snap_opaque.size() < snap_total) {
+		return out;
+	}
+
+	const int32_t *items_ptr = snap_items.ptr();
+	const uint8_t *snap_op_ptr = snap_opaque.ptr();
+	const uint8_t *snap_col_ptr = snap_colors.ptr();
+	const int32_t snap_col_size = snap_colors.size();
+
+	const uint8_t *cube_ptr = item_is_cube.ptr();
+	const int32_t cube_count = item_is_cube.size();
+	const uint8_t *opaque_ptr = item_is_opaque.ptr();
+	const int32_t opaque_count = item_is_opaque.size();
+	const int32_t *layer_ptr = item_array_layers.ptr();
+	const int32_t layer_count = item_array_layers.size();
+	const Color *albedo_ptr = item_array_albedos.ptr();
+	const int32_t albedo_count = item_array_albedos.size();
+	const float *rough_ptr = item_array_roughness.ptr();
+	const int32_t rough_count = item_array_roughness.size();
+	const Color *palette_ptr = palette_colors.ptr();
+	const int32_t palette_count = palette_colors.size();
+
+	static constexpr float kAoBrightness[4] = { 0.50f, 0.66f, 0.83f, 1.00f };
+	static constexpr int32_t kFaceNormals[6][3] = {
+		{ -1, 0, 0 },
+		{ 1, 0, 0 },
+		{ 0, -1, 0 },
+		{ 0, 1, 0 },
+		{ 0, 0, -1 },
+		{ 0, 0, 1 },
+	};
+	const int32_t neighbor_offsets[6] = {
+		-1,
+		1,
+		-snap_slice,
+		snap_slice,
+		-snap_dims.x,
+		snap_dims.x,
+	};
+
+	const int32_t off_x = origin.x - snap_origin.x;
+	const int32_t off_y = origin.y - snap_origin.y;
+	const int32_t off_z = origin.z - snap_origin.z;
+
+	auto snap_index_local = [&](int32_t lx, int32_t ly, int32_t lz) -> int32_t {
+		return (off_x + lx) + (off_z + lz) * snap_dims.x + (off_y + ly) * snap_slice;
+	};
+
+	auto is_ao_solid_snap = [&](int32_t sx, int32_t sy, int32_t sz) -> bool {
+		if (sx < 0 || sy < 0 || sz < 0 || sx >= snap_dims.x || sy >= snap_dims.y || sz >= snap_dims.z) {
+			return false;
+		}
+		const int32_t item = items_ptr[sx + sz * snap_dims.x + sy * snap_slice];
+		if (item < 0 || item >= opaque_count) {
+			return false;
+		}
+		return opaque_ptr[item] != 0;
+	};
+
+	auto corner_ao_level = [&](int32_t ox, int32_t oy, int32_t oz, int32_t u_axis, int32_t v_axis, int32_t du, int32_t dv) -> int32_t {
+		int32_t su[3] = { ox, oy, oz };
+		int32_t sv[3] = { ox, oy, oz };
+		int32_t sd[3] = { ox, oy, oz };
+		su[u_axis] += du;
+		sv[v_axis] += dv;
+		sd[u_axis] += du;
+		sd[v_axis] += dv;
+		const bool solid_u = is_ao_solid_snap(su[0], su[1], su[2]);
+		const bool solid_v = is_ao_solid_snap(sv[0], sv[1], sv[2]);
+		const bool solid_d = is_ao_solid_snap(sd[0], sd[1], sd[2]);
+		if (solid_u && solid_v) {
+			return 0;
+		}
+		return 3 - static_cast<int32_t>(solid_u) - static_cast<int32_t>(solid_v) - static_cast<int32_t>(solid_d);
+	};
+
+	auto face_uv = [&](const Vector3 &pos, int32_t axis, int32_t sign_i) -> Vector2 {
+		const float sf = static_cast<float>(sign_i);
+		if (axis == 0) {
+			return Vector2(-sf * pos.z / cell_size.z, -pos.y / cell_size.y);
+		}
+		if (axis == 1) {
+			return Vector2(pos.x / cell_size.x, sf * pos.z / cell_size.z);
+		}
+		return Vector2(sf * pos.x / cell_size.x, -pos.y / cell_size.y);
+	};
+
+	// First pass: collect fallback cells (any populated cell in dims that is NOT
+	// an array-batched opaque cube).
+	std::vector<int32_t> fallback_coords;
+	for (int32_t ly = 0; ly < dims.y; ++ly) {
+		const int32_t y_base = (off_y + ly) * snap_slice;
+		for (int32_t lz = 0; lz < dims.z; ++lz) {
+			const int32_t row_base = y_base + (off_z + lz) * snap_dims.x + off_x;
+			for (int32_t lx = 0; lx < dims.x; ++lx) {
+				const int32_t item = items_ptr[row_base + lx];
+				if (item < 0) {
+					continue;
+				}
+				const bool eligible = (item < cube_count && cube_ptr[item] != 0)
+						&& (item < opaque_count && opaque_ptr[item] != 0)
+						&& (item < layer_count && layer_ptr[item] >= 0);
+				if (!eligible) {
+					fallback_coords.push_back(origin.x + lx);
+					fallback_coords.push_back(origin.y + ly);
+					fallback_coords.push_back(origin.z + lz);
+				}
+			}
+		}
+	}
+
+	std::vector<Vector3> arr_verts;
+	std::vector<Vector3> arr_norms;
+	std::vector<Vector2> arr_uvs;
+	std::vector<Vector2> arr_uv2s;
+	std::vector<Color> arr_cols;
+	std::vector<int32_t> arr_inds;
+
+	const bool want_shell = build_occluders || build_separate_collision;
+	std::vector<Vector3> shell_verts;
+	std::vector<int32_t> shell_inds;
+
+	int32_t debug_faces = 0;
+	int32_t debug_quads = 0;
+
+	const int32_t dim_arr[3] = { dims.x, dims.y, dims.z };
+	const int32_t orig_arr[3] = { origin.x, origin.y, origin.z };
+	const int32_t off_arr[3] = { off_x, off_y, off_z };
+	const float size_arr[3] = { cell_size.x, cell_size.y, cell_size.z };
+
+	std::vector<int32_t> vis_mask;
+	std::vector<int8_t> occ_mask;
+
+	for (int32_t dir = 0; dir < 6; ++dir) {
+		const int32_t axis = dir >> 1;
+		const int32_t sign_i = (dir & 1) ? 1 : -1;
+		const int32_t u_axis = (axis + 1) % 3;
+		const int32_t v_axis = (axis + 2) % 3;
+		const int32_t slice_dim = dim_arr[axis];
+		const int32_t u_dim = dim_arr[u_axis];
+		const int32_t v_dim = dim_arr[v_axis];
+		const int32_t mask_len = u_dim * v_dim;
+		const int32_t nb_off = neighbor_offsets[dir];
+
+		vis_mask.resize(mask_len);
+		if (want_shell) {
+			occ_mask.resize(mask_len);
+		}
+
+		Vector3 normal(0.0f, 0.0f, 0.0f);
+		normal[axis] = static_cast<float>(sign_i);
+
+		for (int32_t slice = 0; slice < slice_dim; ++slice) {
+			std::fill(vis_mask.begin(), vis_mask.end(), -1);
+			if (want_shell) {
+				std::fill(occ_mask.begin(), occ_mask.end(), static_cast<int8_t>(0));
+			}
+
+			bool any_vis = false;
+			int32_t local[3] = { 0, 0, 0 };
+			local[axis] = slice;
+
+			for (int32_t v = 0; v < v_dim; ++v) {
+				local[v_axis] = v;
+				const int32_t v_row = v * u_dim;
+				for (int32_t u = 0; u < u_dim; ++u) {
+					local[u_axis] = u;
+					const int32_t sidx = snap_index_local(local[0], local[1], local[2]);
+					const int32_t item = items_ptr[sidx];
+					if (item < 0) {
+						continue;
+					}
+					if (item >= cube_count || cube_ptr[item] == 0
+							|| item >= opaque_count || opaque_ptr[item] == 0
+							|| item >= layer_count || layer_ptr[item] < 0) {
+						continue;
+					}
+					if (snap_op_ptr[sidx + nb_off] != 0) {
+						continue;
+					}
+
+					const int32_t color_code = (sidx < snap_col_size) ? static_cast<int32_t>(snap_col_ptr[sidx]) : 0;
+					int32_t ao_sig = 0;
+					if (use_ao) {
+						const int32_t ox = off_arr[0] + local[0] + kFaceNormals[dir][0];
+						const int32_t oy = off_arr[1] + local[1] + kFaceNormals[dir][1];
+						const int32_t oz = off_arr[2] + local[2] + kFaceNormals[dir][2];
+						const int32_t ao00 = corner_ao_level(ox, oy, oz, u_axis, v_axis, -1, -1);
+						const int32_t ao10 = corner_ao_level(ox, oy, oz, u_axis, v_axis, 1, -1);
+						const int32_t ao11 = corner_ao_level(ox, oy, oz, u_axis, v_axis, 1, 1);
+						const int32_t ao01 = corner_ao_level(ox, oy, oz, u_axis, v_axis, -1, 1);
+						ao_sig = ao00 | (ao10 << 2) | (ao11 << 4) | (ao01 << 6);
+					}
+					vis_mask[v_row + u] = (ao_sig << 23) | (color_code << 16) | (item & 0xFFFF);
+					if (want_shell) {
+						occ_mask[v_row + u] = 1;
+					}
+					any_vis = true;
+					++debug_faces;
+				}
+			}
+
+			if (!any_vis) {
+				continue;
+			}
+
+			// 1. Greedy visual quads (AO-aware)
+			for (int32_t v = 0; v < v_dim; ++v) {
+				int32_t u = 0;
+				while (u < u_dim) {
+					const int32_t packed = vis_mask[u + v * u_dim];
+					if (packed < 0) {
+						++u;
+						continue;
+					}
+					const int32_t ao_sig = (packed >> 23) & 0xFF;
+					const int32_t ao00 = ao_sig & 3;
+					const int32_t ao10 = (ao_sig >> 2) & 3;
+					const int32_t ao11 = (ao_sig >> 4) & 3;
+					const int32_t ao01 = (ao_sig >> 6) & 3;
+					const bool can_merge_u = (!use_ao) || (ao00 == ao10 && ao01 == ao11);
+					const bool can_merge_v = (!use_ao) || (ao00 == ao01 && ao10 == ao11);
+
+					int32_t width = 1;
+					int32_t height = 1;
+					if (can_merge_u) {
+						while (u + width < u_dim && vis_mask[u + width + v * u_dim] == packed) {
+							++width;
+						}
+					}
+					if (can_merge_v) {
+						bool can_grow = true;
+						while (can_grow && v + height < v_dim) {
+							const int32_t row = (v + height) * u_dim;
+							for (int32_t k = 0; k < width; ++k) {
+								if (vis_mask[u + k + row] != packed) {
+									can_grow = false;
+									break;
+								}
+							}
+							if (can_grow) {
+								++height;
+							}
+						}
+					}
+
+					for (int32_t dv = 0; dv < height; ++dv) {
+						const int32_t row = (v + dv) * u_dim;
+						for (int32_t du = 0; du < width; ++du) {
+							vis_mask[u + du + row] = -1;
+						}
+					}
+
+					const int32_t item = packed & 0xFFFF;
+					const int32_t color_code = (packed >> 16) & 0x7F;
+					Color tint(1.0f, 1.0f, 1.0f, 1.0f);
+					if (color_code > 0 && palette_count > 0) {
+						const int32_t pidx = std::clamp(color_code - 1, 0, palette_count - 1);
+						tint = palette_ptr[pidx];
+					}
+					const Color al = (item < albedo_count) ? albedo_ptr[item] : Color(1.0f, 1.0f, 1.0f, 1.0f);
+					const Color eff(al.r * tint.r, al.g * tint.g, al.b * tint.b, 1.0f);
+
+					const int32_t layer_idx = layer_ptr[item];
+					const float rough = (item < rough_count) ? rough_ptr[item] : 1.0f;
+					const Vector2 uv2_val(static_cast<float>(layer_idx), rough);
+
+					int32_t cell_low[3] = { orig_arr[0], orig_arr[1], orig_arr[2] };
+					cell_low[axis] += slice;
+					cell_low[u_axis] += u;
+					cell_low[v_axis] += v;
+
+					Vector3 p00(
+							static_cast<float>(cell_low[0]) * size_arr[0],
+							static_cast<float>(cell_low[1]) * size_arr[1],
+							static_cast<float>(cell_low[2]) * size_arr[2]);
+					if (sign_i > 0) {
+						p00[axis] += size_arr[axis];
+					}
+					float span_u = static_cast<float>(width) * size_arr[u_axis];
+					float span_v = static_cast<float>(height) * size_arr[v_axis];
+					if (seam_epsilon > 0.0f) {
+						p00[u_axis] -= seam_epsilon;
+						p00[v_axis] -= seam_epsilon;
+						span_u += seam_epsilon * 2.0f;
+						span_v += seam_epsilon * 2.0f;
+					}
+					Vector3 p10 = p00;
+					p10[u_axis] += span_u;
+					Vector3 p11 = p10;
+					p11[v_axis] += span_v;
+					Vector3 p01 = p00;
+					p01[v_axis] += span_v;
+
+					const float b00 = use_ao ? kAoBrightness[ao00] : 1.0f;
+					const float b10 = use_ao ? kAoBrightness[ao10] : 1.0f;
+					const float b11 = use_ao ? kAoBrightness[ao11] : 1.0f;
+					const float b01 = use_ao ? kAoBrightness[ao01] : 1.0f;
+
+					const int32_t first_idx = static_cast<int32_t>(arr_verts.size());
+					arr_verts.push_back(p00);
+					arr_verts.push_back(p10);
+					arr_verts.push_back(p11);
+					arr_verts.push_back(p01);
+
+					arr_norms.push_back(normal);
+					arr_norms.push_back(normal);
+					arr_norms.push_back(normal);
+					arr_norms.push_back(normal);
+
+					arr_uvs.push_back(face_uv(p00, axis, sign_i));
+					arr_uvs.push_back(face_uv(p10, axis, sign_i));
+					arr_uvs.push_back(face_uv(p11, axis, sign_i));
+					arr_uvs.push_back(face_uv(p01, axis, sign_i));
+
+					arr_uv2s.push_back(uv2_val);
+					arr_uv2s.push_back(uv2_val);
+					arr_uv2s.push_back(uv2_val);
+					arr_uv2s.push_back(uv2_val);
+
+					arr_cols.push_back(Color(b00 * eff.r, b00 * eff.g, b00 * eff.b, 1.0f));
+					arr_cols.push_back(Color(b10 * eff.r, b10 * eff.g, b10 * eff.b, 1.0f));
+					arr_cols.push_back(Color(b11 * eff.r, b11 * eff.g, b11 * eff.b, 1.0f));
+					arr_cols.push_back(Color(b01 * eff.r, b01 * eff.g, b01 * eff.b, 1.0f));
+
+					if (sign_i > 0) {
+						arr_inds.push_back(first_idx);
+						arr_inds.push_back(first_idx + 2);
+						arr_inds.push_back(first_idx + 1);
+						arr_inds.push_back(first_idx);
+						arr_inds.push_back(first_idx + 3);
+						arr_inds.push_back(first_idx + 2);
+					} else {
+						arr_inds.push_back(first_idx);
+						arr_inds.push_back(first_idx + 1);
+						arr_inds.push_back(first_idx + 2);
+						arr_inds.push_back(first_idx);
+						arr_inds.push_back(first_idx + 2);
+						arr_inds.push_back(first_idx + 3);
+					}
+
+					++debug_quads;
+					u += width;
+				}
+			}
+
+			// 2. Greedy opaque occluder / collision shell (material & AO agnostic)
+			if (want_shell) {
+				for (int32_t v = 0; v < v_dim; ++v) {
+					int32_t u = 0;
+					while (u < u_dim) {
+						if (occ_mask[u + v * u_dim] == 0) {
+							++u;
+							continue;
+						}
+						int32_t width = 1;
+						while (u + width < u_dim && occ_mask[u + width + v * u_dim] != 0) {
+							++width;
+						}
+						int32_t height = 1;
+						bool can_grow = true;
+						while (can_grow && v + height < v_dim) {
+							const int32_t row = (v + height) * u_dim;
+							for (int32_t k = 0; k < width; ++k) {
+								if (occ_mask[u + k + row] == 0) {
+									can_grow = false;
+									break;
+								}
+							}
+							if (can_grow) {
+								++height;
+							}
+						}
+						for (int32_t dv = 0; dv < height; ++dv) {
+							const int32_t row = (v + dv) * u_dim;
+							for (int32_t du = 0; du < width; ++du) {
+								occ_mask[u + du + row] = 0;
+							}
+						}
+
+						int32_t cell_low[3] = { orig_arr[0], orig_arr[1], orig_arr[2] };
+						cell_low[axis] += slice;
+						cell_low[u_axis] += u;
+						cell_low[v_axis] += v;
+
+						Vector3 p00(
+								static_cast<float>(cell_low[0]) * size_arr[0],
+								static_cast<float>(cell_low[1]) * size_arr[1],
+								static_cast<float>(cell_low[2]) * size_arr[2]);
+						if (sign_i > 0) {
+							p00[axis] += size_arr[axis];
+						}
+						Vector3 p10 = p00;
+						p10[u_axis] += static_cast<float>(width) * size_arr[u_axis];
+						Vector3 p11 = p10;
+						p11[v_axis] += static_cast<float>(height) * size_arr[v_axis];
+						Vector3 p01 = p00;
+						p01[v_axis] += static_cast<float>(height) * size_arr[v_axis];
+
+						const int32_t first_idx = static_cast<int32_t>(shell_verts.size());
+						shell_verts.push_back(p00);
+						shell_verts.push_back(p10);
+						shell_verts.push_back(p11);
+						shell_verts.push_back(p01);
+
+						if (sign_i > 0) {
+							shell_inds.push_back(first_idx);
+							shell_inds.push_back(first_idx + 2);
+							shell_inds.push_back(first_idx + 1);
+							shell_inds.push_back(first_idx);
+							shell_inds.push_back(first_idx + 3);
+							shell_inds.push_back(first_idx + 2);
+						} else {
+							shell_inds.push_back(first_idx);
+							shell_inds.push_back(first_idx + 1);
+							shell_inds.push_back(first_idx + 2);
+							shell_inds.push_back(first_idx);
+							shell_inds.push_back(first_idx + 2);
+							shell_inds.push_back(first_idx + 3);
+						}
+
+						u += width;
+					}
+				}
+			}
+		}
+	}
+
+	PackedVector3Array out_verts;
+	out_verts.resize(static_cast<int64_t>(arr_verts.size()));
+	if (!arr_verts.empty()) {
+		std::memcpy(out_verts.ptrw(), arr_verts.data(), arr_verts.size() * sizeof(Vector3));
+	}
+	PackedVector3Array out_norms;
+	out_norms.resize(static_cast<int64_t>(arr_norms.size()));
+	if (!arr_norms.empty()) {
+		std::memcpy(out_norms.ptrw(), arr_norms.data(), arr_norms.size() * sizeof(Vector3));
+	}
+	PackedVector2Array out_uvs;
+	out_uvs.resize(static_cast<int64_t>(arr_uvs.size()));
+	if (!arr_uvs.empty()) {
+		std::memcpy(out_uvs.ptrw(), arr_uvs.data(), arr_uvs.size() * sizeof(Vector2));
+	}
+	PackedVector2Array out_uv2s;
+	out_uv2s.resize(static_cast<int64_t>(arr_uv2s.size()));
+	if (!arr_uv2s.empty()) {
+		std::memcpy(out_uv2s.ptrw(), arr_uv2s.data(), arr_uv2s.size() * sizeof(Vector2));
+	}
+	PackedColorArray out_cols;
+	out_cols.resize(static_cast<int64_t>(arr_cols.size()));
+	if (!arr_cols.empty()) {
+		std::memcpy(out_cols.ptrw(), arr_cols.data(), arr_cols.size() * sizeof(Color));
+	}
+	PackedInt32Array out_inds;
+	out_inds.resize(static_cast<int64_t>(arr_inds.size()));
+	if (!arr_inds.empty()) {
+		std::memcpy(out_inds.ptrw(), arr_inds.data(), arr_inds.size() * sizeof(int32_t));
+	}
+
+	PackedVector3Array out_shell_verts;
+	PackedInt32Array out_shell_inds;
+	if (want_shell && !shell_verts.empty()) {
+		out_shell_verts.resize(static_cast<int64_t>(shell_verts.size()));
+		std::memcpy(out_shell_verts.ptrw(), shell_verts.data(), shell_verts.size() * sizeof(Vector3));
+		out_shell_inds.resize(static_cast<int64_t>(shell_inds.size()));
+		std::memcpy(out_shell_inds.ptrw(), shell_inds.data(), shell_inds.size() * sizeof(int32_t));
+	}
+
+	PackedInt32Array out_fallback;
+	if (!fallback_coords.empty()) {
+		out_fallback.resize(static_cast<int64_t>(fallback_coords.size()));
+		std::memcpy(out_fallback.ptrw(), fallback_coords.data(), fallback_coords.size() * sizeof(int32_t));
+	}
+
+	out["array_vertices"] = out_verts;
+	out["array_normals"] = out_norms;
+	out["array_uvs"] = out_uvs;
+	out["array_uv2s"] = out_uv2s;
+	out["array_colors"] = out_cols;
+	out["array_indices"] = out_inds;
+	out["shell_vertices"] = out_shell_verts;
+	out["shell_indices"] = out_shell_inds;
+	out["fallback_coords"] = out_fallback;
+	out["debug_faces"] = debug_faces;
+	out["debug_quads"] = debug_quads;
+	return out;
 }

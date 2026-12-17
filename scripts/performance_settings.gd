@@ -352,7 +352,8 @@ func apply_all() -> void:
 	if player != null:
 		var camera = player.get_node_or_null("head/CameraSmooth/Camera3D") as Camera3D
 		if camera != null:
-			camera.far = maxf(1024.0, float(view_chunks) * 16.0 + 128.0)
+			var min_far: float = 2800.0 if lod_enabled else 1024.0
+			camera.far = maxf(min_far, float(view_chunks) * 16.0 + 128.0)
 		if "view_roll" in player:
 			player.view_roll = view_roll_degrees()
 

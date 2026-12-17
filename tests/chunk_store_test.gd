@@ -444,8 +444,8 @@ func _test_box_greedy_and_threaded_mesher() -> void:
 		worker_node != null and worker_node.mesh != null and grid.has_chunk_collision(Vector2i(1, 0))
 	)
 
-	# Enable baked AO: visual slab faces split for per-corner AO, while
-	# collision remains greedy-merged at 12 triangles.
+	# Enable baked AO: with AO-aware greedy meshing, a flat uniform-AO 4x4 slab
+	# floor stays merged at 12 triangles, and collision also stays at 12 triangles.
 	grid.baked_ao_enabled = true
 	for _i in 20:
 		await process_frame
@@ -454,8 +454,8 @@ func _test_box_greedy_and_threaded_mesher() -> void:
 	if slab_node != null and slab_node.mesh != null:
 		var ao_visual_tris := _mesh_triangle_count(slab_node.mesh)
 		_expect(
-			"ao visual: 4x4 slab floor splits for AO (> 12 tris)",
-			ao_visual_tris > 12,
+			"ao visual: uniform-AO 4x4 slab floor stays greedy-merged (12 tris)",
+			ao_visual_tris == 12,
 			str(ao_visual_tris)
 		)
 

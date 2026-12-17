@@ -34,6 +34,8 @@ const WATER_SURFACE := "Water_Surface"
 const WATER_FULL := "Water_Full"
 const WATER_SLAB := "Water_Slab"
 const WATER_PANEL := "Water_Panel"
+const WaterWaveComputeScript := preload("res://scripts/world/WaterWaveCompute.gd")
+const WATER_WAKE_GPU_SHADER := preload("res://shaders/water_wake_gpu.gdshader")
 
 const FACE_NORMALS: Array[Vector3i] = [
 	Vector3i(-1, 0, 0),
@@ -84,6 +86,9 @@ const VIVID_PALETTE: Array[Color] = [
 @export_group("Waves")
 ## Master switch for the 2D wave simulation and wake rendering.
 @export var waves_enabled: bool = true
+## Phase 5: Run 2D wave PDE + wake rendering on Vulkan compute (RenderingDevice)
+## with zero CPU readback. Automatically falls back to CPU in headless mode.
+@export var gpu_waves_enabled: bool = true
 ## Ambient surface droplets. Disable together with waves on low-end machines.
 @export var surface_particles_enabled: bool = true
 ## Entry/impact splash sprites. The wake brush and ripple are still emitted
@@ -155,6 +160,9 @@ var _water_material: ShaderMaterial = null
 var _foam_material: ShaderMaterial = null
 var _foam_corner_material: StandardMaterial3D = null
 var _ripple_material: StandardMaterial3D = null
+var _gpu_wake_material: ShaderMaterial = null
+var _wave_compute: RefCounted = null
+var _using_gpu_waves: bool = false
 var _preview_material: StandardMaterial3D = null
 var _preview: Texture2D = null
 var _item_ids: Dictionary = {}
@@ -192,6 +200,13 @@ var _splash_ripple_instance: MeshInstance3D = null
 var _splash_surface_accum: float = 0.0
 var _splash_ripple_accum: float = 0.0
 var _air_y: Dictionary = {}
+
+
+func _exit_tree() -> void:
+	if _wave_compute != null:
+		_wave_compute.free_resources()
+		_wave_compute = null
+	_using_gpu_waves = false
 
 
 func setup(grid) -> void:
@@ -509,9 +524,93 @@ func _rebuild_wave_field() -> void:
 
 	if _ripple_instance != null:
 		_ripple_instance.mesh = null
+	_sync_gpu_wave_field()
+
+
+func _sync_gpu_wave_field() -> void:
+	_using_gpu_waves = false
+	if (
+		not gpu_waves_enabled
+		or _wave_width < 3
+		or _wave_height < 3
+		or not WaterWaveComputeScript.is_supported()
+	):
+		if _ripple_instance != null:
+			_ripple_instance.material_override = _ripple_material
+		return
+
+	if _wave_compute == null:
+		_wave_compute = WaterWaveComputeScript.new()
+	if not _wave_compute.resize(_wave_width, _wave_height, _wave_wet):
+		if _ripple_instance != null:
+			_ripple_instance.material_override = _ripple_material
+		return
+
+	if _gpu_wake_material == null:
+		_gpu_wake_material = ShaderMaterial.new()
+		_gpu_wake_material.shader = WATER_WAKE_GPU_SHADER
+
+	_gpu_wake_material.set_shader_parameter(&"wave_tex", _wave_compute.get_wave_texture())
+	_gpu_wake_material.set_shader_parameter(&"wet_tex", _wave_compute.get_wet_texture())
+	_gpu_wake_material.set_shader_parameter(&"grid_size", Vector2(float(_wave_width), float(_wave_height)))
+	_sync_gpu_wake_uniforms()
+
+	if _ripple_instance != null:
+		_ripple_instance.material_override = _gpu_wake_material
+		_ripple_instance.mesh = _build_gpu_wake_quad_mesh()
+	_using_gpu_waves = true
+
+
+func _sync_gpu_wake_uniforms() -> void:
+	if _gpu_wake_material == null:
+		return
+	_gpu_wake_material.set_shader_parameter(&"wake_style", wake_style)
+	_gpu_wake_material.set_shader_parameter(&"wave_crest_threshold", wave_crest_threshold)
+	_gpu_wake_material.set_shader_parameter(&"wake_thickness", wake_thickness)
+	_gpu_wake_material.set_shader_parameter(&"wake_band_scale", wake_band_scale)
+	_gpu_wake_material.set_shader_parameter(&"wake_dither", wake_dither)
+	_gpu_wake_material.set_shader_parameter(&"wake_dither_scale", float(maxi(1, wake_dither_scale)))
+	_gpu_wake_material.set_shader_parameter(&"wake_edge_dither", wake_edge_dither)
+
+
+func _build_gpu_wake_quad_mesh() -> ArrayMesh:
+	var surface_y: float = 0.0
+	var wet_count: int = 0
+	for i in _wave_wet.size():
+		if _wave_wet[i] != 0:
+			surface_y += _wave_top[i]
+			wet_count += 1
+	if wet_count > 0:
+		surface_y = surface_y / float(wet_count) + EDGE_SURFACE_OFFSET
+	var span_x: float = float(_wave_width) * _wave_step_actual
+	var span_z: float = float(_wave_height) * _wave_step_actual
+	var x0: float = _wave_origin.x
+	var z0: float = _wave_origin.z
+	var p00: Vector3 = _grid.to_global(Vector3(x0, surface_y, z0))
+	var p10: Vector3 = _grid.to_global(Vector3(x0 + span_x, surface_y, z0))
+	var p11: Vector3 = _grid.to_global(Vector3(x0 + span_x, surface_y, z0 + span_z))
+	var p01: Vector3 = _grid.to_global(Vector3(x0, surface_y, z0 + span_z))
+
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array([p00, p10, p11, p01])
+	arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3.UP, Vector3.UP, Vector3.UP, Vector3.UP])
+	arrays[Mesh.ARRAY_TEX_UV] = PackedVector2Array([
+		Vector2(0.0, 0.0),
+		Vector2(1.0, 0.0),
+		Vector2(1.0, 1.0),
+		Vector2(0.0, 1.0),
+	])
+	arrays[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2, 0, 2, 3])
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
 
 
 func _clear_wave_field() -> void:
+	_using_gpu_waves = false
+	if _wave_compute != null:
+		_wave_compute.free_resources()
 	_wave_width = 0
 	_wave_height = 0
 	_wave_cell_count = 0
@@ -538,6 +637,11 @@ func _step_waves() -> void:
 	var courant := wave_speed * wave_update_interval / maxf(_wave_step_actual, 0.0001)
 	var c2 := minf(courant * courant, 0.45)
 	var damping := vivid_wave_damping if wake_style == 1 else wave_damping
+
+	if _using_gpu_waves and _wave_compute != null and _wave_compute.is_ready():
+		_wave_compute.step(c2, damping)
+		_sync_gpu_wake_uniforms()
+		return
 
 	for iz in range(height):
 		var row := iz * width
@@ -576,6 +680,10 @@ func _inject_brush(world_pos: Vector3, radius: float, strength: float) -> void:
 	var fx: float = (local.x - _wave_origin.x) / _wave_step_actual - 0.5
 	var fz: float = (local.z - _wave_origin.z) / _wave_step_actual - 0.5
 	var sample_radius := radius / _wave_step_actual
+
+	if _using_gpu_waves and _wave_compute != null and _wave_compute.is_ready():
+		_wave_compute.queue_brush(fx, fz, sample_radius, strength)
+		return
 	var x0 := maxi(0, int(floor(fx - sample_radius)))
 	var x1 := mini(_wave_width - 1, int(ceil(fx + sample_radius)))
 	var z0 := maxi(0, int(floor(fz - sample_radius)))
@@ -754,6 +862,8 @@ func _spawn_ambient_wave() -> void:
 
 
 func _rebuild_wave_crest_mesh() -> void:
+	if _using_gpu_waves:
+		return
 	if _ripple_instance == null:
 		return
 	if _wave_width == 0:

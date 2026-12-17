@@ -118,6 +118,28 @@ public:
 			const PackedColorArray &item_colors,
 			const PackedByteArray &item_opaque,
 			const PackedColorArray &palette_colors) const;
+
+	/// LOD0 opaque-cube face culling, AO-aware 2D greedy meshing, Texture2DArray
+	/// batching, opaque occluder generation, and optional greedy collision shell.
+	Dictionary mesh_lod0_cubes(
+			const PackedInt32Array &snap_items,
+			const PackedByteArray &snap_opaque,
+			const PackedByteArray &snap_colors,
+			Vector3i origin,
+			Vector3i dims,
+			Vector3i snap_origin,
+			Vector3i snap_dims,
+			Vector3 cell_size,
+			const PackedByteArray &item_is_cube,
+			const PackedByteArray &item_is_opaque,
+			const PackedInt32Array &item_array_layers,
+			const PackedColorArray &item_array_albedos,
+			const PackedFloat32Array &item_array_roughness,
+			const PackedColorArray &palette_colors,
+			bool use_ao,
+			bool build_occluders,
+			bool build_separate_collision,
+			float seam_epsilon) const;
 };
 
 } // namespace godot

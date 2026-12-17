@@ -158,8 +158,12 @@ func _test_chunk_mesher_single_material_and_vertex_colors() -> void:
 		if chunk_node != null and chunk_node.mesh != null:
 			var mesh: ArrayMesh = chunk_node.mesh as ArrayMesh
 			_expect("mesher: single shared surface for all colors of one base block", mesh.get_surface_count() == 1, str(mesh.get_surface_count()))
-			var mat := mesh.surface_get_material(0) as BaseMaterial3D
-			_expect("mesher: vertex_color_use_as_albedo enabled on surface material", mat != null and mat.vertex_color_use_as_albedo)
+			var mat: Material = mesh.surface_get_material(0)
+			var supports_vcol: bool = (
+				(mat is BaseMaterial3D and (mat as BaseMaterial3D).vertex_color_use_as_albedo)
+				or (mat is ShaderMaterial)
+			)
+			_expect("mesher: surface material applies vertex colors", supports_vcol)
 			var arrays: Array = mesh.surface_get_arrays(0)
 			var cols: PackedColorArray = arrays[Mesh.ARRAY_COLOR] if arrays[Mesh.ARRAY_COLOR] != null else PackedColorArray()
 			_expect("mesher: ARRAY_COLOR populated", not cols.is_empty())
@@ -188,8 +192,8 @@ func _test_chunk_mesher_single_material_and_vertex_colors() -> void:
 
 		var chunk_node2: MeshInstance3D = mesher.get_chunk_root().get_node_or_null("Chunk_0_0") as MeshInstance3D
 		var mesh2: ArrayMesh = chunk_node2.mesh as ArrayMesh
-		# Brick + Slab + CTM (3 surfaces regardless of how many colors are placed).
-		_expect("mesher: 1 surface per base mesh (brick, slab, CTM = 3 surfaces)", mesh2.get_surface_count() == 3, str(mesh2.get_surface_count()))
+		# Brick + Slab batch into 1 Texture2DArray surface + 1 CTM surface = 2 surfaces.
+		_expect("mesher: batched opaque (brick+slab) + CTM = 2 surfaces", mesh2.get_surface_count() == 2, str(mesh2.get_surface_count()))
 
 		var ctm_mat: Material = grid.get_ctm_material(ctm_id)
 		var ctm_surface_idx := -1

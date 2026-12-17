@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://dnup3xq6yy1ji"
+path="res://.godot/imported/water_wave_step.glsl-98e4d6be3154cb68dd7f981d90d35bc3.res"
+
+[deps]
+
+source_file="res://shaders/compute/water_wave_step.glsl"
+dest_files=["res://.godot/imported/water_wave_step.glsl-98e4d6be3154cb68dd7f981d90d35bc3.res"]
+
+[params]
+
