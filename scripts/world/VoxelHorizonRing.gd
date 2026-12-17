@@ -114,9 +114,11 @@ func update_radii(inner_radius: float, outer_radius: float) -> void:
 func _update_radii_uniforms() -> void:
 	if _material == null:
 		return
-	var fade_span: float = clampf(_inner_radius * 0.15, 24.0, 64.0)
-	_material.set_shader_parameter(&"inner_fade_start", _inner_radius)
-	_material.set_shader_parameter(&"inner_fade_end", _inner_radius + fade_span)
+	# Disable inner distance-discard fade: the horizon ring sits behind LOD1..LOD4
+	# via depth_bias/height_bias so it acts as a seamless backdrop behind any
+	# still-streaming outer LOD chunks instead of revealing sky.
+	_material.set_shader_parameter(&"inner_fade_start", 0.0)
+	_material.set_shader_parameter(&"inner_fade_end", 0.0)
 	_material.set_shader_parameter(&"outer_fade_start", _outer_radius * 0.85)
 	_material.set_shader_parameter(&"outer_fade_end", _outer_radius)
 	_material.set_shader_parameter(&"texel_world_size", float(TEXEL_BLOCKS) * _cell_size.x)

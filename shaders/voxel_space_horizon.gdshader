@@ -18,6 +18,8 @@ uniform float inner_fade_start = 280.0;
 uniform float inner_fade_end = 352.0;
 uniform float outer_fade_start = 1960.0;
 uniform float outer_fade_end = 2400.0;
+uniform float depth_bias = 0.6;
+uniform float height_bias = -0.5;
 
 uniform vec3 sun_direction = vec3(0.45, 0.78, 0.42);
 uniform vec3 sun_fog_color : source_color = vec3(0.95, 0.80, 0.62);
@@ -97,14 +99,26 @@ void vertex() {
 	float h_nz = floor(textureLod(height_tex, clamp(uv_clamped - vec2(0.0, texel_uv), vec2(0.0), vec2(1.0)), 0.0).r);
 
 	vec3 n = normalize(vec3(h_nx - h_px, 2.0 * texel_world_size, h_nz - h_pz));
-	VERTEX.y = h;
+	float biased_h = h + height_bias;
+	VERTEX.y = biased_h;
 	NORMAL = n;
 
-	v_world_pos = vec3(world_v.x, h, world_v.z);
+	v_world_pos = vec3(world_v.x, biased_h, world_v.z);
 	v_world_normal = n;
 	v_map_uv = uv;
 	// Subtle Voxy-style directional facet shading matching VoxelLodBuilder.FACE_SHADE
 	v_face_shade = mix(0.84, 1.0, clamp(n.y, 0.0, 1.0));
+
+	// Push horizon ring slightly away along the view ray so LOD1..LOD4 chunks
+	// always win the depth test cleanly when overlapping.
+	if (depth_bias > 0.0) {
+		vec3 to_vert = v_world_pos - CAMERA_POSITION_WORLD;
+		float d = length(to_vert);
+		if (d > 0.001) {
+			vec3 world_offset = (to_vert / d) * (depth_bias * max(d * 0.01, 1.0));
+			VERTEX += (inverse(MODEL_MATRIX) * vec4(world_offset, 0.0)).xyz;
+		}
+	}
 }
 
 void fragment() {

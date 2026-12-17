@@ -14,6 +14,7 @@ uniform float fog_end = 420.0;
 uniform float fog_strength : hint_range(0.0, 1.0) = 0.0;
 uniform float fade_start = 0.0;
 uniform float fade_end = 0.0;
+uniform float depth_bias = 0.0;
 uniform float roughness_val : hint_range(0.0, 1.0) = 0.92;
 
 // Quantized micro-noise uniforms
@@ -74,6 +75,17 @@ vec3 apply_micro_noise(vec3 col, float view_dist) {
 void vertex() {
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	// Push LOD geometry slightly away from the camera along the view ray so
+	// finer chunks (e.g. LOD0 over LOD1, LOD1 over LOD2) always win the depth
+	// test without z-fighting during atomic coverage handoffs.
+	if (depth_bias > 0.0) {
+		vec3 to_vert = v_world_pos - CAMERA_POSITION_WORLD;
+		float d = length(to_vert);
+		if (d > 0.001) {
+			vec3 world_offset = (to_vert / d) * (depth_bias * max(d * 0.01, 1.0));
+			VERTEX += (inverse(MODEL_MATRIX) * vec4(world_offset, 0.0)).xyz;
+		}
+	}
 }
 
 void fragment() {

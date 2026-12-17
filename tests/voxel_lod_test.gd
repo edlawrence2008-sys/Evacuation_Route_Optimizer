@@ -31,6 +31,7 @@ func _run() -> void:
 	_test_disk_lod_cache_round_trip()
 	await _test_decoupled_unloaded_chunk_rendering()
 	await _test_additive_streamer_radius_and_backfill()
+	await _test_atomic_coverage_handoff()
 
 	print("checks=%d failures=%d" % [_checks, _failures])
 	print("=== %s ===" % ("PASS" if _failures == 0 else "FAIL"))
@@ -446,6 +447,91 @@ func _make_library() -> MeshLibrary:
 		library.set_item_shapes(item, [shape, Transform3D.IDENTITY])
 
 	return library
+
+
+func _test_atomic_coverage_handoff() -> void:
+	var grid := _make_grid("VoxelLodHandoffGrid")
+	var mesher := grid.get_mesher()
+	if mesher == null:
+		_expect("handoff: mesher exists", false, "")
+		await _free_grid(grid, null)
+		return
+
+	# Disable threading so we can inspect the exact intermediate state between
+	# set_view_center() and mesh commits deterministically.
+	mesher.threaded_meshing = false
+	mesher.max_builds_per_frame = 1
+	mesher.lod0_radius_chunks = 1
+	mesher.lod1_radius_chunks = 4
+	mesher.set_lod_enabled(true)
+
+	# Populate a single chunk at (2, 0) — initially at LOD1 (distance 2 > lod0_radius 1).
+	var target_chunk := Vector2i(2, 0)
+	var ox: int = target_chunk.x * NavGridMap.CHUNK_SIZE
+	for x in range(ox, ox + NavGridMap.CHUNK_SIZE):
+		for z in range(0, NavGridMap.CHUNK_SIZE):
+			grid.place_block(Vector3i(x, 0, z), 0, 0)
+
+	mesher.set_view_center(Vector2i.ZERO, 6)
+	await _pump_frames(20)
+
+	var root_node := mesher.get_chunk_root()
+	var region_node := root_node.get_node_or_null("LodRegion_L1_1_0") as MeshInstance3D
+	_expect("handoff: LOD1 region built before approach", region_node != null and region_node.visible, "")
+	_expect("handoff: LOD0 chunk not built while at LOD1", not mesher.has_chunk_mesh(target_chunk), "")
+
+	# Verify distance-discard dither is disabled and depth_bias is enabled on LOD1 material.
+	if region_node != null and region_node.mesh != null:
+		var smat := region_node.mesh.surface_get_material(0) as ShaderMaterial
+		_expect(
+			"handoff: LOD1 shader fade disabled and depth_bias > 0",
+			smat != null
+			and is_equal_approx(float(smat.get_shader_parameter("fade_start")), 0.0)
+			and is_equal_approx(float(smat.get_shader_parameter("fade_end")), 0.0)
+			and float(smat.get_shader_parameter("depth_bias")) > 0.0,
+			""
+		)
+
+	# 1) APPROACH (1 -> 0): Move view center to (2, 0). Immediately after
+	# set_view_center() (before any process frames build LOD0), the LOD1 region
+	# MUST still exist so sky never shows through.
+	mesher.set_view_center(target_chunk, 6)
+	var still_present_before_lod0 := root_node.get_node_or_null("LodRegion_L1_1_0") as MeshInstance3D
+	_expect(
+		"handoff: LOD1 stays alive immediately after approach before LOD0 commits",
+		still_present_before_lod0 != null and still_present_before_lod0.visible,
+		""
+	)
+
+	# Pump frames so LOD0 commits and then LOD1 prunes cleanly.
+	await _pump_frames(25)
+	_expect("handoff: LOD0 chunk committed after approach", mesher.has_chunk_mesh(target_chunk), "")
+	var pruned_after_lod0 := root_node.get_node_or_null("LodRegion_L1_1_0") as MeshInstance3D
+	_expect(
+		"handoff: LOD1 pruned cleanly after LOD0 committed",
+		pruned_after_lod0 == null or not pruned_after_lod0.visible,
+		""
+	)
+
+	# 2) RETREAT (0 -> 1): Move view center back to (0, 0). Immediately after
+	# set_view_center(), LOD0 MUST still be present until LOD1 commits.
+	mesher.set_view_center(Vector2i.ZERO, 6)
+	_expect(
+		"handoff: LOD0 stays alive immediately after retreat before LOD1 commits",
+		mesher.has_chunk_mesh(target_chunk),
+		""
+	)
+
+	await _pump_frames(25)
+	var rebuilt_lod1 := root_node.get_node_or_null("LodRegion_L1_1_0") as MeshInstance3D
+	_expect("handoff: LOD1 rebuilt after retreat", rebuilt_lod1 != null and rebuilt_lod1.visible, "")
+	_expect(
+		"handoff: LOD0 dropped cleanly after LOD1 committed",
+		not mesher.has_chunk_mesh(target_chunk),
+		""
+	)
+
+	await _free_grid(grid, mesher)
 
 
 func _expect(label: String, condition: bool, detail: String = "") -> void:

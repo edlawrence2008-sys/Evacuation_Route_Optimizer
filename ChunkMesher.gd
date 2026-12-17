@@ -154,6 +154,9 @@ var _chunk_mip1: Dictionary = {}
 var _chunk_mip2: Dictionary = {}
 ## Active super-chunk MeshInstance3Ds keyed by Vector3i(lod, rx, rz).
 var _lod_region_nodes: Dictionary = {}
+## LOD0 chunks transitioning to LOD1+ whose meshes stay visible until their
+## target LOD region commits (chunk -> Vector3i target region_key).
+var _lod0_pending_retire: Dictionary = {}
 var _dirty_lod_regions: Dictionary = {}
 var _lod_region_generation: Dictionary = {}
 var _in_flight_lod_jobs: Dictionary = {}
@@ -347,6 +350,7 @@ func stop() -> void:
 	_chunk_mip1.clear()
 	_chunk_mip2.clear()
 	_chunk_lod.clear()
+	_lod0_pending_retire.clear()
 
 
 func _wait_for_all_jobs() -> void:
@@ -617,7 +621,10 @@ func _queue_chunk_if_lod_changed(chunk: Vector2i) -> void:
 			)
 
 	if needs_update:
-		if current_lod > 0 and desired != current_lod:
+		# When moving to a finer LOD (e.g. 1->0 or 2->1), keep the coarser LOD
+		# region intact until the finer mesh actually commits so sky never shows
+		# through. Only dirty the old region immediately when moving coarser.
+		if current_lod > 0 and desired > current_lod:
 			_mark_lod_region_dirty(_chunk_to_lod_region(chunk, current_lod))
 		_mark_lod_band_dirty(chunk)
 
@@ -3681,8 +3688,7 @@ static func _emit_ctm_item_mesh_job(
 func _commit_job_result(job: ChunkBuildJob, immediate_collision: bool = true) -> void:
 	var prev_lod: int = int(_chunk_lod.get(job.chunk, -1))
 	_chunk_lod[job.chunk] = 0
-	if prev_lod > 0 and _lod_enabled:
-		_mark_lod_region_dirty(_chunk_to_lod_region(job.chunk, prev_lod))
+	_lod0_pending_retire.erase(job.chunk)
 
 	var collision_mesh: ArrayMesh = null
 	if (
@@ -3707,6 +3713,19 @@ func _commit_job_result(job: ChunkBuildJob, immediate_collision: bool = true) ->
 		immediate_collision,
 		job.occluder_surface
 	)
+
+	# Now that the LOD0 mesh is committed and visible, allow any coarser LOD
+	# region covering this chunk to carve it out (or prune itself if empty).
+	if _lod_enabled:
+		for parent_lod: int in [1, 2]:
+			var r_key: Vector3i = _chunk_to_lod_region(job.chunk, parent_lod)
+			if (
+				prev_lod == parent_lod
+				or _lod_region_nodes.has(r_key)
+				or _dirty_lod_regions.has(r_key)
+				or _in_flight_lod_jobs.has(r_key)
+			):
+				_mark_lod_region_dirty(r_key)
 
 	if job.debug_colors:
 		print(
@@ -4026,6 +4045,7 @@ func _mark_chunk_lod_regions_dirty(chunk: Vector2i) -> void:
 
 
 func _drop_lod0_node(chunk: Vector2i) -> void:
+	_lod0_pending_retire.erase(chunk)
 	_bump_chunk_generation(chunk)
 	_remove_collision(chunk)
 	_remove_occluder(chunk)
@@ -4034,6 +4054,48 @@ func _drop_lod0_node(chunk: Vector2i) -> void:
 	if node != null and is_instance_valid(node):
 		_release_chunk_mesh_node(node)
 	_chunk_nodes.erase(chunk)
+
+
+func _is_lod0_ready(chunk: Vector2i) -> bool:
+	return (
+		_chunk_nodes.has(chunk)
+		and int(_chunk_lod.get(chunk, -1)) == 0
+		and not _lod0_pending_retire.has(chunk)
+	)
+
+
+func _chunk_needs_lod_coverage(chunk: Vector2i, lod: int) -> bool:
+	if not _within_mesh_radius(chunk) or not _has_chunk_for_lod(chunk):
+		return false
+	var desired: int = _desired_lod(chunk)
+	if desired == lod:
+		return true
+	# Atomic coverage handoff: keep coarser LOD covering this chunk until the
+	# finer mesh is actually committed and rendering.
+	if lod == 1 and desired == 0:
+		return not _is_lod0_ready(chunk)
+	if lod == 2 and desired == 1:
+		return not _lod_region_nodes.has(_chunk_to_lod_region(chunk, 1))
+	if lod == 2 and desired == 0:
+		return (
+			not _is_lod0_ready(chunk)
+			and not _lod_region_nodes.has(_chunk_to_lod_region(chunk, 1))
+		)
+	return false
+
+
+func _retire_pending_lod0_for_region(region_key: Vector3i) -> void:
+	if _lod0_pending_retire.is_empty():
+		return
+	var to_drop: Array[Vector2i] = []
+	for chunk: Vector2i in _lod0_pending_retire.keys():
+		if _lod0_pending_retire[chunk] == region_key:
+			if _desired_lod(chunk) != 0:
+				to_drop.append(chunk)
+			else:
+				_lod0_pending_retire.erase(chunk)
+	for chunk: Vector2i in to_drop:
+		_drop_lod0_node(chunk)
 
 
 func _has_chunk_for_lod(chunk: Vector2i) -> bool:
@@ -4046,9 +4108,9 @@ func has_chunk_mesh(chunk: Vector2i) -> bool:
 
 func _assign_chunk_to_lod_region(chunk: Vector2i, lod: int) -> void:
 	var prev_lod: int = int(_chunk_lod.get(chunk, -1))
-	_drop_lod0_node(chunk)
 
 	if not _has_chunk_for_lod(chunk):
+		_drop_lod0_node(chunk)
 		_chunk_lod.erase(chunk)
 		_chunk_mip1.erase(chunk)
 		_chunk_mip2.erase(chunk)
@@ -4056,8 +4118,19 @@ func _assign_chunk_to_lod_region(chunk: Vector2i, lod: int) -> void:
 			_mark_lod_region_dirty(_chunk_to_lod_region(chunk, prev_lod))
 		return
 
+	var target_region: Vector3i = _chunk_to_lod_region(chunk, lod)
+	if _chunk_nodes.has(chunk):
+		# Keep the LOD0 mesh visible while the target LOD region builds so
+		# retreating never exposes a sky gap; drop collision/occluder now.
+		_bump_chunk_generation(chunk)
+		_remove_collision(chunk)
+		_remove_occluder(chunk)
+		_lod0_pending_retire[chunk] = target_region
+	else:
+		_drop_lod0_node(chunk)
+
 	_chunk_lod[chunk] = lod
-	_mark_lod_region_dirty(_chunk_to_lod_region(chunk, lod))
+	_mark_lod_region_dirty(target_region)
 	if prev_lod > 0 and prev_lod != lod:
 		_mark_lod_region_dirty(_chunk_to_lod_region(chunk, prev_lod))
 
@@ -4254,11 +4327,10 @@ func _prepare_lod_region_job(
 	for dx: int in span:
 		for dz: int in span:
 			var chunk := Vector2i(region_key.y * span + dx, region_key.z * span + dz)
-			if not _within_mesh_radius(chunk) or _desired_lod(chunk) != lod:
+			if not _chunk_needs_lod_coverage(chunk, lod):
 				continue
-			if not _has_chunk_for_lod(chunk):
-				continue
-			_chunk_lod[chunk] = lod
+			if _desired_lod(chunk) == lod:
+				_chunk_lod[chunk] = lod
 			lod_chunks.append(chunk)
 
 	if lod_chunks.is_empty():
@@ -4339,13 +4411,16 @@ func _apply_lod_material_uniforms(lod: int, mat: Material) -> void:
 	if not (mat is ShaderMaterial):
 		return
 	var smat := mat as ShaderMaterial
-	if lod == 1 and lod0_radius_chunks > 0:
-		var chunk_m: float = float(NavGridMap.CHUNK_SIZE)
-		smat.set_shader_parameter("fade_start", maxf(0.0, float(lod0_radius_chunks - 1) * chunk_m))
-		smat.set_shader_parameter("fade_end", float(lod0_radius_chunks) * chunk_m)
-	else:
-		smat.set_shader_parameter("fade_start", 0.0)
-		smat.set_shader_parameter("fade_end", 0.0)
+	# Distance-based dither discard is disabled: atomic coverage handoff keeps
+	# coarse LODs opaque until finer chunks commit, and per-LOD depth_bias
+	# prevents z-fighting during the brief overlap window.
+	var bias: float = (
+		0.06 if lod == 1
+		else (0.14 if lod == 2 else (0.24 if lod == 3 else 0.35))
+	)
+	smat.set_shader_parameter("fade_start", 0.0)
+	smat.set_shader_parameter("fade_end", 0.0)
+	smat.set_shader_parameter("depth_bias", bias)
 	smat.set_shader_parameter("sun_direction", _lod_atmo_sun_dir)
 	smat.set_shader_parameter("sky_fog_color", _lod_atmo_sky_col)
 	smat.set_shader_parameter("sun_fog_color", _lod_atmo_sun_col)
@@ -4433,8 +4508,23 @@ func _commit_lod_region_job(job: VoxelLodBuilderScript.LodRegionJob) -> void:
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	mesh.surface_set_material(0, lod_mat)
 
+	_retire_pending_lod0_for_region(job.region_key)
+
+	# When an LOD1 region commits, let its parent LOD2 region carve out newly
+	# covered chunks now that LOD1 is rendering in front of it.
+	if job.lod == 1 and _lod_enabled:
+		var sample_chunk := Vector2i(job.region_key.y * 2, job.region_key.z * 2)
+		var parent_r2: Vector3i = _chunk_to_lod_region(sample_chunk, 2)
+		if (
+			_lod_region_nodes.has(parent_r2)
+			or _dirty_lod_regions.has(parent_r2)
+			or _in_flight_lod_jobs.has(parent_r2)
+		):
+			_mark_lod_region_dirty(parent_r2)
+
 
 func _remove_lod_region_node(region_key: Vector3i) -> void:
+	_retire_pending_lod0_for_region(region_key)
 	var gen: int = int(_lod_region_generation.get(region_key, 0)) + 1
 	_lod_region_generation[region_key] = gen
 	_dirty_lod_regions.erase(region_key)
@@ -4479,11 +4569,7 @@ func _prune_lod_regions() -> void:
 		for dx: int in span:
 			for dz: int in span:
 				var c := Vector2i(region_key.y * span + dx, region_key.z * span + dz)
-				if (
-					_within_mesh_radius(c)
-					and _desired_lod(c) == lod
-					and _has_chunk_for_lod(c)
-				):
+				if _chunk_needs_lod_coverage(c, lod):
 					keep = true
 					break
 			if keep:
@@ -4614,6 +4700,7 @@ func set_lod_enabled(enabled: bool) -> void:
 		_lod_region_masks.clear()
 		_chunk_mip1.clear()
 		_chunk_mip2.clear()
+		_lod0_pending_retire.clear()
 	else:
 		_update_lod_fade_uniforms()
 		_sync_horizon_ring()
@@ -4639,7 +4726,7 @@ func _sync_horizon_ring() -> void:
 		mesh_radius_chunks,
 		maxi(lod2_radius_chunks, lod3_radius_chunks)
 	)
-	var inner_m: float = maxf(48.0, float(outer_lod_chunks - 4) * 16.0 * _grid.cell_size.x)
+	var inner_m: float = maxf(48.0, float(outer_lod_chunks - 6) * 16.0 * _grid.cell_size.x)
 	var water_col: Color = (
 		_item_lod_colors.get(_lod_water_item, Color(0.18, 0.42, 0.68, 1.0))
 		if _lod_water_item >= 0
@@ -4833,6 +4920,7 @@ func get_lod_stats() -> Dictionary:
 
 
 func _remove_chunk_node(chunk: Vector2i) -> void:
+	_lod0_pending_retire.erase(chunk)
 	var prev_lod: int = int(_chunk_lod.get(chunk, -1))
 	_bump_chunk_generation(chunk)
 	_remove_collision(chunk)
