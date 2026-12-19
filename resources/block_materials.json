@@ -63,7 +63,7 @@
         "base_weight": 1.0,
         "buoyancy": 0.0,
         "flammability": 0.0,
-        "stability_reach": 9
+        "stability_reach": 10.0
       }
     },
     {
@@ -90,12 +90,12 @@
       ],
       "properties": {
         "base_durability": 0.2,
-        "base_path_cost": 1.0,
+        "base_path_cost": 1.5,
         "base_stability": 0.15,
         "base_weight": 0.9,
         "buoyancy": 0.0,
         "flammability": 0.0,
-        "stability_reach": 1.0
+        "stability_reach": 1
       }
     },
     {
@@ -138,7 +138,7 @@
       ],
       "properties": {
         "base_durability": 0.15,
-        "base_path_cost": 1.0,
+        "base_path_cost": 1.5,
         "base_stability": 0.1,
         "base_weight": 0.85,
         "buoyancy": 0.05,

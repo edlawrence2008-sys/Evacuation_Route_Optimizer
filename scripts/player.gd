@@ -234,11 +234,9 @@ func _apply_start_view() -> void:
 
 
 func _setup_movement_debug() -> void:
-	if not parameters.show_movement_debug or not OS.is_debug_build():
-		return
-
 	_debug_overlay = MovementDebugOverlay.new()
-	_debug_overlay.setup(self)
+	var start_open := parameters.show_movement_debug and OS.is_debug_build()
+	_debug_overlay.setup(self, start_open)
 	add_child(_debug_overlay)
 
 

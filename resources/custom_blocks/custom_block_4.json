@@ -1,6 +1,10 @@
 {
 	"cbm_group": "fence",
 	"cbm_kind": "fence",
+	"cbm_post_on_above": false,
+	"cbm_post_on_below": false,
+	"cbm_post_on_neighbor": false,
+	"cbm_post_spacing": 3,
 	"directional_kind": 2,
 	"display_name": "metal_support_colorbase",
 	"faces": {

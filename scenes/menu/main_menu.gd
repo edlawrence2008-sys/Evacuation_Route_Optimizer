@@ -7,6 +7,7 @@ extends Node3D
 const MENU_LAYER: int = 1 << 9
 const CREDITS_SCENE := "res://scenes/menu/credits.tscn"
 const BLOCK_EDITOR_SCENE := "res://scenes/menu/block_editor.tscn"
+const MODEL_IMPORTER_SCENE := "res://scenes/menu/model_importer.tscn"
 
 const PIXEL_FONT: Font = preload("res://font/dogica.ttf")
 
@@ -497,6 +498,8 @@ func _click_at(screen_position: Vector2) -> void:
 			_show_view("extras")
 		"block_editor":
 			_open_block_editor()
+		"model_importer":
+			_open_model_importer()
 		"credits":
 			_open_credits()
 		"settings":
@@ -722,6 +725,14 @@ func _open_block_editor() -> void:
 
 	if error != OK:
 		_hint.text = "COULD NOT LOAD BLOCK EDITOR"
+
+
+func _open_model_importer() -> void:
+	_play_ui(UI_SOUND_TRANSITION, -9.0)
+	var error := get_tree().change_scene_to_file(MODEL_IMPORTER_SCENE)
+
+	if error != OK:
+		_hint.text = "COULD NOT LOAD 3D MODEL IMPORTER"
 
 
 func _quit_game() -> void:

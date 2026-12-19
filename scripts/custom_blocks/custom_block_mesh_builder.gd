@@ -258,19 +258,6 @@ static func variant_boxes(shape: String, sub_variant: String = "default") -> Arr
 				{"size": Vector3(1.0, 1.0, 0.5), "offset": Vector3(0.0, 0.0, -0.25)},
 				{"size": Vector3(1.0, SLAB_HEIGHT, 0.5), "offset": Vector3(0.0, step_y, 0.25)},
 			]
-		"panel_stairs":
-			# Thin L-profile made of two 3/16 panels meeting cleanly at the corner.
-			var p_off := (1.0 - PANEL_THICKNESS) * 0.5
-			return [
-				{
-					"size": Vector3(1.0, 1.0, PANEL_THICKNESS),
-					"offset": Vector3(0.0, 0.0, -p_off),
-				},
-				{
-					"size": Vector3(1.0, PANEL_THICKNESS, 1.0 - PANEL_THICKNESS),
-					"offset": Vector3(0.0, -p_off, PANEL_THICKNESS * 0.5),
-				},
-			]
 		"bar":
 			var b_off := (1.0 - BAR_THICKNESS) * 0.5
 			match sub_variant:
@@ -338,6 +325,22 @@ static func build_cbm_parts(
 			parts["arm_-z"] = build_boxes_mesh([
 				{"size": Vector3(rail_w, rail_h, arm_len), "offset": Vector3(0.0, 0.25, -arm_center)},
 				{"size": Vector3(rail_w, rail_h, arm_len), "offset": Vector3(0.0, -0.125, -arm_center)},
+			], def, texture_cache)
+			parts["arm_no_post_+x"] = build_boxes_mesh([
+				{"size": Vector3(0.5, rail_h, rail_w), "offset": Vector3(0.25, 0.25, 0.0)},
+				{"size": Vector3(0.5, rail_h, rail_w), "offset": Vector3(0.25, -0.125, 0.0)},
+			], def, texture_cache)
+			parts["arm_no_post_-x"] = build_boxes_mesh([
+				{"size": Vector3(0.5, rail_h, rail_w), "offset": Vector3(-0.25, 0.25, 0.0)},
+				{"size": Vector3(0.5, rail_h, rail_w), "offset": Vector3(-0.25, -0.125, 0.0)},
+			], def, texture_cache)
+			parts["arm_no_post_+z"] = build_boxes_mesh([
+				{"size": Vector3(rail_w, rail_h, 0.5), "offset": Vector3(0.0, 0.25, 0.25)},
+				{"size": Vector3(rail_w, rail_h, 0.5), "offset": Vector3(0.0, -0.125, 0.25)},
+			], def, texture_cache)
+			parts["arm_no_post_-z"] = build_boxes_mesh([
+				{"size": Vector3(rail_w, rail_h, 0.5), "offset": Vector3(0.0, 0.25, -0.25)},
+				{"size": Vector3(rail_w, rail_h, 0.5), "offset": Vector3(0.0, -0.125, -0.25)},
 			], def, texture_cache)
 
 		"wall":
@@ -407,48 +410,25 @@ static func build_cbm_parts(
 			)
 
 		"stairs_connect":
-			if shape == "panel_stairs":
-				var p := PANEL_THICKNESS
-				var p_off := (1.0 - p) * 0.5
-				parts["straight"] = build_variant_mesh(def, "panel_stairs", "normal", texture_cache)
-				parts["outer_right"] = build_boxes_mesh([
-					{"size": Vector3(p, 1.0, p), "offset": Vector3(p_off, 0.0, -p_off)},
-					{"size": Vector3(1.0, p, 1.0), "offset": Vector3(0.0, -p_off, 0.0)},
-				], def, texture_cache)
-				parts["outer_left"] = build_boxes_mesh([
-					{"size": Vector3(p, 1.0, p), "offset": Vector3(-p_off, 0.0, -p_off)},
-					{"size": Vector3(1.0, p, 1.0), "offset": Vector3(0.0, -p_off, 0.0)},
-				], def, texture_cache)
-				parts["inner_right"] = build_boxes_mesh([
-					{"size": Vector3(1.0, 1.0, p), "offset": Vector3(0.0, 0.0, -p_off)},
-					{"size": Vector3(p, 1.0, 1.0 - p), "offset": Vector3(p_off, 0.0, p * 0.5)},
-					{"size": Vector3(1.0 - p, p, 1.0 - p), "offset": Vector3(-p * 0.5, -p_off, p * 0.5)},
-				], def, texture_cache)
-				parts["inner_left"] = build_boxes_mesh([
-					{"size": Vector3(1.0, 1.0, p), "offset": Vector3(0.0, 0.0, -p_off)},
-					{"size": Vector3(p, 1.0, 1.0 - p), "offset": Vector3(-p_off, 0.0, p * 0.5)},
-					{"size": Vector3(1.0 - p, p, 1.0 - p), "offset": Vector3(p * 0.5, -p_off, p * 0.5)},
-				], def, texture_cache)
-			else:
-				parts["straight"] = build_variant_mesh(def, "stairs", "normal", texture_cache)
-				parts["outer_right"] = build_boxes_mesh([
-					{"size": Vector3(1.0, 0.5, 1.0), "offset": Vector3(0.0, -0.25, 0.0)},
-					{"size": Vector3(0.5, 0.5, 0.5), "offset": Vector3(0.25, 0.25, -0.25)},
-				], def, texture_cache)
-				parts["outer_left"] = build_boxes_mesh([
-					{"size": Vector3(1.0, 0.5, 1.0), "offset": Vector3(0.0, -0.25, 0.0)},
-					{"size": Vector3(0.5, 0.5, 0.5), "offset": Vector3(-0.25, 0.25, -0.25)},
-				], def, texture_cache)
-				parts["inner_right"] = build_boxes_mesh([
-					{"size": Vector3(1.0, 0.5, 1.0), "offset": Vector3(0.0, -0.25, 0.0)},
-					{"size": Vector3(1.0, 0.5, 0.5), "offset": Vector3(0.0, 0.25, -0.25)},
-					{"size": Vector3(0.5, 0.5, 0.5), "offset": Vector3(0.25, 0.25, 0.25)},
-				], def, texture_cache)
-				parts["inner_left"] = build_boxes_mesh([
-					{"size": Vector3(1.0, 0.5, 1.0), "offset": Vector3(0.0, -0.25, 0.0)},
-					{"size": Vector3(1.0, 0.5, 0.5), "offset": Vector3(0.0, 0.25, -0.25)},
-					{"size": Vector3(0.5, 0.5, 0.5), "offset": Vector3(-0.25, 0.25, 0.25)},
-				], def, texture_cache)
+			parts["straight"] = build_variant_mesh(def, "stairs", "normal", texture_cache)
+			parts["outer_right"] = build_boxes_mesh([
+				{"size": Vector3(1.0, 0.5, 1.0), "offset": Vector3(0.0, -0.25, 0.0)},
+				{"size": Vector3(0.5, 0.5, 0.5), "offset": Vector3(0.25, 0.25, -0.25)},
+			], def, texture_cache)
+			parts["outer_left"] = build_boxes_mesh([
+				{"size": Vector3(1.0, 0.5, 1.0), "offset": Vector3(0.0, -0.25, 0.0)},
+				{"size": Vector3(0.5, 0.5, 0.5), "offset": Vector3(-0.25, 0.25, -0.25)},
+			], def, texture_cache)
+			parts["inner_right"] = build_boxes_mesh([
+				{"size": Vector3(1.0, 0.5, 1.0), "offset": Vector3(0.0, -0.25, 0.0)},
+				{"size": Vector3(1.0, 0.5, 0.5), "offset": Vector3(0.0, 0.25, -0.25)},
+				{"size": Vector3(0.5, 0.5, 0.5), "offset": Vector3(0.25, 0.25, 0.25)},
+			], def, texture_cache)
+			parts["inner_left"] = build_boxes_mesh([
+				{"size": Vector3(1.0, 0.5, 1.0), "offset": Vector3(0.0, -0.25, 0.0)},
+				{"size": Vector3(1.0, 0.5, 0.5), "offset": Vector3(0.0, 0.25, -0.25)},
+				{"size": Vector3(0.5, 0.5, 0.5), "offset": Vector3(-0.25, 0.25, 0.25)},
+			], def, texture_cache)
 	return parts
 
 
@@ -485,10 +465,6 @@ static func build_preview_texture(
 	elif shape == "stairs":
 		for y in range(0, 32):
 			for x in range(32, 64):
-				img.set_pixel(x, y, Color(0, 0, 0, 0))
-	elif shape == "panel_stairs":
-		for y in range(0, 52):
-			for x in range(12, 64):
 				img.set_pixel(x, y, Color(0, 0, 0, 0))
 	elif shape == "bar":
 		# Keep the entire front pattern visible in a centered 48x56 frame

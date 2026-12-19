@@ -288,14 +288,39 @@ static func _append_cbm_cells(
 				var nz := _store_cbm_connects(store, mesh_library, grid, full_opaque_cells, cell + Vector3i(0, 0, -1), spec)
 				var mask := (1 if px else 0) | (2 if nx else 0) | (4 if pz else 0) | (8 if nz else 0)
 
+				var is_straight := (mask == 3 or mask == 12)
+				var post_spacing := maxi(0, int(spec.get("post_spacing", 0)))
+				var cond_post := false
+				if kind == "fence" or kind == "wall":
+					if bool(spec.get("post_on_above", false)) and _store_cbm_has_non_same_group_block(store, grid, cell + Vector3i(0, 1, 0), spec):
+						cond_post = true
+					elif bool(spec.get("post_on_below", false)) and _store_cbm_has_non_same_group_block(store, grid, cell + Vector3i(0, -1, 0), spec):
+						cond_post = true
+					elif bool(spec.get("post_on_neighbor", false)) and (
+						_store_cbm_has_non_same_group_block(store, grid, cell + Vector3i(1, 0, 0), spec)
+						or _store_cbm_has_non_same_group_block(store, grid, cell + Vector3i(-1, 0, 0), spec)
+						or _store_cbm_has_non_same_group_block(store, grid, cell + Vector3i(0, 0, 1), spec)
+						or _store_cbm_has_non_same_group_block(store, grid, cell + Vector3i(0, 0, -1), spec)
+					):
+						cond_post = true
+
+				var fence_no_post := false
 				if kind == "fence":
-					var p := (parts_map as Dictionary).get("post") as Mesh
-					if p != null:
-						selected_meshes.append({"mesh": p, "basis": Basis.IDENTITY})
+					var has_post := true
+					if post_spacing > 0 and is_straight and not cond_post:
+						var axis_coord := cell.x if mask == 3 else cell.z
+						has_post = (posmod(axis_coord, post_spacing + 1) == 0)
+					fence_no_post = not has_post
+					if has_post:
+						var p := (parts_map as Dictionary).get("post") as Mesh
+						if p != null:
+							selected_meshes.append({"mesh": p, "basis": Basis.IDENTITY})
 				elif kind == "wall":
-					var has_above := store.get_value(cell + Vector3i(0, 1, 0)) >= 0
-					var is_straight := (mask == 3 or mask == 12)
-					var post_key := "post_low" if (is_straight and not has_above) else "post_tall"
+					var has_tall_post := (not is_straight) or cond_post
+					if not has_tall_post and post_spacing > 0:
+						var axis_coord := cell.x if mask == 3 else cell.z
+						has_tall_post = (posmod(axis_coord, post_spacing + 1) == 0)
+					var post_key := "post_tall" if has_tall_post else "post_low"
 					var p := (parts_map as Dictionary).get(post_key) as Mesh
 					if p != null:
 						selected_meshes.append({"mesh": p, "basis": Basis.IDENTITY})
@@ -305,14 +330,13 @@ static func _append_cbm_cells(
 						if p != null:
 							selected_meshes.append({"mesh": p, "basis": Basis.IDENTITY})
 
-				if px and (parts_map as Dictionary).has("arm_+x"):
-					selected_meshes.append({"mesh": (parts_map as Dictionary)["arm_+x"], "basis": Basis.IDENTITY})
-				if nx and (parts_map as Dictionary).has("arm_-x"):
-					selected_meshes.append({"mesh": (parts_map as Dictionary)["arm_-x"], "basis": Basis.IDENTITY})
-				if pz and (parts_map as Dictionary).has("arm_+z"):
-					selected_meshes.append({"mesh": (parts_map as Dictionary)["arm_+z"], "basis": Basis.IDENTITY})
-				if nz and (parts_map as Dictionary).has("arm_-z"):
-					selected_meshes.append({"mesh": (parts_map as Dictionary)["arm_-z"], "basis": Basis.IDENTITY})
+				var arm_prefix := "arm_no_post_" if (kind == "fence" and fence_no_post) else "arm_"
+				for dir_pair: Array in [[px, "+x"], [nx, "-x"], [pz, "+z"], [nz, "-z"]]:
+					if bool(dir_pair[0]):
+						var dkey := String(dir_pair[1])
+						var arm_mesh: Variant = (parts_map as Dictionary).get(arm_prefix + dkey, (parts_map as Dictionary).get("arm_" + dkey))
+						if arm_mesh is Mesh:
+							selected_meshes.append({"mesh": arm_mesh, "basis": Basis.IDENTITY})
 
 			"stairs_connect":
 				var basis := _basis_for(orientation, orientation_provider)
@@ -353,7 +377,8 @@ static func _store_cbm_connects(
 	nb_cell: Vector3i,
 	self_spec: Dictionary
 ) -> bool:
-	if full_opaque_cells.has(nb_cell):
+	var connect_non_group := bool(self_spec.get("connect_non_group", false))
+	if connect_non_group and full_opaque_cells.has(nb_cell):
 		return true
 	var packed := store.get_value(nb_cell)
 	if packed < 0:
@@ -363,10 +388,31 @@ static func _store_cbm_connects(
 		var nb_spec := grid.get_cbm_spec(nb_item)
 		var g1 := String(self_spec.get("group", ""))
 		var g2 := String(nb_spec.get("group", ""))
-		if not g1.is_empty() and g1 == g2:
-			return true
+		if not g1.is_empty() or not g2.is_empty():
+			return g1 == g2
 		return String(self_spec.get("kind", "")) == String(nb_spec.get("kind", ""))
-	return is_full_block_item(mesh_library, nb_item)
+	return connect_non_group and is_full_block_item(mesh_library, nb_item)
+
+
+static func _store_cbm_has_non_same_group_block(
+	store: VoxelSectionStore,
+	grid: NavGridMap,
+	nb_cell: Vector3i,
+	self_spec: Dictionary
+) -> bool:
+	var packed := store.get_value(nb_cell)
+	if packed < 0:
+		return false
+	var nb_item := VoxelSectionStore.unpack_item(packed)
+	if grid.is_cbm_item(nb_item):
+		var nb_spec := grid.get_cbm_spec(nb_item)
+		var g1 := String(self_spec.get("group", ""))
+		var g2 := String(nb_spec.get("group", ""))
+		if not g1.is_empty() and g1 == g2:
+			return false
+		if g1.is_empty() and String(self_spec.get("kind", "")) == String(nb_spec.get("kind", "")):
+			return false
+	return true
 
 
 static func is_greedy_cube_item(

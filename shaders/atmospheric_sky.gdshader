@@ -19,9 +19,8 @@ void sky() {
 	if (LIGHT0_ENABLED) {
 		float sun_dot = max(dot(EYEDIR, LIGHT0_DIRECTION), 0.0);
 		float glow = pow(sun_dot, sun_glow_power);
-		// Blend out the blue/purple sky behind the sun so dusk/dawn glow stays warm
-		col = mix(col, sun_glow_color, clamp(glow * 0.78, 0.0, 0.88));
-		col += sun_glow_color * glow * 0.45;
+		// Purely additive warm Mie glow so dusk/dawn never darkens the horizon.
+		col += sun_glow_color * glow * 0.85;
 		float disc = smoothstep(0.9992, 0.9996, sun_dot);
 		col += sun_glow_color * disc * 3.0;
 	}

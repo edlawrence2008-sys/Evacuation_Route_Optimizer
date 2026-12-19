@@ -60,6 +60,10 @@ const USEABLE_SCENE_PATHS := [
 	"res://scenes/useables/rope_tool.tscn",
 	"res://scenes/useables/camera_tablet.tscn",
 	"res://scenes/useables/flashlight.tscn",
+	"res://scenes/useables/model_importer_tool.tscn",
+	"res://scenes/useables/select_tool.tscn",
+	"res://scenes/useables/sublevel_highlighter.tscn",
+	"res://scenes/useables/sublevel_deleter.tscn",
 ]
 
 ## Property-tab row labels -> canonical BlockMaterials keys.
@@ -680,10 +684,7 @@ func _get_item_tags(item_name: String) -> Array[String]:
 	if lower.begins_with("connect_"):
 		clean = clean.substr(8)
 		lower = clean.to_lower()
-	if lower.begins_with("panel_stairs_"):
-		tags.append("Panel Stairs")
-		clean = clean.substr(13)
-	elif lower.begins_with("bar_center_"):
+	if lower.begins_with("bar_center_"):
 		tags.append("Bar")
 		clean = clean.substr(11)
 	elif lower.begins_with("bar_top_"):
@@ -2714,9 +2715,6 @@ func _format_item_title(item_name: String) -> String:
 		return "Water " + clean.substr(6).capitalize()
 	if lower.begins_with("connect_"):
 		material_name = clean.substr(8)
-	elif lower.begins_with("panel_stairs_"):
-		material_name = clean.substr(13)
-		shape = "Panel Stairs"
 	elif lower.begins_with("bar_center_"):
 		material_name = clean.substr(11)
 		shape = "Bar"

@@ -116,9 +116,9 @@ void fragment() {
 	}
 
 	float fog_t = 1.0 - (1.0 - far_t) * (1.0 - height_t);
-	vec3 view_dir = normalize(v_world_pos - CAMERA_POSITION_WORLD);
-	float sun_align = pow(max(dot(view_dir, normalize(sun_direction)), 0.0), 3.0);
-	vec3 fog_col = mix(sky_fog_color, sun_fog_color, sun_align * 0.75);
+	// Match WorldEnvironment (fog_sun_scatter = 0.0, fog_light_color = horizon)
+	// so LOD1..LOD4 never pick up a bright moonlight glow at night.
+	vec3 fog_col = sky_fog_color;
 
 	ALBEDO = mix(base_col, fog_col, clamp(fog_t, 0.0, 1.0) * fog_strength);
 	ROUGHNESS = roughness_val;

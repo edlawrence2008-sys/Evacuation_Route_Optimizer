@@ -12,6 +12,12 @@
 			"scene": "res://scenes/placeables/device/device_channel_relay.tscn",
 			"viewmodel": "scene"
 		},
+		"res://scenes/placeables/device/device_clock.tscn": {
+			"icon": "res://resources/voxel_items/device_clock.tres",
+			"mesh": "",
+			"scene": "res://scenes/placeables/device/device_clock.tscn",
+			"viewmodel": "scene"
+		},
 		"res://scenes/placeables/device/device_evac_monitor.tscn": {
 			"icon": "res://resources/voxel_items/device_evac_monitor.tres",
 			"mesh": "",
@@ -104,15 +110,15 @@
 		},
 		"res://scenes/placeables/foilage/foliage_manila_palm_tree_1.tscn": {
 			"icon": "res://resources/voxel_items/foliage_manila_palm_tree_1.tres",
-			"mesh": "res://resources/voxel_items/foliage_manila_palm_tree_1_item.res",
+			"mesh": "",
 			"scene": "res://scenes/placeables/foilage/foliage_manila_palm_tree_1.tscn",
-			"viewmodel": "extruded"
+			"viewmodel": "scene"
 		},
 		"res://scenes/placeables/foilage/foliage_manila_palm_tree_short_1.tscn": {
 			"icon": "res://resources/voxel_items/foliage_manila_palm_tree_short_1.tres",
-			"mesh": "res://resources/voxel_items/foliage_manila_palm_tree_short_1_item.res",
+			"mesh": "",
 			"scene": "res://scenes/placeables/foilage/foliage_manila_palm_tree_short_1.tscn",
-			"viewmodel": "extruded"
+			"viewmodel": "scene"
 		},
 		"res://scenes/placeables/foilage/foliage_short_grass.tscn": {
 			"icon": "res://resources/voxel_items/foliage_short_grass.tres",
@@ -134,27 +140,27 @@
 		},
 		"res://scenes/placeables/foilage/foliage_thin_tree_1.tscn": {
 			"icon": "res://resources/voxel_items/foliage_thin_tree_1.tres",
-			"mesh": "res://resources/voxel_items/foliage_thin_tree_1_item.res",
+			"mesh": "",
 			"scene": "res://scenes/placeables/foilage/foliage_thin_tree_1.tscn",
-			"viewmodel": "extruded"
+			"viewmodel": "scene"
 		},
 		"res://scenes/placeables/foilage/foliage_thin_tree_2.tscn": {
 			"icon": "res://resources/voxel_items/foliage_thin_tree_2.tres",
-			"mesh": "res://resources/voxel_items/foliage_thin_tree_2_item.res",
+			"mesh": "",
 			"scene": "res://scenes/placeables/foilage/foliage_thin_tree_2.tscn",
-			"viewmodel": "extruded"
+			"viewmodel": "scene"
 		},
 		"res://scenes/placeables/foilage/foliage_thin_tree_3.tscn": {
 			"icon": "res://resources/voxel_items/foliage_thin_tree_3.tres",
-			"mesh": "res://resources/voxel_items/foliage_thin_tree_3_item.res",
+			"mesh": "",
 			"scene": "res://scenes/placeables/foilage/foliage_thin_tree_3.tscn",
-			"viewmodel": "extruded"
+			"viewmodel": "scene"
 		},
 		"res://scenes/placeables/foilage/foliage_thin_tree_4.tscn": {
 			"icon": "res://resources/voxel_items/foliage_thin_tree_4.tres",
-			"mesh": "res://resources/voxel_items/foliage_thin_tree_4_item.res",
+			"mesh": "",
 			"scene": "res://scenes/placeables/foilage/foliage_thin_tree_4.tscn",
-			"viewmodel": "extruded"
+			"viewmodel": "scene"
 		},
 		"res://scenes/placeables/sim/sim_evac_point.tscn": {
 			"icon": "res://resources/voxel_items/sim_evac_point.tres",
@@ -216,6 +222,12 @@
 			"scene": "res://scenes/useables/hanging_wire_tool.tscn",
 			"viewmodel": "scene"
 		},
+		"res://scenes/useables/model_importer_tool.tscn": {
+			"icon": "res://resources/voxel_items/model_importer_tool.tres",
+			"mesh": "",
+			"scene": "res://scenes/useables/model_importer_tool.tscn",
+			"viewmodel": "scene"
+		},
 		"res://scenes/useables/nav_bodifier.tscn": {
 			"icon": "res://resources/voxel_items/nav_bodifier.tres",
 			"mesh": "",
@@ -240,10 +252,28 @@
 			"scene": "res://scenes/useables/route_paint_tool.tscn",
 			"viewmodel": "scene"
 		},
+		"res://scenes/useables/select_tool.tscn": {
+			"icon": "res://resources/voxel_items/select_tool.tres",
+			"mesh": "",
+			"scene": "res://scenes/useables/select_tool.tscn",
+			"viewmodel": "scene"
+		},
 		"res://scenes/useables/static_bodifier.tscn": {
 			"icon": "res://resources/voxel_items/static_bodifier.tres",
 			"mesh": "",
 			"scene": "res://scenes/useables/static_bodifier.tscn",
+			"viewmodel": "scene"
+		},
+		"res://scenes/useables/sublevel_deleter.tscn": {
+			"icon": "res://resources/voxel_items/sublevel_deleter.tres",
+			"mesh": "",
+			"scene": "res://scenes/useables/sublevel_deleter.tscn",
+			"viewmodel": "scene"
+		},
+		"res://scenes/useables/sublevel_highlighter.tscn": {
+			"icon": "res://resources/voxel_items/sublevel_highlighter.tres",
+			"mesh": "",
+			"scene": "res://scenes/useables/sublevel_highlighter.tscn",
 			"viewmodel": "scene"
 		},
 		"res://scenes/useables/water_flattener.tscn": {
@@ -271,5 +301,5 @@
 			"viewmodel": "scene"
 		}
 	},
-	"version": 1
+	"version": 1.0
 }

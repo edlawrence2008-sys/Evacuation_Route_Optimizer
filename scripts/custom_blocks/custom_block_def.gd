@@ -9,7 +9,6 @@ const ALL_VARIANTS: Array[String] = [
 	"slab",
 	"panel",
 	"stairs",
-	"panel_stairs",
 	"bar",
 ]
 const CBM_KINDS: Array[String] = [
@@ -38,6 +37,11 @@ var faces: Dictionary = {}
 var variants: Array[String] = ["block"]
 var cbm_kind: String = "none"
 var cbm_group: String = ""
+var cbm_connect_non_group: bool = false
+var cbm_post_spacing: int = 0
+var cbm_post_on_above: bool = false
+var cbm_post_on_below: bool = false
+var cbm_post_on_neighbor: bool = false
 var variant_ids: Dictionary = {}
 
 
@@ -197,16 +201,6 @@ func variant_slots() -> Array[Dictionary]:
 			"cbm_kind": stair_cbm,
 		})
 
-	if has_variant("panel_stairs"):
-		var pstair_cbm := "stairs_connect" if cbm_kind == "stairs_connect" else "none"
-		result.append({
-			"slot_key": "panel_stairs",
-			"item_name": "Custom_Panel_Stairs_" + s + cb_suffix,
-			"shape": "panel_stairs",
-			"sub_variant": "normal",
-			"cbm_kind": pstair_cbm,
-		})
-
 	if has_variant("bar"):
 		var bar_cbm := "bar_connect" if cbm_kind == "bar_connect" else "none"
 		result.append({
@@ -262,6 +256,11 @@ func to_dict() -> Dictionary:
 		"variants": variants.duplicate(),
 		"cbm_kind": cbm_kind,
 		"cbm_group": cbm_group,
+		"cbm_connect_non_group": cbm_connect_non_group,
+		"cbm_post_spacing": cbm_post_spacing,
+		"cbm_post_on_above": cbm_post_on_above,
+		"cbm_post_on_below": cbm_post_on_below,
+		"cbm_post_on_neighbor": cbm_post_on_neighbor,
 		"variant_ids": vids_out,
 	}
 
@@ -302,6 +301,12 @@ static func from_dict(d: Dictionary) -> RefCounted:
 	var raw_cbm := String(d.get("cbm_kind", "none"))
 	def.cbm_kind = raw_cbm if CBM_KINDS.has(raw_cbm) else "none"
 	def.cbm_group = String(d.get("cbm_group", ""))
+	var default_connect: bool = (def.cbm_kind == "wall" or def.cbm_kind == "bar_connect")
+	def.cbm_connect_non_group = bool(d.get("cbm_connect_non_group", default_connect))
+	def.cbm_post_spacing = maxi(0, int(d.get("cbm_post_spacing", 0)))
+	def.cbm_post_on_above = bool(d.get("cbm_post_on_above", false))
+	def.cbm_post_on_below = bool(d.get("cbm_post_on_below", false))
+	def.cbm_post_on_neighbor = bool(d.get("cbm_post_on_neighbor", false))
 
 	var raw_vids: Variant = d.get("variant_ids", {})
 	if raw_vids is Dictionary:

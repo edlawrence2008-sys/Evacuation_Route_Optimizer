@@ -13,7 +13,7 @@ const MAP_RES: int = 256
 const TEXEL_BLOCKS: int = 16
 const RECENTER_THRESHOLD_BLOCKS: float = 256.0
 const RING_ANGULAR_SEGMENTS: int = 128
-const RING_RADIAL_RINGS: int = 44
+const RING_RADIAL_RINGS: int = 64
 
 var _root: Node3D = null
 var _mesh_instance: MeshInstance3D = null
@@ -71,7 +71,7 @@ func setup(
 	_cell_size = cell_size
 	_ocean_sea_level = ocean_sea_level
 	_water_color = water_color
-	_inner_radius = maxf(inner_radius, 32.0)
+	_inner_radius = maxf(inner_radius, 16.0)
 	_outer_radius = maxf(outer_radius, _inner_radius + 256.0)
 
 	if _material == null:
@@ -97,7 +97,7 @@ func setup(
 
 
 func update_radii(inner_radius: float, outer_radius: float) -> void:
-	var next_inner: float = maxf(inner_radius, 32.0)
+	var next_inner: float = maxf(inner_radius, 16.0)
 	var next_outer: float = maxf(outer_radius, next_inner + 256.0)
 	if absf(next_inner - _inner_radius) > 4.0 or absf(next_outer - _outer_radius) > 16.0:
 		_inner_radius = next_inner
@@ -139,8 +139,17 @@ func set_atmosphere(
 	_material.set_shader_parameter(&"sky_fog_color", sky_col)
 	_material.set_shader_parameter(&"sun_fog_color", sun_col)
 	_material.set_shader_parameter(&"fog_start", fog_start)
-	_material.set_shader_parameter(&"fog_end", maxf(fog_end, _outer_radius * 0.9))
-	_material.set_shader_parameter(&"fog_strength", fog_strength)
+	_material.set_shader_parameter(&"fog_end", maxf(fog_start + 1.0, fog_end))
+	# Horizon shader uses fog_disabled (to avoid compressed-DEPTH fog issues),
+	# so map any active WorldEnvironment fog to full 1.0 opacity at fog_end.
+	_material.set_shader_parameter(&"fog_strength", 1.0 if fog_strength > 0.001 else 0.0)
+
+
+func set_near_drop(drop_meters: float, drop_radius: float) -> void:
+	if _material == null:
+		return
+	_material.set_shader_parameter(&"near_drop_meters", maxf(0.0, drop_meters))
+	_material.set_shader_parameter(&"near_drop_radius", maxf(16.0, drop_radius))
 
 
 func update_center(view_chunk: Vector2i, threaded: bool = true) -> void:
@@ -236,8 +245,10 @@ static func _execute_bake(job: HorizonBakeJob) -> void:
 		if not cols.is_empty() and String(cols.get("mode", "")) == "columns":
 			var padded_span: int = int(cols.get("grid_span", 0))
 			var col_top: PackedInt32Array = cols.get("col_top", PackedInt32Array())
+			var world_h: PackedInt32Array = cols.get("world_heights", PackedInt32Array())
 			var col_surf: PackedInt32Array = cols.get("surf_items", PackedInt32Array())
-			if padded_span >= res + 2 and col_top.size() >= padded_span * padded_span:
+			var use_world_h: bool = world_h.size() >= padded_span * padded_span
+			if padded_span >= res + 2 and (use_world_h or col_top.size() >= padded_span * padded_span):
 				heights.resize(res * res)
 				surf_items.resize(res * res)
 				var has_surf: bool = col_surf.size() >= padded_span * padded_span
@@ -245,7 +256,13 @@ static func _execute_bake(job: HorizonBakeJob) -> void:
 					var src_row: int = (iz + 1) * padded_span + 1
 					var dst_row: int = iz * res
 					for ix in res:
-						heights[dst_row + ix] = col_top[src_row + ix]
+						# col_top is quantized in coarse `step` units; prefer exact
+						# world-block `world_heights` so mountains are never squashed 16x.
+						heights[dst_row + ix] = (
+							world_h[src_row + ix]
+							if use_world_h
+							else col_top[src_row + ix] * step
+						)
 						surf_items[dst_row + ix] = col_surf[src_row + ix] if has_surf else -1
 
 	if heights.is_empty() and (
@@ -373,9 +390,10 @@ static func build_ring_mesh(inner_radius: float, outer_radius: float) -> ArrayMe
 	var norms := PackedVector3Array()
 	var inds := PackedInt32Array()
 
-	var vert_count: int = (rings + 1) * segs
-	verts.resize(vert_count)
-	norms.resize(vert_count)
+	var ring_vert_count: int = (rings + 1) * segs
+	var center_idx: int = ring_vert_count
+	verts.resize(ring_vert_count + 1)
+	norms.resize(ring_vert_count + 1)
 
 	var ratio: float = outer_radius / maxf(inner_radius, 1.0)
 	for r_i in range(rings + 1):
@@ -387,8 +405,19 @@ static func build_ring_mesh(inner_radius: float, outer_radius: float) -> ArrayMe
 			verts[row + s_i] = Vector3(cos(angle) * rad, 0.0, sin(angle) * rad)
 			norms[row + s_i] = Vector3.UP
 
-	inds.resize(rings * segs * 6)
+	# Cap the center (0..inner_radius) so the horizon mesh forms a continuous
+	# full disc under all real chunks and LODs with zero central sky hole.
+	verts[center_idx] = Vector3.ZERO
+	norms[center_idx] = Vector3.UP
+
+	inds.resize(rings * segs * 6 + segs * 3)
 	var write_i: int = 0
+	for s_i in segs:
+		var s_next: int = (s_i + 1) % segs
+		inds[write_i + 0] = center_idx
+		inds[write_i + 1] = s_i
+		inds[write_i + 2] = s_next
+		write_i += 3
 	for r_i in rings:
 		var r0: int = r_i * segs
 		var r1: int = (r_i + 1) * segs

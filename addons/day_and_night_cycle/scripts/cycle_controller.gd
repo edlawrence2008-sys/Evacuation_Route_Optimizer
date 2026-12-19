@@ -136,10 +136,14 @@ var _phase_fog_density: float = 0.0
 var _phase_vol_fog_density: float = 0.0
 
 var _sun_sprite: Sprite3D
+var _sun_glow_sprite: Sprite3D
 var _moon_sprite: Sprite3D
+var _moon_glow_sprite: Sprite3D
 var _rainbow_sprite: Sprite3D
 var _default_sun_texture: Texture2D
+var _default_sun_glow_texture: Texture2D
 var _default_moon_texture: Texture2D
+var _default_moon_glow_texture: Texture2D
 var _default_rainbow_texture: Texture2D
 
 var _storm_timer: float = 0.0
@@ -503,6 +507,10 @@ func _update_sky_colors(day_progress: float, night_progress: float) -> void:
 		procedural.sky_horizon_color = horizon
 		procedural.ground_horizon_color = horizon
 		procedural.ground_bottom_color = horizon
+		# Disable ProceduralSkyMaterial's built-in sun disc/halo because it
+		# mixes with dim dusk/dawn DirectionalLight3D colors and creates a dark
+		# blotch behind our dedicated unshaded sun sprite + additive glow.
+		procedural.sun_angle_max = 0.0
 		procedural.energy_multiplier = maxf(
 			procedural.energy_multiplier,
 			0.0
@@ -763,35 +771,59 @@ func _load_default_disc_textures() -> void:
 func _setup_sky_sprites() -> void:
 	_default_sun_texture = _make_disc_texture(
 		Color(1.0, 1.0, 1.0, 1.0),
-		Color(1.0, 0.86, 0.55, 0.55),
+		Color(1.0, 0.92, 0.7, 0.55),
 		128
 	)
+	_default_sun_glow_texture = _make_glow_texture(128)
 	_default_moon_texture = _make_disc_texture(
-		Color(0.92, 0.96, 1.0, 1.0),
-		Color(0.55, 0.66, 0.9, 0.45),
+		Color(0.95, 0.98, 1.0, 1.0),
+		Color(0.75, 0.84, 1.0, 0.45),
 		128
 	)
+	_default_moon_glow_texture = _make_glow_texture(128)
 	_default_rainbow_texture = _make_rainbow_texture(256)
 
+	_sun_glow_sprite = _make_sky_sprite(
+		"SunGlow",
+		_default_sun_glow_texture,
+		BaseMaterial3D.BILLBOARD_ENABLED,
+		sun_disc_size * 3.4,
+		true,
+		-2
+	)
 	_sun_sprite = _make_sky_sprite(
 		"SunDisc",
 		_default_sun_texture,
 		BaseMaterial3D.BILLBOARD_ENABLED,
-		sun_disc_size
+		sun_disc_size,
+		false,
+		-1
+	)
+	_moon_glow_sprite = _make_sky_sprite(
+		"MoonGlow",
+		_default_moon_glow_texture,
+		BaseMaterial3D.BILLBOARD_ENABLED,
+		moon_disc_size * 2.4,
+		true,
+		-2
 	)
 	_moon_sprite = _make_sky_sprite(
 		"MoonDisc",
 		_default_moon_texture,
 		BaseMaterial3D.BILLBOARD_ENABLED,
-		moon_disc_size
+		moon_disc_size,
+		false,
+		-1
 	)
 	_rainbow_sprite = _make_sky_sprite(
 		"Rainbow",
 		_default_rainbow_texture,
 		BaseMaterial3D.BILLBOARD_FIXED_Y,
-		rainbow_size
+		rainbow_size,
+		false,
+		-3
 	)
-	_rainbow_sprite.modulate = Color(1, 1, 1, 0)
+	_set_sky_sprite_color(_rainbow_sprite, Color(1, 1, 1, 0))
 
 	_refresh_disc_textures()
 
@@ -800,7 +832,9 @@ func _make_sky_sprite(
 	sprite_name: String,
 	texture: Texture2D,
 	billboard_mode: BaseMaterial3D.BillboardMode,
-	size: float
+	size: float,
+	additive: bool = false,
+	render_prio: int = -1
 ) -> Sprite3D:
 	var sprite := Sprite3D.new()
 	sprite.name = sprite_name
@@ -808,19 +842,46 @@ func _make_sky_sprite(
 	sprite.billboard = billboard_mode
 	sprite.shaded = false
 	sprite.transparent = true
-	sprite.texture_filter = (
-		BaseMaterial3D.TEXTURE_FILTER_NEAREST
-		if texture.get_width() <= 64
-		else BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	)
 	sprite.no_depth_test = false
 	sprite.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	sprite.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	sprite.top_level = true
 	sprite.visible = false
 	sprite.pixel_size = size / maxf(float(texture.get_width()), 1.0)
+
+	# Explicit unshaded, fog-exempt, shadow-exempt material so distance fog,
+	# volumetric fog, ambient tinting, and shadow maps never darken celestial bodies.
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD if additive else BaseMaterial3D.BLEND_MODE_MIX
+	mat.billboard_mode = billboard_mode
+	mat.disable_fog = true
+	mat.disable_receive_shadows = true
+	mat.disable_ambient_light = true
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.albedo_texture = texture
+	mat.texture_filter = (
+		BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		if texture.get_width() <= 64
+		else BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	)
+	mat.render_priority = render_prio
+	sprite.material_override = mat
+
 	add_child(sprite)
 	return sprite
+
+
+func _set_sky_sprite_color(sprite: Sprite3D, color: Color) -> void:
+	if sprite == null:
+		return
+	var mat := sprite.material_override as StandardMaterial3D
+	if mat != null:
+		mat.albedo_color = color
+	else:
+		sprite.modulate = color
 
 
 func _refresh_disc_textures() -> void:
@@ -841,11 +902,34 @@ func _apply_disc_filter(sprite: Sprite3D) -> void:
 	if sprite == null or sprite.texture == null:
 		return
 
-	sprite.texture_filter = (
+	var filt := (
 		BaseMaterial3D.TEXTURE_FILTER_NEAREST
 		if sprite.texture.get_width() <= 64
 		else BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	)
+	sprite.texture_filter = filt
+	var mat := sprite.material_override as StandardMaterial3D
+	if mat != null:
+		mat.albedo_texture = sprite.texture
+		mat.texture_filter = filt
+
+
+func _make_glow_texture(size: int) -> Texture2D:
+	var image := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var half := float(size) * 0.5
+	for y in size:
+		for x in size:
+			var dx := (float(x) + 0.5 - half) / half
+			var dy := (float(y) + 0.5 - half) / half
+			var r := sqrt(dx * dx + dy * dy)
+			if r >= 1.0:
+				image.set_pixel(x, y, Color(1.0, 1.0, 1.0, 0.0))
+			else:
+				# Smooth radial falloff that adds light without hard rings.
+				var t := 1.0 - r
+				var alpha := t * t * t * 0.85
+				image.set_pixel(x, y, Color(1.0, 1.0, 1.0, alpha))
+	return ImageTexture.create_from_image(image)
 
 
 func _make_disc_texture(
@@ -926,6 +1010,40 @@ func _update_sky_bodies() -> void:
 		else 0.0
 	)
 
+	# Warm, luminous sun color that shifts from bright sunlit gold at midday
+	# to vibrant golden-amber at dusk/dawn (never muddy or dark).
+	var midday_sun := Color(
+		sun_disc_color.r * 1.15,
+		sun_disc_color.g * 1.12,
+		sun_disc_color.b * 1.05,
+		1.0
+	)
+	var dusk_sun := Color(1.3, 0.78, 0.36, 1.0)
+	var effective_sun := midday_sun.lerp(dusk_sun, clampf(_sunset_blend, 0.0, 1.0))
+
+	var midday_glow := Color(0.55, 0.48, 0.30, 1.0)
+	var dusk_glow := Color(0.95, 0.45, 0.14, 1.0)
+	var effective_sun_glow := midday_glow.lerp(dusk_glow, clampf(_sunset_blend, 0.0, 1.0))
+
+	if _sun_glow_sprite != null:
+		_sun_glow_sprite.visible = sun_alpha > 0.01
+		_sun_glow_sprite.global_position = (
+			camera_position + _sun_dir * (sky_disc_distance + 2.0)
+		)
+		var glow_scale := lerpf(3.0, 4.4, clampf(_sunset_blend, 0.0, 1.0))
+		_sun_glow_sprite.pixel_size = (
+			(sun_disc_size * glow_scale)
+			/ maxf(float(_sun_glow_sprite.texture.get_width()), 1.0)
+			if _sun_glow_sprite.texture != null
+			else 0.01
+		)
+		_set_sky_sprite_color(_sun_glow_sprite, Color(
+			effective_sun_glow.r * sun_alpha,
+			effective_sun_glow.g * sun_alpha,
+			effective_sun_glow.b * sun_alpha,
+			sun_alpha
+		))
+
 	if _sun_sprite != null:
 		_sun_sprite.visible = sun_alpha > 0.01
 		_sun_sprite.global_position = (
@@ -936,12 +1054,31 @@ func _update_sky_bodies() -> void:
 			if _sun_sprite.texture != null
 			else 0.01
 		)
-		_sun_sprite.modulate = Color(
-			sun_disc_color.r,
-			sun_disc_color.g,
-			sun_disc_color.b,
+		_set_sky_sprite_color(_sun_sprite, Color(
+			effective_sun.r,
+			effective_sun.g,
+			effective_sun.b,
 			sun_alpha
+		))
+
+	if _moon_glow_sprite != null:
+		_moon_glow_sprite.visible = moon_alpha > 0.01
+		_moon_glow_sprite.global_position = (
+			camera_position + _moon_dir * (sky_disc_distance + 2.0)
 		)
+		_moon_glow_sprite.pixel_size = (
+			(moon_disc_size * 2.4)
+			/ maxf(float(_moon_glow_sprite.texture.get_width()), 1.0)
+			if _moon_glow_sprite.texture != null
+			else 0.01
+		)
+		var m_glow := 0.35 * moon_alpha
+		_set_sky_sprite_color(_moon_glow_sprite, Color(
+			moon_disc_color.r * m_glow,
+			moon_disc_color.g * m_glow,
+			moon_disc_color.b * m_glow,
+			moon_alpha
+		))
 
 	if _moon_sprite != null:
 		_moon_sprite.visible = moon_alpha > 0.01
@@ -953,12 +1090,12 @@ func _update_sky_bodies() -> void:
 			if _moon_sprite.texture != null
 			else 0.01
 		)
-		_moon_sprite.modulate = Color(
-			moon_disc_color.r,
-			moon_disc_color.g,
-			moon_disc_color.b,
+		_set_sky_sprite_color(_moon_sprite, Color(
+			minf(moon_disc_color.r * 1.18, 1.35),
+			minf(moon_disc_color.g * 1.18, 1.35),
+			minf(moon_disc_color.b * 1.18, 1.35),
 			moon_alpha
-		)
+		))
 
 	if _rainbow_sprite != null:
 		var rainbow_alpha: float = 0.0
@@ -985,7 +1122,7 @@ func _update_sky_bodies() -> void:
 			if _rainbow_sprite.texture != null
 			else 0.01
 		)
-		_rainbow_sprite.modulate = Color(1, 1, 1, rainbow_alpha)
+		_set_sky_sprite_color(_rainbow_sprite, Color(1, 1, 1, rainbow_alpha))
 
 
 func _update_storm(delta: float) -> void:

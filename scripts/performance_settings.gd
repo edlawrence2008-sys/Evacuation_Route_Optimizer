@@ -352,7 +352,7 @@ func apply_all() -> void:
 	if player != null:
 		var camera = player.get_node_or_null("head/CameraSmooth/Camera3D") as Camera3D
 		if camera != null:
-			var min_far: float = 2800.0 if lod_enabled else 1024.0
+			var min_far: float = 4096.0 if lod_enabled else 1024.0
 			camera.far = maxf(min_far, float(view_chunks) * 16.0 + 128.0)
 		if "view_roll" in player:
 			player.view_roll = view_roll_degrees()
@@ -641,7 +641,7 @@ func cycle_cloud_coverage() -> void:
 	_commit()
 
 
-func reset_sky_clouds() -> void:
+func reset_world_sky_settings(apply_now: bool = false) -> void:
 	sky_time_mode = 0
 	sky_time_of_day = -1.0
 	sky_speed_index = 1
@@ -652,10 +652,78 @@ func reset_sky_clouds() -> void:
 	storm_flashes = true
 	storm_strength_index = 2
 	fog_enabled = false
-	fog_distance_offset = 16.0
-	fog_anchor_mode = 0
 	cloud_speed_index = 2
 	cloud_coverage_index = 2
+	if apply_now:
+		apply_all()
+
+
+func get_world_sky_settings() -> Dictionary:
+	return {
+		"time_mode": sky_time_mode,
+		"time_of_day": sky_time_of_day,
+		"speed_index": sky_speed_index,
+		"sun_visible": sun_visible,
+		"moon_visible": moon_visible,
+		"sun_azimuth": sky_sun_azimuth,
+		"rainbows": rainbows,
+		"storm_flashes": storm_flashes,
+		"storm_strength_index": storm_strength_index,
+		"fog": fog_enabled,
+		"cloud_speed_index": cloud_speed_index,
+		"cloud_coverage_index": cloud_coverage_index,
+	}
+
+
+func apply_world_sky_settings(data: Dictionary, apply_now: bool = false) -> void:
+	reset_world_sky_settings(false)
+	if not data.is_empty():
+		sky_time_mode = clampi(
+			int(data.get("time_mode", sky_time_mode)),
+			0,
+			SKY_TIME_NAMES.size() - 1
+		)
+		sky_time_of_day = float(data.get("time_of_day", sky_time_of_day))
+		if sky_time_of_day >= 0.0:
+			sky_time_of_day = fposmod(sky_time_of_day, 1.0)
+		sky_speed_index = clampi(
+			int(data.get("speed_index", sky_speed_index)),
+			0,
+			SKY_SPEEDS.size() - 1
+		)
+		sun_visible = bool(data.get("sun_visible", sun_visible))
+		moon_visible = bool(data.get("moon_visible", moon_visible))
+		sky_sun_azimuth = clampf(
+			float(data.get("sun_azimuth", sky_sun_azimuth)),
+			-180.0,
+			180.0
+		)
+		rainbows = bool(data.get("rainbows", rainbows))
+		storm_flashes = bool(data.get("storm_flashes", storm_flashes))
+		storm_strength_index = clampi(
+			int(data.get("storm_strength_index", storm_strength_index)),
+			0,
+			STORM_STRENGTHS.size() - 1
+		)
+		fog_enabled = bool(data.get("fog", fog_enabled))
+		cloud_speed_index = clampi(
+			int(data.get("cloud_speed_index", cloud_speed_index)),
+			0,
+			CLOUD_SPEEDS.size() - 1
+		)
+		cloud_coverage_index = clampi(
+			int(data.get("cloud_coverage_index", cloud_coverage_index)),
+			0,
+			CLOUD_COVERAGES.size() - 1
+		)
+	if apply_now:
+		apply_all()
+
+
+func reset_sky_clouds() -> void:
+	reset_world_sky_settings(false)
+	fog_distance_offset = 16.0
+	fog_anchor_mode = 0
 	clouds = true
 	_commit()
 
@@ -1328,20 +1396,10 @@ func save_settings() -> void:
 	config.set_value("lod", "lod4_extra", lod4_extra_chunks)
 	config.set_value("lod", "lod1_shadows", lod1_cast_shadows)
 	config.set_value("lod", "lod2_shadows", lod2_cast_shadows)
-	config.set_value("sky", "time_mode", sky_time_mode)
-	config.set_value("sky", "time_of_day", sky_time_of_day)
-	config.set_value("sky", "speed_index", sky_speed_index)
-	config.set_value("sky", "sun_visible", sun_visible)
-	config.set_value("sky", "moon_visible", moon_visible)
-	config.set_value("sky", "sun_azimuth", sky_sun_azimuth)
-	config.set_value("sky", "rainbows", rainbows)
-	config.set_value("sky", "storm_flashes", storm_flashes)
-	config.set_value("sky", "storm_strength_index", storm_strength_index)
-	config.set_value("sky", "fog", fog_enabled)
+	# Client-side fog optimization settings stay global; artistic sky/weather
+	# settings are stored per-world in SaveManager manifests.
 	config.set_value("sky", "fog_offset", fog_distance_offset)
 	config.set_value("sky", "fog_anchor", fog_anchor_mode)
-	config.set_value("clouds", "speed_index", cloud_speed_index)
-	config.set_value("clouds", "coverage_index", cloud_coverage_index)
 	config.set_value("water", "flow_interval", water_flow_interval)
 	config.set_value("water", "equalize_interval", water_equalize_interval)
 	config.set_value("water", "update_budget", water_update_budget)
@@ -1412,28 +1470,6 @@ func load_settings() -> void:
 	lod4_extra_chunks = maxi(0, int(config.get_value("lod", "lod4_extra", 0)))
 	lod1_cast_shadows = bool(config.get_value("lod", "lod1_shadows", true))
 	lod2_cast_shadows = bool(config.get_value("lod", "lod2_shadows", false))
-	sky_time_mode = clampi(
-		int(config.get_value("sky", "time_mode", 0)),
-		0,
-		SKY_TIME_NAMES.size() - 1
-	)
-	sky_time_of_day = float(config.get_value("sky", "time_of_day", -1.0))
-	sky_speed_index = clampi(
-		int(config.get_value("sky", "speed_index", 1)),
-		0,
-		SKY_SPEEDS.size() - 1
-	)
-	sun_visible = bool(config.get_value("sky", "sun_visible", true))
-	moon_visible = bool(config.get_value("sky", "moon_visible", true))
-	sky_sun_azimuth = clampf(float(config.get_value("sky", "sun_azimuth", 0.0)), -180.0, 180.0)
-	rainbows = bool(config.get_value("sky", "rainbows", true))
-	storm_flashes = bool(config.get_value("sky", "storm_flashes", true))
-	storm_strength_index = clampi(
-		int(config.get_value("sky", "storm_strength_index", 2)),
-		0,
-		STORM_STRENGTHS.size() - 1
-	)
-	fog_enabled = bool(config.get_value("sky", "fog", false))
 	fog_distance_offset = float(
 		config.get_value("sky", "fog_offset", 16.0)
 	)
@@ -1441,16 +1477,6 @@ func load_settings() -> void:
 		int(config.get_value("sky", "fog_anchor", 0)),
 		0,
 		FOG_ANCHOR_NAMES.size() - 1
-	)
-	cloud_speed_index = clampi(
-		int(config.get_value("clouds", "speed_index", 2)),
-		0,
-		CLOUD_SPEEDS.size() - 1
-	)
-	cloud_coverage_index = clampi(
-		int(config.get_value("clouds", "coverage_index", 2)),
-		0,
-		CLOUD_COVERAGES.size() - 1
 	)
 	water_flow_interval = float(config.get_value("water", "flow_interval", water_flow_interval))
 	water_equalize_interval = float(config.get_value("water", "equalize_interval", water_equalize_interval))

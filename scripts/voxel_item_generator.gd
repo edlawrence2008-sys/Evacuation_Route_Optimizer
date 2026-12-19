@@ -61,7 +61,10 @@ static func generate_for_scene(
 	var viewmodel := "scene"
 	var mesh_path := ""
 	var lower_path := scene_path.to_lower()
-	if lower_path.contains("/foilage/") or lower_path.contains("/foliage/"):
+	if (
+		(lower_path.contains("/foilage/") or lower_path.contains("/foliage/"))
+		and not lower_path.contains("tree")
+	):
 		viewmodel = "extruded"
 		var source_texture := find_source_texture(scene)
 		if source_texture != null:

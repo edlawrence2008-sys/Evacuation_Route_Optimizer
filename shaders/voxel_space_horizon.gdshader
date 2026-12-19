@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert, specular_schlick_ggx;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert, specular_schlick_ggx, fog_disabled;
 
 // Phase 4: Voxel Space 2-texture GPU far-horizon terrain shader.
 // Renders kilometers of terrain in 1 draw call from two 2D images:
@@ -18,8 +18,9 @@ uniform float inner_fade_start = 280.0;
 uniform float inner_fade_end = 352.0;
 uniform float outer_fade_start = 1960.0;
 uniform float outer_fade_end = 2400.0;
-uniform float depth_bias = 0.6;
-uniform float height_bias = -0.5;
+uniform float depth_scale = 0.005;
+uniform float near_drop_meters = 5.0;
+uniform float near_drop_radius = 384.0;
 
 uniform vec3 sun_direction = vec3(0.45, 0.78, 0.42);
 uniform vec3 sun_fog_color : source_color = vec3(0.95, 0.80, 0.62);
@@ -99,26 +100,20 @@ void vertex() {
 	float h_nz = floor(textureLod(height_tex, clamp(uv_clamped - vec2(0.0, texel_uv), vec2(0.0), vec2(1.0)), 0.0).r);
 
 	vec3 n = normalize(vec3(h_nx - h_px, 2.0 * texel_world_size, h_nz - h_pz));
-	float biased_h = h + height_bias;
-	VERTEX.y = biased_h;
+	// Depress the horizon mesh beneath real chunks and nearby LODs so coarse 16m
+	// horizon silhouettes never poke around real mountain edges, easing back to
+	// true height past near_drop_radius.
+	float horiz_d = length(world_v.xz - CAMERA_POSITION_WORLD.xz);
+	float drop_t = 1.0 - smoothstep(near_drop_radius * 0.5, max(near_drop_radius, 1.0), horiz_d);
+	float final_h = h - near_drop_meters * drop_t;
+	VERTEX.y = final_h;
 	NORMAL = n;
 
-	v_world_pos = vec3(world_v.x, biased_h, world_v.z);
+	v_world_pos = vec3(world_v.x, final_h, world_v.z);
 	v_world_normal = n;
 	v_map_uv = uv;
 	// Subtle Voxy-style directional facet shading matching VoxelLodBuilder.FACE_SHADE
 	v_face_shade = mix(0.84, 1.0, clamp(n.y, 0.0, 1.0));
-
-	// Push horizon ring slightly away along the view ray so LOD1..LOD4 chunks
-	// always win the depth test cleanly when overlapping.
-	if (depth_bias > 0.0) {
-		vec3 to_vert = v_world_pos - CAMERA_POSITION_WORLD;
-		float d = length(to_vert);
-		if (d > 0.001) {
-			vec3 world_offset = (to_vert / d) * (depth_bias * max(d * 0.01, 1.0));
-			VERTEX += (inverse(MODEL_MATRIX) * vec4(world_offset, 0.0)).xyz;
-		}
-	}
 }
 
 void fragment() {
@@ -126,6 +121,7 @@ void fragment() {
 		discard;
 	}
 
+	float dist = length(v_world_pos - CAMERA_POSITION_WORLD);
 	float horiz_dist = length(v_world_pos.xz - CAMERA_POSITION_WORLD.xz);
 	if (inner_fade_end > inner_fade_start) {
 		float fade = clamp((horiz_dist - inner_fade_start) / (inner_fade_end - inner_fade_start), 0.0, 1.0);
@@ -133,22 +129,24 @@ void fragment() {
 			discard;
 		}
 	}
+	// Use 3D spherical distance for outer fade so ascending vertically shrinks
+	// the horizon smoothly as a circle instead of clipping along a flat far line.
 	if (outer_fade_end > outer_fade_start) {
-		float out_fade = 1.0 - clamp((horiz_dist - outer_fade_start) / (outer_fade_end - outer_fade_start), 0.0, 1.0);
+		float out_fade = 1.0 - clamp((dist - outer_fade_start) / (outer_fade_end - outer_fade_start), 0.0, 1.0);
 		if (out_fade <= bayer4x4(FRAGCOORD.xy) + 0.001) {
 			discard;
 		}
 	}
 
-	float dist = length(v_world_pos - CAMERA_POSITION_WORLD);
 	vec3 base_col = texture(color_tex, v_map_uv).rgb * v_face_shade;
 	if (noise_enabled && noise_intensity > 0.0) {
 		base_col = apply_micro_noise(base_col, dist);
 	}
 
-	// Distance aerial-perspective fog
-	float far_t = clamp((dist - fog_start) / max(1.0, fog_end - fog_start), 0.0, 1.0);
-	far_t = far_t * far_t * (3.0 - 2.0 * far_t);
+	// Match Godot WorldEnvironment FOG_MODE_DEPTH (curve 1.5) since fog_disabled
+	// is set to avoid double-fogging with compressed DEPTH.
+	float far_lin = clamp((dist - fog_start) / max(1.0, fog_end - fog_start), 0.0, 1.0);
+	float far_t = pow(far_lin, 1.5);
 
 	// Valley height fog below height_fog_base
 	float height_t = 0.0;
@@ -159,11 +157,24 @@ void fragment() {
 	}
 
 	float fog_t = 1.0 - (1.0 - far_t) * (1.0 - height_t);
-	vec3 view_dir = normalize(v_world_pos - CAMERA_POSITION_WORLD);
-	float sun_align = pow(max(dot(view_dir, normalize(sun_direction)), 0.0), 3.0);
-	vec3 fog_col = mix(sky_fog_color, sun_fog_color, sun_align * 0.75);
+	float fog_amt = clamp(fog_t, 0.0, 1.0) * fog_strength;
+	// Match WorldEnvironment (fog_sun_scatter = 0.0, fog_light_color = horizon)
+	// exactly so night fog never glows from bright moonlight in sun_fog_color.
+	vec3 fog_col = sky_fog_color;
 
-	ALBEDO = mix(base_col, fog_col, clamp(fog_t, 0.0, 1.0) * fog_strength);
+	// Blend into unlit EMISSION for fog so full fog matches sky_horizon_color
+	// identically to Godot's built-in depth fog.
+	ALBEDO = base_col * (1.0 - fog_amt);
+	EMISSION = fog_col * fog_amt;
 	ROUGHNESS = roughness_val;
 	METALLIC = 0.0;
+
+	// Compress horizon depth into the farthest sliver of the depth buffer so
+	// every real chunk, LOD1..LOD4 mesh, cave, and building always draws in front
+	// of it while the horizon's own distant hills still self-occlude properly.
+	#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	DEPTH = mix(1.0 - depth_scale, 0.99999, FRAGCOORD.z);
+	#else
+	DEPTH = FRAGCOORD.z * depth_scale;
+	#endif
 }

@@ -2839,17 +2839,6 @@ func _panel_material(item_name: String) -> String:
 	return ""
 
 
-## Returns the material suffix for any panel_stairs variant, or "" for other items.
-func _panel_stair_material(item_name: String) -> String:
-	var clean := _strip_item_namespace(item_name)
-	var lower := clean.to_lower()
-
-	if lower.begins_with("panel_stairs_"):
-		return clean.substr(13)
-
-	return ""
-
-
 ## Returns the material suffix for any bar variant, or "" for other items.
 func _bar_material(item_name: String) -> String:
 	var clean := _strip_item_namespace(item_name)
@@ -2910,14 +2899,12 @@ func _resolve_placement(
 
 	var slab_material := _slab_material(item_name)
 	var panel_material := _panel_material(item_name)
-	var panel_stair_material := _panel_stair_material(item_name)
 	var bar_material := _bar_material(item_name)
 	var stair_material := _stair_material(item_name)
 
 	if (
 		slab_material.is_empty()
 		and panel_material.is_empty()
-		and panel_stair_material.is_empty()
 		and bar_material.is_empty()
 		and stair_material.is_empty()
 	):
@@ -2931,18 +2918,6 @@ func _resolve_placement(
 
 	var axis: Vector3 = face_info["axis"]
 	var zone: int = int(face_info["zone"])
-
-	if not panel_stair_material.is_empty():
-		var pstair_item := _find_library_item(item_prefix + "Panel_Stairs_" + panel_stair_material)
-		if pstair_item != -1:
-			resolved["item"] = pstair_item
-			var face_orientation := _stair_orientation_from_face(face_info)
-			resolved["orientation"] = (
-				face_orientation
-				if face_orientation != -1
-				else _placement_orientation(pstair_item, cells)
-			)
-		return resolved
 
 	if not stair_material.is_empty():
 		# One inventory stair entry serves every quadrant. The stair's taller

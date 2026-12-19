@@ -251,8 +251,15 @@ func load_save(slug: String) -> void:
 	await tree.process_frame
 	await _apply_manifest(manifest)
 	var settings = get_node_or_null("/root/PerformanceSettings")
-	if settings != null and settings.has_method("apply_all"):
-		settings.apply_all()
+	if settings != null:
+		if settings.has_method("apply_world_sky_settings"):
+			var sky_data: Variant = manifest.get("sky_settings", {})
+			settings.apply_world_sky_settings(
+				sky_data if sky_data is Dictionary else {},
+				false
+			)
+		if settings.has_method("apply_all"):
+			settings.apply_all()
 	saves_changed.emit()
 
 
@@ -416,8 +423,11 @@ func new_blank_map(map_name: String, world_options: Dictionary = {}) -> String:
 	# the saved quality/radii here so a New Map uses the same draw distance and
 	# budgets as a loaded save instead of silently falling back to Medium.
 	var settings = get_node_or_null("/root/PerformanceSettings")
-	if settings != null and settings.has_method("apply_all"):
-		settings.apply_all()
+	if settings != null:
+		if settings.has_method("reset_world_sky_settings"):
+			settings.reset_world_sky_settings(false)
+		if settings.has_method("apply_all"):
+			settings.apply_all()
 
 	if is_procgen and new_streamer != null:
 		# Bulk generation does not need A*; keep it out of the generation frames.
@@ -624,6 +634,13 @@ func _build_manifest(display: String, world: Dictionary = {}) -> Dictionary:
 	if get_tree().current_scene != null:
 		map_path = get_tree().current_scene.scene_file_path
 
+	var settings := get_node_or_null("/root/PerformanceSettings")
+	var sky_settings: Dictionary = (
+		settings.get_world_sky_settings()
+		if settings != null and settings.has_method("get_world_sky_settings")
+		else {}
+	)
+
 	return {
 		"version": VERSION,
 		"name": display,
@@ -634,6 +651,7 @@ func _build_manifest(display: String, world: Dictionary = {}) -> Dictionary:
 		"thumbnail": THUMBNAIL,
 		"player": player_data,
 		"cycle_time": cycle_time,
+		"sky_settings": sky_settings,
 		"sim_seed": int(global_data.rng_seed) if global_data != null else 0,
 		"runtime_exports": _collect_runtime_exports(),
 		"sublevels": _collect_sublevels(),

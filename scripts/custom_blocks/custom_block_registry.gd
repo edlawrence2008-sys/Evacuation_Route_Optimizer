@@ -313,6 +313,11 @@ func inject_into_grid(grid: NavGridMap) -> int:
 					"group": cbm_group,
 					"shape": shape,
 					"upside_down": sub_variant == "upsidedown",
+					"connect_non_group": bool(def.get("cbm_connect_non_group")),
+					"post_spacing": int(def.get("cbm_post_spacing")),
+					"post_on_above": bool(def.get("cbm_post_on_above")),
+					"post_on_below": bool(def.get("cbm_post_on_below")),
+					"post_on_neighbor": bool(def.get("cbm_post_on_neighbor")),
 					"parts": cbm_parts,
 				})
 

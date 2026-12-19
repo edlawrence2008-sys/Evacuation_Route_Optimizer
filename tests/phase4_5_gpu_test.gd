@@ -45,8 +45,8 @@ func _test_phase4_horizon_ring() -> void:
 	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	var inds: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
 	_expect(
-		"phase4: ring mesh vertex/index counts match (128x45 verts, 128x44x6 inds)",
-		verts.size() == 128 * 45 and inds.size() == 128 * 44 * 6,
+		"phase4: ring mesh vertex/index counts match (128x65+1 verts, 128x64x6+128x3 inds)",
+		verts.size() == 128 * 65 + 1 and inds.size() == 128 * 64 * 6 + 128 * 3,
 		"verts=%d inds=%d" % [verts.size(), inds.size()]
 	)
 	var min_r := 1e9
@@ -55,7 +55,7 @@ func _test_phase4_horizon_ring() -> void:
 		var r := Vector2(v.x, v.z).length()
 		min_r = minf(min_r, r)
 		max_r = maxf(max_r, r)
-	_expect("phase4: ring inner radius ~256m", absf(min_r - 256.0) < 1.0, str(min_r))
+	_expect("phase4: full disc center reaches 0m", min_r < 0.01, str(min_r))
 	_expect("phase4: ring outer radius ~2400m", absf(max_r - 2400.0) < 2.0, str(max_r))
 	# Verify clockwise winding viewed from +Y (Godot front face points +Y: (v2-v0)x(v1-v0).y > 0)
 	var v0: Vector3 = verts[inds[0]]

@@ -1,0 +1,37 @@
+[gd_scene load_steps=6 format=3]
+
+[ext_resource type="Script" path="res://scripts/useables/sublevel_highlighter_component.gd" id="1_tool"]
+
+[sub_resource type="StandardMaterial3D" id="Mat_body"]
+albedo_color = Color(0.20, 0.19, 0.28, 1)
+metallic = 0.5
+roughness = 0.35
+
+[sub_resource type="StandardMaterial3D" id="Mat_beacon"]
+albedo_color = Color(1.0, 0.78, 0.25, 1)
+emission_enabled = true
+emission = Color(1.0, 0.72, 0.18, 1)
+emission_energy_multiplier = 1.9
+
+[sub_resource type="BoxMesh" id="Mesh_body"]
+size = Vector3(0.16, 0.16, 0.34)
+material = SubResource("Mat_body")
+
+[sub_resource type="SphereMesh" id="Mesh_beacon"]
+radius = 0.07
+height = 0.14
+material = SubResource("Mat_beacon")
+
+[node name="SubLevelHighlighter" type="Node3D"]
+metadata/hand_size = 0.21
+
+[node name="Body" type="MeshInstance3D" parent="."]
+mesh = SubResource("Mesh_body")
+
+[node name="Beacon" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.03, -0.20)
+mesh = SubResource("Mesh_beacon")
+
+[node name="SubLevelHighlighterComponent" type="Node" parent="."]
+cooldown = 0.25
+script = ExtResource("1_tool")

@@ -1,75 +1,77 @@
-class_name MovementDebugOverlay extends CanvasLayer
+class_name MovementDebugOverlay
+extends CanvasLayer
 
-## Lightweight movement readout, inspired by GoldGdt's `GoldGdt_DebugUI`.
+## Unified Movement Debug overlay (toggled with F9).
 ##
-## The controller creates one in debug builds when
-## `MovementParameters.show_movement_debug` is on. F9 toggles it. It reports the
-## data that matters when tuning the controller: render FPS vs physics tick rate,
-## wish direction, speed in both m/s and GoldSrc units/s, crouch and step state.
+## Shares the exact card styling, typography, and color language of F3 (Stats)
+## and F4 (Evacuation Results), and automatically stacks cleanly below F3 when
+## both overlays are open so they never overlap.
 
+const OVERLAY_THEME := preload("res://scripts/ui/debug_overlay_theme.gd")
+const ACCENT_BORDER := Color(0.28, 0.85, 0.68, 0.65)
 const TOGGLE_KEY := KEY_F9
 const UNITS_PER_METRE := 39.37
+const PANEL_WIDTH: float = 340.0
 
 var _player: Node = null
-var _panel: PanelContainer = null
-var _label: Label = null
-var _shown: bool = true
+var _rtl: RichTextLabel = null
+var _shown: bool = false
 var _refresh_accumulator: float = 0.0
+var _stats_hud_ref: Control = null
 
 
-func setup(player: Node) -> void:
+func setup(player: Node, start_visible: bool = false) -> void:
 	_player = player
+	_shown = start_visible
 
 
 func _ready() -> void:
 	layer = 100
-	# Keep running while paused so the panel can hide behind the pause menu.
 	process_mode = Node.PROCESS_MODE_ALWAYS
 
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.02, 0.03, 0.05, 0.72)
-	style.border_color = Color(0.35, 0.9, 0.75, 0.55)
-	style.set_border_width_all(1)
-	style.set_corner_radius_all(3)
-	style.set_content_margin_all(8)
-
-	_panel = PanelContainer.new()
-	_panel.position = Vector2(8.0, 8.0)
-	_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_panel.add_theme_stylebox_override("panel", style)
-
-	_label = Label.new()
-	_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_label.add_theme_font_size_override("font_size", 13)
-	_label.add_theme_color_override("font_color", Color(0.82, 1.0, 0.94))
-	_panel.add_child(_label)
-	add_child(_panel)
+	_rtl = RichTextLabel.new()
+	_rtl.name = "MovementDebugCard"
+	_rtl.position = Vector2(10.0, 10.0)
+	_rtl.custom_minimum_size = Vector2(PANEL_WIDTH, 0.0)
+	_rtl.size = Vector2(PANEL_WIDTH, 180.0)
+	_rtl.fit_content = true
+	_rtl.scroll_active = false
+	OVERLAY_THEME.apply_to_rich_text(_rtl, ACCENT_BORDER)
+	add_child(_rtl)
 
 	_update_text()
 
 
 func _process(delta: float) -> void:
-	# The overlay belongs to gameplay only: hide it when the tree is paused or
-	# when a menu/inventory/console owns the cursor.
-	var gameplay_visible := (
-		_shown
-		and not get_tree().paused
-		and Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED
-	)
+	var gameplay_visible := _shown and not get_tree().paused
 
-	if _panel != null:
-		_panel.visible = gameplay_visible
+	if _rtl != null:
+		_rtl.visible = gameplay_visible
 
 	if not gameplay_visible:
 		return
 
-	_refresh_accumulator += delta
+	_sync_position_below_f3()
 
-	if _refresh_accumulator < 0.1:
+	_refresh_accumulator += delta
+	if _refresh_accumulator < 0.08:
 		return
 
 	_refresh_accumulator = 0.0
 	_update_text()
+
+
+func _sync_position_below_f3() -> void:
+	if _rtl == null:
+		return
+	if _stats_hud_ref == null or not is_instance_valid(_stats_hud_ref):
+		var scene := get_tree().current_scene
+		if scene != null:
+			_stats_hud_ref = scene.find_child("Statistics_Hud", true, false) as Control
+	var target_y := 10.0
+	if _stats_hud_ref != null and _stats_hud_ref.visible:
+		target_y = _stats_hud_ref.position.y + _stats_hud_ref.size.y + 8.0
+	_rtl.position = Vector2(10.0, target_y)
 
 
 func _input(event: InputEvent) -> void:
@@ -80,12 +82,13 @@ func _input(event: InputEvent) -> void:
 		and event.keycode == TOGGLE_KEY
 	):
 		_shown = not _shown
+		if _shown:
+			_update_text()
 
 
 func _update_text() -> void:
-	if _label == null or not is_instance_valid(_player):
+	if _rtl == null or not is_instance_valid(_player):
 		return
-
 	if not _player.has_method("get_movement_debug_info"):
 		return
 
@@ -93,49 +96,42 @@ func _update_text() -> void:
 	var velocity: Vector3 = info.get("velocity", Vector3.ZERO)
 	var wish: Vector3 = info.get("wish_dir", Vector3.ZERO)
 	var step: Vector3 = info.get("step", Vector3.ZERO)
-	var position: Vector3 = info.get("position", Vector3.ZERO)
-	var input: Vector2 = info.get("input", Vector2.ZERO)
+	var pos: Vector3 = info.get("position", Vector3.ZERO)
+	var input_vec: Vector2 = info.get("input", Vector2.ZERO)
 	var speed := float(info.get("speed", 0.0))
+	var horiz_speed := Vector2(velocity.x, velocity.z).length()
 
 	var lines: Array[String] = [
-		"MOVEMENT DEBUG  (F9)",
-		"fps %d  tick %d  dt %.3f" % [
-			int(info.get("fps", 0)),
-			int(info.get("tick_rate", 0)),
-			float(info.get("delta", 0.0)),
+		OVERLAY_THEME.header("MOVEMENT DEBUG", "F9"),
+		"%s   %s   %s" % [
+			OVERLAY_THEME.kv("FPS", str(int(info.get("fps", 0)))),
+			OVERLAY_THEME.kv("Tick", "%d Hz" % int(info.get("tick_rate", 0))),
+			OVERLAY_THEME.kv("dt", "%.1f ms" % (float(info.get("delta", 0.0)) * 1000.0)),
 		],
-		"in (%.2f, %.2f)  wish (%.2f, %.2f, %.2f)" % [
-			input.x,
-			input.y,
-			wish.x,
-			wish.y,
-			wish.z,
+		"%s   %s" % [
+			OVERLAY_THEME.kv("Speed", "%.2f m/s (%.0f u/s)" % [speed, speed * UNITS_PER_METRE]),
+			OVERLAY_THEME.kv("Horiz", "%.2f m/s" % horiz_speed),
 		],
-		"speed %.2f m/s  (%.0f u/s)" % [speed, speed * UNITS_PER_METRE],
-		"vel (%.2f, %.2f, %.2f)" % [velocity.x, velocity.y, velocity.z],
-		"floor %s  slide %s  wall %s  ledge %s" % [
-			_yes_no(bool(info.get("on_floor", false))),
-			_yes_no(bool(info.get("sliding", false))),
-			_yes_no(bool(info.get("wall_running", false))),
-			_yes_no(bool(info.get("on_ledge", false))),
+		"%s   %s" % [
+			OVERLAY_THEME.kv("Vel", "%.2f, %.2f, %.2f" % [velocity.x, velocity.y, velocity.z]),
+			OVERLAY_THEME.kv("In", "%.1f, %.1f" % [input_vec.x, input_vec.y]),
 		],
-		"hull %.2f  crouch %s  bhop %d" % [
-			float(info.get("height", 0.0)),
-			_yes_no(bool(info.get("crouch_input", false))),
-			int(info.get("bhop_chain", 0)),
+		OVERLAY_THEME.kv("Wish", "%.2f, %.2f, %.2f" % [wish.x, wish.y, wish.z]),
+		"%s  %s  %s  %s  %s" % [
+			OVERLAY_THEME.badge("FLOOR", bool(info.get("on_floor", false))),
+			OVERLAY_THEME.badge("SLIDE", bool(info.get("sliding", false))),
+			OVERLAY_THEME.badge("WALL", bool(info.get("wall_running", false))),
+			OVERLAY_THEME.badge("LEDGE", bool(info.get("on_ledge", false))),
+			OVERLAY_THEME.badge("CROUCH", bool(info.get("crouch_input", false))),
 		],
-		"step (%.2f, %.2f, %.2f)  pos (%.2f, %.2f, %.2f)" % [
-			step.x,
-			step.y,
-			step.z,
-			position.x,
-			position.y,
-			position.z,
+		"%s   %s   %s" % [
+			OVERLAY_THEME.kv("Hull", "%.2fm" % float(info.get("height", 0.0))),
+			OVERLAY_THEME.kv("BHop", str(int(info.get("bhop_chain", 0)))),
+			OVERLAY_THEME.kv("Step", "%.2f, %.2f, %.2f" % [step.x, step.y, step.z]),
 		],
+		OVERLAY_THEME.kv("Pos", "%.2f, %.2f, %.2f" % [pos.x, pos.y, pos.z]),
+		"",
+		OVERLAY_THEME.FOOTER_TEXT,
 	]
 
-	_label.text = "\n".join(PackedStringArray(lines))
-
-
-func _yes_no(value: bool) -> String:
-	return "yes" if value else "no"
+	_rtl.text = "\n".join(PackedStringArray(lines))

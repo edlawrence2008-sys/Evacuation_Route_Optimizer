@@ -50,7 +50,6 @@ const FALLBACK_STABILITY_REACH: int = 4
 ## Longest prefixes first so "stairs_upsidedown_" wins over "stairs_".
 const SHAPE_PREFIXES: Array[String] = [
 	"stairs_upsidedown_",
-	"panel_stairs_",
 	"slab_bottom_",
 	"slab_top_",
 	"slab_side_",
@@ -322,8 +321,6 @@ static func variant_of(item_name: String) -> String:
 	if lower.begins_with("connect_"):
 		lower = lower.substr(8)
 
-	if lower.begins_with("panel_stairs_"):
-		return "panel_stairs"
 	if lower.begins_with("bar_"):
 		return "bar"
 	if lower.begins_with("slab_"):

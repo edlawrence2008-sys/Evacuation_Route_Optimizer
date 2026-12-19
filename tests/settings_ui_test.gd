@@ -138,6 +138,31 @@ func _test_fog_anchor_ui_and_math() -> void:
 		ps.lod_enabled = false
 		ps.fog_anchor_mode = 0
 		_expect("fog anchor LOD off falls back to real chunks", ps.fog_view_radius_chunks() == 8, str(ps.fog_view_radius_chunks()))
+
+		ps.sky_time_mode = 4
+		ps.sky_time_of_day = 0.75
+		ps.fog_enabled = true
+		ps.sun_visible = false
+		ps.cloud_coverage_index = 3
+		var snap: Dictionary = ps.get_world_sky_settings()
+		_expect("world sky snapshot captures time_mode", int(snap.get("time_mode", -1)) == 4)
+		_expect("world sky snapshot captures fog", bool(snap.get("fog", false)) == true)
+		_expect("world sky snapshot omits client fog_offset", not snap.has("fog_offset"))
+		_expect("world sky snapshot omits client fog_anchor", not snap.has("fog_anchor"))
+
+		ps.reset_world_sky_settings(false)
+		_expect("world sky reset restores time_mode=0", ps.sky_time_mode == 0)
+		_expect("world sky reset restores fog=false", ps.fog_enabled == false)
+		_expect("world sky reset preserves client fog_distance_offset", is_equal_approx(ps.fog_distance_offset, 16.0))
+
+		ps.apply_world_sky_settings(snap, false)
+		_expect("world sky apply restores time_mode=4", ps.sky_time_mode == 4)
+		_expect("world sky apply restores fog=true", ps.fog_enabled == true)
+		_expect("world sky apply restores sun_visible=false", ps.sun_visible == false)
+		_expect("world sky apply restores cloud_coverage_index=3", ps.cloud_coverage_index == 3)
+
+		ps.apply_world_sky_settings({}, false)
+		_expect("legacy save without sky_settings resets cleanly to defaults", ps.sky_time_mode == 0 and not ps.fog_enabled)
 		ps.free()
 
 

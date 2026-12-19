@@ -1015,6 +1015,7 @@ func _sample_lod_columns_internal(
 		"mode": "columns",
 		"col_top": col_top,
 		"col_bot": col_bot,
+		"world_heights": heights,
 		"surf_items": col_surf_arr,
 		"sub_items": col_sub_arr,
 		"grid_span": grid_span,

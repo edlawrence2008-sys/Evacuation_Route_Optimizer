@@ -1,7 +1,7 @@
 extends Control
 
 ## Extras Block Editor: author directional/multi-face custom blocks,
-## Panel Stairs, transparent 1-texel Bars, and Connected Block Models (CBMs).
+## transparent 1-texel Bars, and Connected Block Models (CBMs).
 
 const DEF_SCRIPT := preload("res://scripts/custom_blocks/custom_block_def.gd")
 const MESH_BUILDER := preload("res://scripts/custom_blocks/custom_block_mesh_builder.gd")
@@ -58,6 +58,12 @@ var _transparent_cb: CheckBox
 var _colorbase_cb: CheckBox
 var _cbm_opt: OptionButton
 var _cbm_group_edit: LineEdit
+var _connect_non_group_cb: CheckBox
+var _post_rules_box: VBoxContainer
+var _post_spacing_spin: SpinBox
+var _post_on_above_cb: CheckBox
+var _post_on_below_cb: CheckBox
+var _post_on_neighbor_cb: CheckBox
 var _variant_checks: Dictionary = {}
 var _face_buttons: Dictionary = {}
 var _face_info_label: Label
@@ -409,6 +415,7 @@ func _build_ui() -> void:
 	_cbm_opt.item_selected.connect(func(idx: int) -> void:
 		if _current != null:
 			_current.cbm_kind = String(_cbm_opt.get_item_metadata(idx))
+			_update_fence_options_visibility()
 			_rebuild_cbm_preview_bar()
 			_refresh_preview()
 	)
@@ -422,6 +429,64 @@ func _build_ui() -> void:
 			_current.cbm_group = txt
 	)
 	form.add_child(_cbm_group_edit)
+
+	_connect_non_group_cb = CheckBox.new()
+	_connect_non_group_cb.text = "Connect to Non-Group Solid Blocks"
+	_connect_non_group_cb.visible = false
+	_connect_non_group_cb.toggled.connect(func(on: bool) -> void:
+		if _current != null:
+			_current.set("cbm_connect_non_group", on)
+	)
+	prop_vbox.add_child(_connect_non_group_cb)
+
+	_post_rules_box = VBoxContainer.new()
+	_post_rules_box.visible = false
+	prop_vbox.add_child(_post_rules_box)
+
+	var spacing_row := HBoxContainer.new()
+	_post_rules_box.add_child(spacing_row)
+	var spacing_lbl := Label.new()
+	spacing_lbl.text = "Max Postless Span:"
+	spacing_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	spacing_row.add_child(spacing_lbl)
+	_post_spacing_spin = SpinBox.new()
+	_post_spacing_spin.min_value = 0
+	_post_spacing_spin.max_value = 32
+	_post_spacing_spin.step = 1
+	_post_spacing_spin.tooltip_text = "How many postless straight segments between posts (0 = always post on fences, low post on straight walls)."
+	_post_spacing_spin.value_changed.connect(func(val: float) -> void:
+		if _current != null:
+			_current.set("cbm_post_spacing", int(val))
+			_refresh_preview()
+	)
+	spacing_row.add_child(_post_spacing_spin)
+
+	_post_on_above_cb = CheckBox.new()
+	_post_on_above_cb.text = "Post if Non-Group Block Above"
+	_post_on_above_cb.toggled.connect(func(on: bool) -> void:
+		if _current != null:
+			_current.set("cbm_post_on_above", on)
+			_refresh_preview()
+	)
+	_post_rules_box.add_child(_post_on_above_cb)
+
+	_post_on_below_cb = CheckBox.new()
+	_post_on_below_cb.text = "Post if Non-Group Block Below"
+	_post_on_below_cb.toggled.connect(func(on: bool) -> void:
+		if _current != null:
+			_current.set("cbm_post_on_below", on)
+			_refresh_preview()
+	)
+	_post_rules_box.add_child(_post_on_below_cb)
+
+	_post_on_neighbor_cb = CheckBox.new()
+	_post_on_neighbor_cb.text = "Post if Non-Group Block Beside"
+	_post_on_neighbor_cb.toggled.connect(func(on: bool) -> void:
+		if _current != null:
+			_current.set("cbm_post_on_neighbor", on)
+			_refresh_preview()
+	)
+	_post_rules_box.add_child(_post_on_neighbor_cb)
 
 	var var_lbl := Label.new()
 	var_lbl.text = "Enabled Variants:"
@@ -598,6 +663,13 @@ func _load_definition(def: RefCounted) -> void:
 			_cbm_opt.select(i)
 			break
 
+	_connect_non_group_cb.set_pressed_no_signal(bool(def.get("cbm_connect_non_group")))
+	_post_spacing_spin.set_value_no_signal(int(def.get("cbm_post_spacing")))
+	_post_on_above_cb.set_pressed_no_signal(bool(def.get("cbm_post_on_above")))
+	_post_on_below_cb.set_pressed_no_signal(bool(def.get("cbm_post_on_below")))
+	_post_on_neighbor_cb.set_pressed_no_signal(bool(def.get("cbm_post_on_neighbor")))
+	_update_fence_options_visibility()
+
 	for vname: String in _variant_checks:
 		var cb := _variant_checks[vname] as CheckBox
 		cb.button_pressed = bool(def.call("has_variant", vname))
@@ -645,15 +717,27 @@ func _rebuild_cbm_preview_bar() -> void:
 			)
 			_cbm_preview_bar.add_child(b)
 	else:
-		for dir_key: String in ["+x", "-x", "+z", "-z", "+y"]:
+		var dirs: Array[String] = ["+x", "-x", "+z", "-z", "+y"]
+		if _current.cbm_kind in ["fence", "wall"]:
+			dirs.append("-y")
+			dirs.append("side_other")
+		for dir_key: String in dirs:
 			var cb := CheckBox.new()
-			cb.text = dir_key.to_upper()
+			cb.text = "Side Non-Group" if dir_key == "side_other" else dir_key.to_upper()
 			cb.button_pressed = bool(_cbm_preview_neighbors.get(dir_key, false))
 			cb.toggled.connect(func(on: bool) -> void:
 				_cbm_preview_neighbors[dir_key] = on
 				_refresh_preview()
 			)
 			_cbm_preview_bar.add_child(cb)
+
+
+func _update_fence_options_visibility() -> void:
+	var ckind := String(_current.get("cbm_kind")) if _current != null else "none"
+	if _connect_non_group_cb != null:
+		_connect_non_group_cb.visible = ckind in ["fence", "wall", "bar_connect"]
+	if _post_rules_box != null:
+		_post_rules_box.visible = ckind in ["fence", "wall"]
 
 
 func _refresh_preview() -> void:
@@ -665,7 +749,7 @@ func _refresh_preview() -> void:
 	var cbm_kind: String = String(_current.get("cbm_kind"))
 	var cbm_active: bool = (
 		(cbm_kind in ["fence", "wall", "bar_connect"] and _preview_shape in ["block", "bar"])
-		or (cbm_kind == "stairs_connect" and _preview_shape in ["stairs", "panel_stairs"])
+		or (cbm_kind == "stairs_connect" and _preview_shape == "stairs")
 	)
 
 	if cbm_active:
@@ -680,25 +764,39 @@ func _refresh_preview() -> void:
 			var pz := bool(_cbm_preview_neighbors.get("+z", false))
 			var nz := bool(_cbm_preview_neighbors.get("-z", false))
 			var py := bool(_cbm_preview_neighbors.get("+y", false))
+			var ny_vert := bool(_cbm_preview_neighbors.get("-y", false))
+			var side_other := bool(_cbm_preview_neighbors.get("side_other", false))
 			var mask := (1 if px else 0) | (2 if nx else 0) | (4 if pz else 0) | (8 if nz else 0)
+			var is_straight := (mask == 3 or mask == 12)
+			var post_spacing := maxi(0, int(_current.get("cbm_post_spacing")))
+			var cond_post := (
+				(bool(_current.get("cbm_post_on_above")) and py)
+				or (bool(_current.get("cbm_post_on_below")) and ny_vert)
+				or (bool(_current.get("cbm_post_on_neighbor")) and side_other)
+			)
 
+			var fence_no_post := false
 			if _current.cbm_kind == "fence":
-				_add_preview_mesh(parts.get("post"))
+				var has_post := (post_spacing <= 0) or (not is_straight) or cond_post
+				fence_no_post = not has_post
+				if has_post:
+					_add_preview_mesh(parts.get("post"))
 			elif _current.cbm_kind == "wall":
-				var post_key := "post_low" if ((mask == 3 or mask == 12) and not py) else "post_tall"
+				var post_key := "post_tall" if ((not is_straight) or cond_post) else "post_low"
 				_add_preview_mesh(parts.get(post_key))
 			elif _current.cbm_kind == "bar_connect":
 				if mask != 3 and mask != 12:
 					_add_preview_mesh(parts.get("post"))
 
+			var arm_prefix := "arm_no_post_" if (_current.cbm_kind == "fence" and fence_no_post) else "arm_"
 			if px:
-				_add_preview_mesh(parts.get("arm_+x"))
+				_add_preview_mesh(parts.get(arm_prefix + "+x", parts.get("arm_+x")))
 			if nx:
-				_add_preview_mesh(parts.get("arm_-x"))
+				_add_preview_mesh(parts.get(arm_prefix + "-x", parts.get("arm_-x")))
 			if pz:
-				_add_preview_mesh(parts.get("arm_+z"))
+				_add_preview_mesh(parts.get(arm_prefix + "+z", parts.get("arm_+z")))
 			if nz:
-				_add_preview_mesh(parts.get("arm_-z"))
+				_add_preview_mesh(parts.get(arm_prefix + "-z", parts.get("arm_-z")))
 		return
 
 	var sub := "center" if _preview_shape == "bar" else ("top" if _preview_shape in ["slab", "panel"] else "normal")

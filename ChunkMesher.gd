@@ -1470,6 +1470,11 @@ func _cache_job_item(
 				"group": String(raw_spec.get("group", "")),
 				"shape": String(raw_spec.get("shape", "block")),
 				"upside_down": bool(raw_spec.get("upside_down", false)),
+				"connect_non_group": bool(raw_spec.get("connect_non_group", false)),
+				"post_spacing": maxi(0, int(raw_spec.get("post_spacing", 0))),
+				"post_on_above": bool(raw_spec.get("post_on_above", false)),
+				"post_on_below": bool(raw_spec.get("post_on_below", false)),
+				"post_on_neighbor": bool(raw_spec.get("post_on_neighbor", false)),
 			}
 		if not job.orientation_bases.has(orientation):
 			job.orientation_bases[orientation] = _grid.get_orientation_basis(orientation)
@@ -3080,7 +3085,8 @@ func _extract_mesh_surface_parts(mesh: Mesh) -> Array:
 static func _cbm_connects_to(job: ChunkBuildJob, nidx: int, self_spec: Dictionary) -> bool:
 	if nidx < 0 or nidx >= job.snap_items.size():
 		return false
-	if job.snap_opaque[nidx] != 0:
+	var connect_non_group := bool(self_spec.get("connect_non_group", false))
+	if connect_non_group and job.snap_opaque[nidx] != 0:
 		return true
 	var nb_item: int = job.snap_items[nidx]
 	if nb_item < 0 or not job.cbm_specs.has(nb_item):
@@ -3088,9 +3094,26 @@ static func _cbm_connects_to(job: ChunkBuildJob, nidx: int, self_spec: Dictionar
 	var nb_spec: Dictionary = job.cbm_specs[nb_item]
 	var self_group := String(self_spec.get("group", ""))
 	var nb_group := String(nb_spec.get("group", ""))
-	if not self_group.is_empty() and self_group == nb_group:
-		return true
+	if not self_group.is_empty() or not nb_group.is_empty():
+		return self_group == nb_group
 	return String(self_spec.get("kind", "")) == String(nb_spec.get("kind", ""))
+
+
+static func _cbm_has_non_same_group_block(job: ChunkBuildJob, nidx: int, self_spec: Dictionary) -> bool:
+	if nidx < 0 or nidx >= job.snap_items.size():
+		return false
+	var nb_item: int = job.snap_items[nidx]
+	if nb_item < 0:
+		return false
+	if job.cbm_specs.has(nb_item):
+		var nb_spec: Dictionary = job.cbm_specs[nb_item]
+		var self_group := String(self_spec.get("group", ""))
+		var nb_group := String(nb_spec.get("group", ""))
+		if not self_group.is_empty() and self_group == nb_group:
+			return false
+		if self_group.is_empty() and String(self_spec.get("kind", "")) == String(nb_spec.get("kind", "")):
+			return false
+	return true
 
 
 static func _emit_cbm_part_list(
@@ -3205,26 +3228,51 @@ static func _emit_cbm_item_job(
 			var nz := _cbm_connects_to(job, idx - job.snap_dims.x, spec)
 			var mask := (1 if px else 0) | (2 if nx else 0) | (4 if pz else 0) | (8 if nz else 0)
 
+			var is_straight := (mask == 3 or mask == 12)
+			var post_spacing := maxi(0, int(spec.get("post_spacing", 0)))
+			var cond_post := false
+			if kind == "fence" or kind == "wall":
+				if bool(spec.get("post_on_above", false)) and _cbm_has_non_same_group_block(job, idx + job.snap_slice, spec):
+					cond_post = true
+				elif bool(spec.get("post_on_below", false)) and _cbm_has_non_same_group_block(job, idx - job.snap_slice, spec):
+					cond_post = true
+				elif bool(spec.get("post_on_neighbor", false)) and (
+					_cbm_has_non_same_group_block(job, idx + 1, spec)
+					or _cbm_has_non_same_group_block(job, idx - 1, spec)
+					or _cbm_has_non_same_group_block(job, idx + job.snap_dims.x, spec)
+					or _cbm_has_non_same_group_block(job, idx - job.snap_dims.x, spec)
+				):
+					cond_post = true
+
+			var fence_no_post := false
 			if kind == "fence":
-				_emit_cbm_part_list(job, surfaces, cell, parts_map.get("post", []), Basis.IDENTITY, extra_collision)
+				var has_post := true
+				if post_spacing > 0 and is_straight and not cond_post:
+					var axis_coord := cell.x if mask == 3 else cell.z
+					has_post = (posmod(axis_coord, post_spacing + 1) == 0)
+				fence_no_post = not has_post
+				if has_post:
+					_emit_cbm_part_list(job, surfaces, cell, parts_map.get("post", []), Basis.IDENTITY, extra_collision)
 			elif kind == "wall":
-				var above_idx := idx + job.snap_slice
-				var has_above := above_idx >= 0 and above_idx < job.snap_items.size() and job.snap_items[above_idx] >= 0
-				var is_straight := (mask == 3 or mask == 12)
-				var post_key := "post_low" if (is_straight and not has_above) else "post_tall"
+				var has_tall_post := (not is_straight) or cond_post
+				if not has_tall_post and post_spacing > 0:
+					var axis_coord := cell.x if mask == 3 else cell.z
+					has_tall_post = (posmod(axis_coord, post_spacing + 1) == 0)
+				var post_key := "post_tall" if has_tall_post else "post_low"
 				_emit_cbm_part_list(job, surfaces, cell, parts_map.get(post_key, []), Basis.IDENTITY, extra_collision)
 			elif kind == "bar_connect":
 				if mask != 3 and mask != 12:
 					_emit_cbm_part_list(job, surfaces, cell, parts_map.get("post", []), Basis.IDENTITY, extra_collision)
 
+			var arm_prefix := "arm_no_post_" if (kind == "fence" and fence_no_post) else "arm_"
 			if px:
-				_emit_cbm_part_list(job, surfaces, cell, parts_map.get("arm_+x", []), Basis.IDENTITY, extra_collision)
+				_emit_cbm_part_list(job, surfaces, cell, parts_map.get(arm_prefix + "+x", parts_map.get("arm_+x", [])), Basis.IDENTITY, extra_collision)
 			if nx:
-				_emit_cbm_part_list(job, surfaces, cell, parts_map.get("arm_-x", []), Basis.IDENTITY, extra_collision)
+				_emit_cbm_part_list(job, surfaces, cell, parts_map.get(arm_prefix + "-x", parts_map.get("arm_-x", [])), Basis.IDENTITY, extra_collision)
 			if pz:
-				_emit_cbm_part_list(job, surfaces, cell, parts_map.get("arm_+z", []), Basis.IDENTITY, extra_collision)
+				_emit_cbm_part_list(job, surfaces, cell, parts_map.get(arm_prefix + "+z", parts_map.get("arm_+z", [])), Basis.IDENTITY, extra_collision)
 			if nz:
-				_emit_cbm_part_list(job, surfaces, cell, parts_map.get("arm_-z", []), Basis.IDENTITY, extra_collision)
+				_emit_cbm_part_list(job, surfaces, cell, parts_map.get(arm_prefix + "-z", parts_map.get("arm_-z", [])), Basis.IDENTITY, extra_collision)
 
 		"stairs_connect":
 			var axes := _cbm_stair_axes(job, orientation)
@@ -4452,6 +4500,11 @@ func sync_lod_atmosphere(
 	_lod_atmo_fog_strength = clampf(fog_strength_val, 0.0, 1.0)
 	_update_lod_fade_uniforms()
 	if _horizon_ring != null:
+		var drop_radius_m: float = maxf(
+			96.0,
+			float(maxi(lod2_radius_chunks, lod1_radius_chunks)) * 16.0 * _grid.cell_size.x
+		)
+		_horizon_ring.set_near_drop(5.0, drop_radius_m)
 		_horizon_ring.set_atmosphere(
 			_lod_atmo_sun_dir,
 			_lod_atmo_sky_col,
@@ -4722,11 +4775,10 @@ func _sync_horizon_ring() -> void:
 			_horizon_ring = null
 		return
 
-	var outer_lod_chunks: int = maxi(
-		mesh_radius_chunks,
-		maxi(lod2_radius_chunks, lod3_radius_chunks)
-	)
-	var inner_m: float = maxf(48.0, float(outer_lod_chunks - 6) * 16.0 * _grid.cell_size.x)
+	# Render the 1-draw-call horizon disc continuously from 0m to horizon_radius_meters
+	# behind all real chunks and LODs (via depth compression in voxel_space_horizon.gdshader)
+	# so any seam or unloaded chunk reveals matching terrain instead of sky.
+	var inner_m: float = 16.0 * _grid.cell_size.x
 	var water_col: Color = (
 		_item_lod_colors.get(_lod_water_item, Color(0.18, 0.42, 0.68, 1.0))
 		if _lod_water_item >= 0
@@ -4748,6 +4800,11 @@ func _sync_horizon_ring() -> void:
 	else:
 		_horizon_ring.update_radii(inner_m, horizon_radius_meters)
 
+	var drop_radius_m: float = maxf(
+		96.0,
+		float(maxi(lod2_radius_chunks, lod1_radius_chunks)) * 16.0 * _grid.cell_size.x
+	)
+	_horizon_ring.set_near_drop(5.0, drop_radius_m)
 	_horizon_ring.set_atmosphere(
 		_lod_atmo_sun_dir,
 		_lod_atmo_sky_col,
