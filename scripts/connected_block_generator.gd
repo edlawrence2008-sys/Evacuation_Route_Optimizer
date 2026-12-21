@@ -109,6 +109,9 @@ static func _add_connected_set(
 
 	var panel_thickness: float = 3.0 / 16.0
 	var panel_offset: float = (1.0 - panel_thickness) * 0.5
+	var overlay_thickness: float = 0.01
+	var overlay_gap: float = 0.006
+	var overlay_offset: float = (1.0 - overlay_thickness) * 0.5 - overlay_gap
 
 	# Slabs, panels, and stairs use the connected texture's interior tile as
 	# their preview/fallback material. In the world the mesher overrides it with
@@ -184,6 +187,42 @@ static func _add_connected_set(
 			BlockGenerator._create_block_collision(
 				Vector3(panel_thickness, 1.0, 1.0),
 				Vector3(panel_offset, 0.0, 0.0)
+			),
+		],
+		[
+			ITEM_PREFIX + "Overlay_Top_" + item_base,
+			BlockGenerator._create_block_mesh(
+				surface,
+				Vector3(1.0, overlay_thickness, 1.0),
+				Vector3(0.0, overlay_offset, 0.0)
+			),
+			BlockGenerator._create_block_collision(
+				Vector3(1.0, overlay_thickness, 1.0),
+				Vector3(0.0, overlay_offset, 0.0)
+			),
+		],
+		[
+			ITEM_PREFIX + "Overlay_Bottom_" + item_base,
+			BlockGenerator._create_block_mesh(
+				surface,
+				Vector3(1.0, overlay_thickness, 1.0),
+				Vector3(0.0, -overlay_offset, 0.0)
+			),
+			BlockGenerator._create_block_collision(
+				Vector3(1.0, overlay_thickness, 1.0),
+				Vector3(0.0, -overlay_offset, 0.0)
+			),
+		],
+		[
+			ITEM_PREFIX + "Overlay_Side_" + item_base,
+			BlockGenerator._create_block_mesh(
+				surface,
+				Vector3(overlay_thickness, 1.0, 1.0),
+				Vector3(overlay_offset, 0.0, 0.0)
+			),
+			BlockGenerator._create_block_collision(
+				Vector3(overlay_thickness, 1.0, 1.0),
+				Vector3(overlay_offset, 0.0, 0.0)
 			),
 		],
 		[

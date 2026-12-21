@@ -457,12 +457,11 @@ func _ready() -> void:
 	# to build from), GridMap stays authoritative for collision.
 	_grid_mirror_enabled = not enable_greedy_meshing or mesh_library == null
 
+	initialize_navigation()
+	_build_ctm_items()
 	var custom_registry := get_node_or_null("/root/CustomBlockRegistry")
 	if custom_registry != null and custom_registry.has_method("inject_into_grid"):
 		custom_registry.call("inject_into_grid", self)
-
-	initialize_navigation()
-	_build_ctm_items()
 	if enable_water_system:
 		_ensure_water_system()
 
@@ -2632,6 +2631,10 @@ func ctm_base_name(item_name: String) -> String:
 		"Panel_Bottom_",
 		"Panel_Side_",
 		"Panel_",
+		"Overlay_Top_",
+		"Overlay_Bottom_",
+		"Overlay_Side_",
+		"Overlay_",
 	]:
 		if base_name.begins_with(prefix):
 			base_name = base_name.substr(prefix.length())
@@ -2648,6 +2651,13 @@ func ctm_base_name(item_name: String) -> String:
 ## Trailing `_cNN` palette index on a CTM item, or -1 when uncolored.
 func ctm_color_index(item_name: String) -> int:
 	return COLOR_PALETTE.color_index(item_name)
+
+
+func register_ctm_item(item_id: int, base_name: String, material: Material) -> void:
+	if material == null or base_name.is_empty():
+		return
+	_ctm_materials[item_id] = material
+	_ctm_bases[item_id] = base_name
 
 
 func is_ctm_item(item: int) -> bool:
@@ -2852,6 +2862,7 @@ func _generate_auto_stairs() -> void:
 			"Slab" in source_name
 			or "Stair" in source_name
 			or "Panel" in source_name
+			or "Overlay" in source_name
 			or "Water" in source_name
 			or "Connect" in source_name
 		):
@@ -3098,8 +3109,9 @@ func place_blocks(
 
 	navigation_changed.emit(affected)
 	_apply_structure_after_edit(placed_cells, {}, true)
-	for cell: Vector3i in placed_cells:
-		settle_ash_cell(cell)
+	if mesh_library != null and ASH_SETTLER.is_ash_name(String(mesh_library.get_item_name(item))):
+		for cell: Vector3i in placed_cells:
+			settle_ash_cell(cell)
 	return placed_cells.size()
 
 
@@ -3160,6 +3172,7 @@ func remove_blocks(cells: Array[Vector3i], spawn_particles: bool = true) -> int:
 	var removed: Array[Vector3i] = []
 	var particle_entries: Array[Dictionary] = []
 	var collect_particles: bool = spawn_particles and _break_particles != null
+	var min_y_dirty_chunks: Dictionary = {}
 
 	for cell: Vector3i in cells:
 		var item: int = get_block_item(cell)
@@ -3173,8 +3186,10 @@ func remove_blocks(cells: Array[Vector3i], spawn_particles: bool = true) -> int:
 				"color": get_block_color(cell),
 			})
 
-		_untrack_cell(cell)
+		_untrack_cell(cell, min_y_dirty_chunks)
 		removed.append(cell)
+
+	_flush_min_y_dirty(min_y_dirty_chunks)
 
 	if removed.is_empty():
 		return 0
@@ -3207,11 +3222,13 @@ func replace_blocks(
 		before = _structural_snapshot(remove_cells)
 
 	var removed: Array[Vector3i] = []
+	var min_y_dirty_chunks: Dictionary = {}
 	for cell: Vector3i in remove_cells:
 		if not has_block(cell):
 			continue
-		_untrack_cell(cell)
+		_untrack_cell(cell, min_y_dirty_chunks)
 		removed.append(cell)
+	_flush_min_y_dirty(min_y_dirty_chunks)
 
 	var placed: Array[Vector3i] = []
 	if place_item >= 0 and mesh_library != null and mesh_library.get_item_list().has(place_item):
@@ -3241,8 +3258,9 @@ func replace_blocks(
 	navigation_changed.emit(affected)
 	_apply_structure_after_edit(all_edited, before, removed.is_empty())
 
-	for cell: Vector3i in placed:
-		settle_ash_cell(cell)
+	if place_item >= 0 and mesh_library != null and ASH_SETTLER.is_ash_name(String(mesh_library.get_item_name(place_item))):
+		for cell: Vector3i in placed:
+			settle_ash_cell(cell)
 
 	return {"removed": removed.size(), "placed": placed.size()}
 
@@ -4143,12 +4161,12 @@ func _rebuild_nav_connections(cells: Array[Vector3i]) -> void:
 			_connect_cell_neighbors(cell)
 
 
-func _refresh_nav_cell(cell: Vector3i) -> void:
+func _refresh_nav_cell(cell: Vector3i, connect_neighbors: bool = true, apply_weight: bool = true) -> void:
 	var walkable: bool = _is_walkable(cell)
 	var registered: bool = cell_to_id_map.has(cell)
 
 	if walkable and not registered:
-		_add_nav_cell(cell)
+		_add_nav_cell(cell, connect_neighbors, apply_weight)
 	elif not walkable and registered:
 		_remove_nav_cell(cell)
 	elif walkable and registered:
@@ -4157,20 +4175,23 @@ func _refresh_nav_cell(cell: Vector3i) -> void:
 		# its surface cost.
 		var point_id: int = int(cell_to_id_map[cell])
 		astar.set_point_position(point_id, _nav_point_position(cell))
-		_apply_nav_point_weight(cell)
+		if apply_weight:
+			_apply_nav_point_weight(cell)
 
 
-func _add_nav_cell(cell: Vector3i) -> void:
+func _add_nav_cell(cell: Vector3i, connect_neighbors: bool = true, apply_weight: bool = true) -> void:
 	var point_id: int = _get_next_id()
 	cell_to_id_map[cell] = point_id
 	_id_to_cell[point_id] = cell
 
+	var weight: float = _point_weight_scale(cell) if apply_weight else 1.0
 	astar.add_point(
 		point_id,
 		_nav_point_position(cell),
-		_point_weight_scale(cell)
+		weight
 	)
-	_connect_cell_neighbors(cell)
+	if connect_neighbors:
+		_connect_cell_neighbors(cell)
 
 
 func _remove_nav_cell(cell: Vector3i) -> void:
@@ -4308,7 +4329,7 @@ func _track_cell_values(
 		_chunk_min_y[chunk] = cell.y
 
 
-func _untrack_cell(cell: Vector3i) -> void:
+func _untrack_cell(cell: Vector3i, deferred_min_y_chunks: Variant = null) -> void:
 	var chunk: Vector2i = cell_to_chunk(cell)
 
 	_sections.remove_cell(cell)
@@ -4316,7 +4337,28 @@ func _untrack_cell(cell: Vector3i) -> void:
 	if _grid_mirror_enabled:
 		set_cell_item(cell, GridMap.INVALID_CELL_ITEM)
 
-	_untrack_min_y(chunk, cell.y)
+	if not _sections.has_column(chunk):
+		_chunk_min_y.erase(chunk)
+		if deferred_min_y_chunks is Dictionary:
+			deferred_min_y_chunks.erase(chunk)
+	elif int(_chunk_min_y.get(chunk, NO_CHUNK_FLOOR)) == cell.y:
+		if deferred_min_y_chunks is Dictionary:
+			deferred_min_y_chunks[chunk] = true
+		else:
+			_untrack_min_y(chunk, cell.y)
+
+
+func _flush_min_y_dirty(chunks: Dictionary) -> void:
+	for chunk: Vector2i in chunks:
+		if not _sections.has_column(chunk):
+			_chunk_min_y.erase(chunk)
+			continue
+		var lowest: int = _sections.get_column_min_y(chunk)
+		_chunk_min_y[chunk] = (
+			lowest
+			if lowest != VoxelSectionStoreScript.NO_HEIGHT
+			else NO_CHUNK_FLOOR
+		)
 
 
 func _untrack_min_y(chunk: Vector2i, removed_y: int) -> void:
@@ -4555,6 +4597,16 @@ func load_chunk_sections(
 ## Cell entries with item and orientation, for serialization and tooling.
 func get_chunk_entries(chunk: Vector2i) -> Array[Dictionary]:
 	return _sections.get_column_entries(chunk)
+
+
+## Zero-allocation top solid block Y per column (16x16, indexed as (lz << 4) | lx).
+func fill_chunk_top_y(
+	chunk: Vector2i,
+	out_top_y: PackedInt32Array,
+	empty_sentinel: int,
+	non_solid_items: Dictionary
+) -> void:
+	_sections.fill_column_top_y(chunk, out_top_y, empty_sentinel, non_solid_items)
 
 
 ## Source-of-truth cell reads. GridMap's native `get_cell_item()` is emptied at
@@ -5241,17 +5293,29 @@ func clear_chunk_navigation(
 
 func _refresh_nav_region(cells: Array[Vector3i]) -> Array[Vector3i]:
 	var start_usec: int = Time.get_ticks_usec()
+	_nav_snapshot_begin()
 	var result: Array[Vector3i] = _expand_nav_affected(cells)
 
+	var weight_cells: Dictionary = {}
 	for cell: Vector3i in result:
-		_refresh_nav_cell(cell)
+		_refresh_nav_cell(cell, false, false)
+		if cell_to_id_map.has(cell):
+			weight_cells[cell] = true
 
 	_rebuild_nav_connections(result)
 
 	for cell: Vector3i in cells:
-		_refresh_point_weights_around(cell)
+		weight_cells[cell] = true
+		for dir in WALL_CHECK_DIRS:
+			weight_cells[cell - Vector3i.UP - dir] = true
+			weight_cells[cell - dir] = true
+
+	for cell: Vector3i in weight_cells:
+		if cell_to_id_map.has(cell):
+			_apply_nav_point_weight(cell)
 
 	_invalidate_flow_fields(result)
+	_nav_snapshot_end()
 	last_nav_refresh_usec = Time.get_ticks_usec() - start_usec
 	last_nav_refresh_cells = result.size()
 	nav_refresh_total_usec += last_nav_refresh_usec

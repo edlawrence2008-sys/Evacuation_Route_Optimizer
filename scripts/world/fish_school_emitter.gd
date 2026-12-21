@@ -8,6 +8,7 @@ extends Node3D
 const FEESH_TEXTURE := preload("res://textures/particles/feesh_clowny.png")
 const PARTICLE_SHADER := preload("res://shaders/fish_school_particles.gdshader")
 const DRAW_SHADER := preload("res://shaders/fish_school_draw.gdshader")
+const HEIGHTMAP_SCRIPT := preload("res://scripts/world/voxel_heightmap_texture.gd")
 
 @export_group("School")
 @export_range(0, 2000, 1) var fish_count: int = 80
@@ -32,6 +33,11 @@ const DRAW_SHADER := preload("res://shaders/fish_school_draw.gdshader")
 @export var fallback_surface_offset: float = 1.5
 @export var fallback_floor_offset: float = -1.5
 
+@export_group("Block Avoidance")
+@export var avoid_blocks: bool = true
+@export_range(32, 256, 16) var heightmap_size: int = 96
+@export var obstacle_clearance: float = 0.35
+
 var _particles: GPUParticles3D = null
 var _process_mat: ShaderMaterial = null
 var _draw_mat: ShaderMaterial = null
@@ -39,6 +45,8 @@ var _water_surface_y: float = 1.5
 var _water_floor_y: float = -1.5
 var _water_refresh_timer: float = 0.0
 var _cached_water_world: Node = null
+var _heightmap: RefCounted = null
+var _heightmap_ready: bool = false
 
 
 func _ready() -> void:
@@ -53,7 +61,28 @@ func _process(delta: float) -> void:
 	if _water_refresh_timer <= 0.0:
 		_water_refresh_timer = 1.0
 		_refresh_water_bounds()
+	if avoid_blocks:
+		if _heightmap == null:
+			_heightmap = HEIGHTMAP_SCRIPT.new()
+		if bool(_heightmap.call("tick", self, global_position, heightmap_size, delta)):
+			_heightmap_ready = true
+			_sync_heightmap_uniforms()
+	elif _heightmap_ready:
+		_heightmap_ready = false
+		_sync_heightmap_uniforms()
 	_sync_uniforms()
+
+
+func _sync_heightmap_uniforms() -> void:
+	if _process_mat == null:
+		return
+	var enabled := avoid_blocks and _heightmap_ready and _heightmap != null and _heightmap.get("texture") != null
+	_process_mat.set_shader_parameter("heightmap_enabled", enabled)
+	if enabled:
+		_process_mat.set_shader_parameter("heightmap_tex", _heightmap.get("texture"))
+		_process_mat.set_shader_parameter("heightmap_origin", _heightmap.get("origin_xz"))
+		_process_mat.set_shader_parameter("heightmap_extent", float(_heightmap.get("extent")))
+	_process_mat.set_shader_parameter("obstacle_clearance", obstacle_clearance)
 
 
 func _build_particles() -> void:
@@ -218,6 +247,7 @@ func _sync_uniforms() -> void:
 	_process_mat.set_shader_parameter("flee_radius", flee_radius)
 	_process_mat.set_shader_parameter("flee_strength", flee_strength)
 	_process_mat.set_shader_parameter("path_shape", path_shape)
+	_process_mat.set_shader_parameter("obstacle_clearance", obstacle_clearance)
 
 
 func get_emitter_state() -> Dictionary:

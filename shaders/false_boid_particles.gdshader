@@ -25,6 +25,22 @@ uniform float turbulence_influence_min = 0.08;
 uniform float turbulence_influence_max = 0.25;
 uniform float min_flap_fps = 9.0;
 uniform float max_flap_fps = 16.0;
+uniform sampler2D heightmap_tex : filter_nearest, repeat_disable;
+uniform bool heightmap_enabled = false;
+uniform vec2 heightmap_origin = vec2(0.0);
+uniform float heightmap_extent = 128.0;
+uniform float ground_clearance = 1.6;
+
+float sample_ground_y(vec2 world_xz) {
+	if (!heightmap_enabled || heightmap_extent <= 0.01) {
+		return -10000.0;
+	}
+	vec2 uv = (world_xz - heightmap_origin) / heightmap_extent;
+	if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+		return -10000.0;
+	}
+	return textureLod(heightmap_tex, uv, 0.0).r;
+}
 
 uint hash11(uint x) {
 	x = ((x >> 16u) ^ x) * 0x45d9f3bu;
@@ -164,6 +180,27 @@ void process() {
 		vec3 turb_vel = sample_turbulence(pos);
 		float blend = clamp(1.0 - pow(1.0 - p_turb_inf, DELTA * 60.0), 0.0, 1.0);
 		VELOCITY = mix(VELOCITY, turb_vel, blend);
+	}
+
+	// Heightmap block/terrain avoidance: steer smoothly over upcoming obstacles
+	// and clamp hard floor clearance so birds never fly through blocks.
+	if (heightmap_enabled) {
+		float ground_y = sample_ground_y(pos.xz);
+		vec2 hdir_avoid = length(VELOCITY.xz) > 0.25 ? normalize(VELOCITY.xz) : CUSTOM.xy;
+		float ahead_y = sample_ground_y(pos.xz + hdir_avoid * 2.5);
+		float far_y = sample_ground_y(pos.xz + hdir_avoid * 5.0);
+		float target_min_y = max(ground_y, max(ahead_y, far_y)) + ground_clearance;
+		if (target_min_y > -9000.0 && pos.y < target_min_y) {
+			float deficit = clamp((target_min_y - pos.y) / max(ground_clearance, 0.5), 0.0, 2.5);
+			VELOCITY.y += deficit * 18.0 * DELTA;
+		}
+		float hard_min_y = ground_y + ground_clearance * 0.55;
+		if (ground_y > -9000.0 && TRANSFORM[3].y < hard_min_y) {
+			TRANSFORM[3].y = hard_min_y;
+			if (VELOCITY.y < 1.5) {
+				VELOCITY.y = 1.5;
+			}
+		}
 	}
 
 	// Per-bird horizontal facing vector for individual UV.x flipping.

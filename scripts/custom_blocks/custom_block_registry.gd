@@ -12,6 +12,7 @@ signal registry_changed
 
 const DEF_SCRIPT := preload("res://scripts/custom_blocks/custom_block_def.gd")
 const MESH_BUILDER := preload("res://scripts/custom_blocks/custom_block_mesh_builder.gd")
+const CTM_BUILDER := preload("res://scripts/connected_texture_builder.gd")
 
 const BUILTIN_STORAGE_DIR := "res://resources/custom_blocks"
 const USER_STORAGE_DIR := "user://custom_blocks"
@@ -263,6 +264,24 @@ func inject_into_grid(grid: NavGridMap) -> int:
 		var vids: Dictionary = def.get("variant_ids")
 		var dir_kind := int(def.get("directional_kind"))
 		var cbm_group := String(def.call("effective_cbm_group"))
+		var ctm_mat: Material = null
+		var ctm_group_name: String = ""
+		if bool(def.get("ctm_enabled")):
+			var ctm_src := String(def.call("effective_ctm_source"))
+			ctm_group_name = String(def.call("effective_ctm_group"))
+			if not ctm_src.is_empty() and FileAccess.file_exists(ctm_src):
+				var built_ctm := CTM_BUILDER.build_material(
+					ctm_src,
+					float(def.get("roughness")),
+					float(def.get("metallic")),
+					float(def.get("metallic_specular")),
+					bool(def.get("unshaded"))
+				)
+				if built_ctm != null:
+					var nt_mask := int(def.call("no_tint_face_mask"))
+					if bool(def.get("is_colorbase")) and nt_mask != 0:
+						built_ctm.set_meta("no_tint_face_mask", nt_mask)
+					ctm_mat = built_ctm
 
 		for slot: Dictionary in def.call("variant_slots"):
 			var slot_key := String(slot["slot_key"])
@@ -300,6 +319,9 @@ func inject_into_grid(grid: NavGridMap) -> int:
 
 			if dir_kind != DEF_SCRIPT.DIR_NONE:
 				grid.set_directional_kind(item_id, dir_kind)
+
+			if ctm_mat != null and slot_cbm == "none" and grid.has_method("register_ctm_item"):
+				grid.call("register_ctm_item", item_id, ctm_group_name, ctm_mat)
 
 			if slot_cbm != "none":
 				var cbm_parts := MESH_BUILDER.build_cbm_parts(

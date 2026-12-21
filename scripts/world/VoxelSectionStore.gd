@@ -521,6 +521,64 @@ class Section:
 					highest = maxi(highest, local >> 8)
 		return highest
 
+	func fill_top_y(
+		base_y: int,
+		out_top_y: PackedInt32Array,
+		empty_sentinel: int,
+		non_solid_items: Dictionary,
+		remaining: int
+	) -> int:
+		if mode == MODE_EMPTY or count == 0 or remaining <= 0:
+			return remaining
+		if mode == MODE_UNIFORM:
+			var u_item: int = (uniform_cell >> ITEM_SHIFT) & ITEM_MASK
+			if non_solid_items.has(u_item):
+				return remaining
+			var top_val: int = base_y + 15
+			for col_idx in 256:
+				if out_top_y[col_idx] == empty_sentinel:
+					out_top_y[col_idx] = top_val
+					remaining -= 1
+					if remaining <= 0:
+						return 0
+			return remaining
+		if mode == MODE_SPARSE:
+			for i in range(sparse_indices.size() - 1, -1, -1):
+				var local: int = sparse_indices[i]
+				var col_idx: int = local & 0xFF
+				if out_top_y[col_idx] != empty_sentinel:
+					continue
+				var item: int = (sparse_values[i] >> ITEM_SHIFT) & ITEM_MASK
+				if non_solid_items.has(item):
+					continue
+				out_top_y[col_idx] = base_y + (local >> 8)
+				remaining -= 1
+				if remaining <= 0:
+					return 0
+			return remaining
+		if mode == MODE_DENSE:
+			var p_size: int = palette.size()
+			var p_solid := PackedByteArray()
+			p_solid.resize(p_size)
+			p_solid[0] = 0
+			for pi in range(1, p_size):
+				var item: int = (palette[pi] >> ITEM_SHIFT) & ITEM_MASK
+				p_solid[pi] = 0 if non_solid_items.has(item) else 1
+			for ly in range(15, -1, -1):
+				var layer_base: int = ly << 8
+				var world_y: int = base_y + ly
+				for col_idx in 256:
+					if out_top_y[col_idx] != empty_sentinel:
+						continue
+					var pidx: int = _read_index(layer_base | col_idx)
+					if pidx != 0 and p_solid[pidx] != 0:
+						out_top_y[col_idx] = world_y
+						remaining -= 1
+						if remaining <= 0:
+							return 0
+			return remaining
+		return remaining
+
 	func memory_bytes() -> int:
 		var total: int = 64  # object + dictionary entry estimate
 		total += palette.size() * 4
@@ -1282,6 +1340,33 @@ func get_column_max_y(column: Vector2i) -> int:
 		)
 
 	return highest
+
+
+func fill_column_top_y(
+	column: Vector2i,
+	out_top_y: PackedInt32Array,
+	empty_sentinel: int,
+	non_solid_items: Dictionary
+) -> void:
+	out_top_y.fill(empty_sentinel)
+	var sections: Dictionary = _columns.get(column, {})
+	if sections.is_empty():
+		return
+	var sys: Array = sections.keys()
+	sys.sort()
+	var remaining: int = 256
+	for i in range(sys.size() - 1, -1, -1):
+		var sy: int = int(sys[i])
+		var sec := sections[sy] as Section
+		remaining = sec.fill_top_y(
+			sy * SIZE,
+			out_top_y,
+			empty_sentinel,
+			non_solid_items,
+			remaining
+		)
+		if remaining <= 0:
+			return
 
 
 func clear_column(column: Vector2i) -> void:

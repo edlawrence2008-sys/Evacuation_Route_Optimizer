@@ -15,6 +15,22 @@ uniform vec3 player_pos = vec3(1e5);
 uniform float flee_radius = 3.5;
 uniform float flee_strength = 9.0;
 uniform int path_shape = 0;
+uniform sampler2D heightmap_tex : filter_nearest, repeat_disable;
+uniform bool heightmap_enabled = false;
+uniform vec2 heightmap_origin = vec2(0.0);
+uniform float heightmap_extent = 96.0;
+uniform float obstacle_clearance = 0.35;
+
+float sample_ground_y(vec2 world_xz) {
+	if (!heightmap_enabled || heightmap_extent <= 0.01) {
+		return -10000.0;
+	}
+	vec2 uv = (world_xz - heightmap_origin) / heightmap_extent;
+	if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+		return -10000.0;
+	}
+	return textureLod(heightmap_tex, uv, 0.0).r;
+}
 
 uint hash11(uint x) {
 	x = ((x >> 16u) ^ x) * 0x45d9f3bu;
@@ -179,6 +195,49 @@ void process() {
 	// Soft water surface and floor boundary forces.
 	float bound_min_y = water_floor_y + 0.15;
 	float bound_max_y = max(bound_min_y, water_surface_y - 0.15);
+
+	// Heightmap block/land avoidance: steer horizontally away from walls,
+	// pillars, and shorelines, and stay above submerged terrain.
+	if (heightmap_enabled) {
+		float col_y = sample_ground_y(pos.xz);
+		vec2 hvel = VELOCITY.xz;
+		vec2 fwd_xz = length(hvel) > 0.05 ? normalize(hvel) : vec2(1.0, 0.0);
+		float probe_dist = 0.9;
+		vec2 steer = vec2(0.0);
+		vec2 dirs[4] = vec2[4](
+			vec2(1.0, 0.0),
+			vec2(-1.0, 0.0),
+			vec2(0.0, 1.0),
+			vec2(0.0, -1.0)
+		);
+		float block_thresh = max(pos.y - obstacle_clearance, water_surface_y - 0.35);
+		for (int i = 0; i < 4; i++) {
+			float ny = sample_ground_y(pos.xz + dirs[i] * probe_dist);
+			if (ny > pos.y - obstacle_clearance) {
+				steer -= dirs[i];
+			}
+		}
+		float ahead_y = sample_ground_y(pos.xz + fwd_xz * 1.4);
+		if (ahead_y > block_thresh || ahead_y > pos.y - obstacle_clearance) {
+			vec2 side = vec2(-fwd_xz.y, fwd_xz.x);
+			float left_y = sample_ground_y(pos.xz + side * 1.2);
+			float right_y = sample_ground_y(pos.xz - side * 1.2);
+			steer += (left_y < right_y) ? side * 1.5 : -side * 1.5;
+		}
+		if (length(steer) > 0.01) {
+			vec2 sdir = normalize(steer);
+			VELOCITY.xz += sdir * 8.0 * DELTA;
+		}
+		if (col_y > -9000.0 && col_y < water_surface_y - 0.3) {
+			bound_min_y = max(bound_min_y, col_y + obstacle_clearance);
+			bound_min_y = min(bound_min_y, bound_max_y);
+		} else if (col_y >= water_surface_y - 0.3) {
+			// Inside a dry land/wall column: push toward open water (school center fallback).
+			vec2 to_open = length(steer) > 0.01 ? normalize(steer) : normalize(school_center.xz - pos.xz + vec2(0.001, 0.0));
+			TRANSFORM[3].xz += to_open * 3.0 * DELTA;
+			VELOCITY.xz += to_open * 10.0 * DELTA;
+		}
+	}
 	if (pos.y > bound_max_y - 0.25 && VELOCITY.y > 0.0) {
 		VELOCITY.y *= max(0.0, 1.0 - 8.0 * DELTA);
 	}

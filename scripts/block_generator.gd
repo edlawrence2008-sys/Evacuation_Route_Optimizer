@@ -30,6 +30,9 @@ const GENERATE_SLABS := true
 ## Generates thin panel plates for every texture by default.
 const GENERATE_PANELS := true
 
+## Generates paper-thin overlay planes inset from cell faces to avoid z-fighting.
+const GENERATE_OVERLAYS := true
+
 ## Generates a normal and an upside-down stair block for every texture.
 const GENERATE_STAIRS := true
 
@@ -41,6 +44,10 @@ const SLAB_HEIGHT := BLOCK_SIZE.y * 0.5
 
 ## Thickness of a generated panel: 3 texture pixels out of 16.
 const PANEL_THICKNESS := BLOCK_SIZE.y * (3.0 / 16.0)
+
+## Thickness and inset gap of a generated overlay (prevents z-fighting with adjacent faces).
+const OVERLAY_THICKNESS := 0.01
+const OVERLAY_OFFSET := 0.006
 
 
 # ============================================================
@@ -161,6 +168,33 @@ static func generate_all() -> Dictionary:
 				texture,
 				Vector3(PANEL_THICKNESS, BLOCK_SIZE.y, BLOCK_SIZE.z),
 				Vector3(panel_y_offset, 0.0, 0.0)
+			)
+
+		if GENERATE_OVERLAYS:
+			var overlay_offset := (BLOCK_SIZE.y - OVERLAY_THICKNESS) * 0.5 - OVERLAY_OFFSET
+
+			variant_count += _generate_or_update_block(
+				blocks_root,
+				GENERATED_PREFIX + "Overlay_Top_" + base_name,
+				texture,
+				Vector3(BLOCK_SIZE.x, OVERLAY_THICKNESS, BLOCK_SIZE.z),
+				Vector3(0.0, overlay_offset, 0.0)
+			)
+
+			variant_count += _generate_or_update_block(
+				blocks_root,
+				GENERATED_PREFIX + "Overlay_Bottom_" + base_name,
+				texture,
+				Vector3(BLOCK_SIZE.x, OVERLAY_THICKNESS, BLOCK_SIZE.z),
+				Vector3(0.0, -overlay_offset, 0.0)
+			)
+
+			variant_count += _generate_or_update_block(
+				blocks_root,
+				GENERATED_PREFIX + "Overlay_Side_" + base_name,
+				texture,
+				Vector3(OVERLAY_THICKNESS, BLOCK_SIZE.y, BLOCK_SIZE.z),
+				Vector3(overlay_offset, 0.0, 0.0)
 			)
 
 		# Remove any legacy `_colorbase_cNN` nodes; colors now live per-cell.

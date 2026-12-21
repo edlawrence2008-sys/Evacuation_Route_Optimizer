@@ -43,6 +43,10 @@ var _mode_materials_btn: Button
 
 var _block_list: ItemList
 var _promote_btn: Button
+var _promote_source_dialog: AcceptDialog
+var _promote_source_search: LineEdit
+var _promote_source_list: ItemList
+var _promote_source_entries: Array[Dictionary] = []
 var _viewport_container: SubViewportContainer
 var _viewport: SubViewport
 var _camera_pivot: Node3D
@@ -56,6 +60,14 @@ var _material_opt: OptionButton
 var _dir_opt: OptionButton
 var _transparent_cb: CheckBox
 var _colorbase_cb: CheckBox
+var _roughness_spin: SpinBox
+var _metallic_spin: SpinBox
+var _specular_spin: SpinBox
+var _unshaded_cb: CheckBox
+var _ctm_enabled_cb: CheckBox
+var _ctm_source_label: Label
+var _ctm_group_edit: LineEdit
+var _ctm_source_row: HBoxContainer
 var _cbm_opt: OptionButton
 var _cbm_group_edit: LineEdit
 var _connect_non_group_cb: CheckBox
@@ -66,6 +78,7 @@ var _post_on_below_cb: CheckBox
 var _post_on_neighbor_cb: CheckBox
 var _variant_checks: Dictionary = {}
 var _face_buttons: Dictionary = {}
+var _face_tint_cb: CheckBox
 var _face_info_label: Label
 var _cbm_preview_bar: HFlowContainer
 var _tex_search: LineEdit
@@ -188,6 +201,12 @@ func _build_ui() -> void:
 	_promote_btn.pressed.connect(_on_promote_pressed)
 	left_vbox.add_child(_promote_btn)
 
+	var promote_src_btn := Button.new()
+	promote_src_btn.text = "Promote Auto/CTM..."
+	promote_src_btn.tooltip_text = "Import an autoblock or auto-connecting block texture as an authored custom block."
+	promote_src_btn.pressed.connect(_on_open_promote_source_dialog)
+	left_vbox.add_child(promote_src_btn)
+
 	var back_btn := Button.new()
 	back_btn.text = "Back to Menu"
 	back_btn.pressed.connect(_on_back_pressed)
@@ -302,6 +321,17 @@ func _build_ui() -> void:
 	all_btn.pressed.connect(_on_apply_all_faces_pressed)
 	face_bar.add_child(all_btn)
 
+	_face_tint_cb = CheckBox.new()
+	_face_tint_cb.text = "Tint Face"
+	_face_tint_cb.tooltip_text = "When Colorbase is enabled, whether this face is tinted by palette swatches."
+	_face_tint_cb.toggled.connect(func(on: bool) -> void:
+		if _current != null:
+			_current.call("set_face_tinted", _selected_face, on)
+			_select_face(_selected_face)
+			_refresh_preview()
+	)
+	face_bar.add_child(_face_tint_cb)
+
 	# CBM live neighbor test bar
 	_cbm_preview_bar = HFlowContainer.new()
 	_cbm_preview_bar.add_theme_constant_override("h_separation", 4)
@@ -403,8 +433,97 @@ func _build_ui() -> void:
 	_colorbase_cb.toggled.connect(func(on: bool) -> void:
 		if _current != null:
 			_current.set("is_colorbase", on)
+			if _face_tint_cb != null:
+				_face_tint_cb.disabled = not on
+			_refresh_preview()
 	)
 	form.add_child(_colorbase_cb)
+
+	_add_form_label(form, "Specular")
+	_specular_spin = SpinBox.new()
+	_specular_spin.min_value = 0.0
+	_specular_spin.max_value = 1.0
+	_specular_spin.step = 0.05
+	_specular_spin.tooltip_text = "0 = no specular highlight, 0.5 = default, 1 = strong."
+	_specular_spin.value_changed.connect(func(val: float) -> void:
+		if _current != null:
+			_current.set("metallic_specular", val)
+			_refresh_preview()
+	)
+	form.add_child(_specular_spin)
+
+	_add_form_label(form, "Roughness")
+	_roughness_spin = SpinBox.new()
+	_roughness_spin.min_value = 0.0
+	_roughness_spin.max_value = 1.0
+	_roughness_spin.step = 0.05
+	_roughness_spin.tooltip_text = "0 = mirror glossy, 1 = fully matte."
+	_roughness_spin.value_changed.connect(func(val: float) -> void:
+		if _current != null:
+			_current.set("roughness", val)
+			_refresh_preview()
+	)
+	form.add_child(_roughness_spin)
+
+	_add_form_label(form, "Metallic")
+	_metallic_spin = SpinBox.new()
+	_metallic_spin.min_value = 0.0
+	_metallic_spin.max_value = 1.0
+	_metallic_spin.step = 0.05
+	_metallic_spin.value_changed.connect(func(val: float) -> void:
+		if _current != null:
+			_current.set("metallic", val)
+			_refresh_preview()
+	)
+	form.add_child(_metallic_spin)
+
+	_add_form_label(form, "Unshaded")
+	_unshaded_cb = CheckBox.new()
+	_unshaded_cb.text = "Disable Lighting / Specular"
+	_unshaded_cb.toggled.connect(func(on: bool) -> void:
+		if _current != null:
+			_current.set("unshaded", on)
+			_refresh_preview()
+	)
+	form.add_child(_unshaded_cb)
+
+	_add_form_label(form, "CTM")
+	_ctm_enabled_cb = CheckBox.new()
+	_ctm_enabled_cb.text = "Connected Texture (CTM)"
+	_ctm_enabled_cb.toggled.connect(func(on: bool) -> void:
+		if _current != null:
+			_current.set("ctm_enabled", on)
+			_update_ctm_options_visibility()
+	)
+	form.add_child(_ctm_enabled_cb)
+
+	_add_form_label(form, "CTM Source")
+	_ctm_source_row = HBoxContainer.new()
+	_ctm_source_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_ctm_source_label = Label.new()
+	_ctm_source_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_ctm_source_label.clip_text = true
+	_ctm_source_row.add_child(_ctm_source_label)
+	var use_face_btn := Button.new()
+	use_face_btn.text = "Use Face"
+	use_face_btn.tooltip_text = "Set CTM source texture to the currently selected face's texture."
+	use_face_btn.pressed.connect(func() -> void:
+		if _current != null:
+			var ftex := String(_current.call("get_face_texture", _selected_face))
+			_current.set("ctm_source_texture", ftex)
+			_update_ctm_options_visibility()
+	)
+	_ctm_source_row.add_child(use_face_btn)
+	form.add_child(_ctm_source_row)
+
+	_add_form_label(form, "CTM Group")
+	_ctm_group_edit = LineEdit.new()
+	_ctm_group_edit.placeholder_text = "(default: block slug)"
+	_ctm_group_edit.text_changed.connect(func(txt: String) -> void:
+		if _current != null:
+			_current.set("ctm_group", txt)
+	)
+	form.add_child(_ctm_group_edit)
 
 	_add_form_label(form, "CBM Type")
 	_cbm_opt = OptionButton.new()
@@ -636,6 +755,21 @@ func _load_definition(def: RefCounted) -> void:
 	_cbm_group_edit.text = String(def.get("cbm_group"))
 	_transparent_cb.button_pressed = bool(def.get("transparent"))
 	_colorbase_cb.button_pressed = bool(def.get("is_colorbase"))
+	if _face_tint_cb != null:
+		_face_tint_cb.disabled = not bool(def.get("is_colorbase"))
+	if _specular_spin != null:
+		_specular_spin.set_value_no_signal(float(def.get("metallic_specular")))
+	if _roughness_spin != null:
+		_roughness_spin.set_value_no_signal(float(def.get("roughness")))
+	if _metallic_spin != null:
+		_metallic_spin.set_value_no_signal(float(def.get("metallic")))
+	if _unshaded_cb != null:
+		_unshaded_cb.set_pressed_no_signal(bool(def.get("unshaded")))
+	if _ctm_enabled_cb != null:
+		_ctm_enabled_cb.set_pressed_no_signal(bool(def.get("ctm_enabled")))
+	if _ctm_group_edit != null:
+		_ctm_group_edit.text = String(def.get("ctm_group"))
+	_update_ctm_options_visibility()
 
 	var layer := String(def.get("source_layer"))
 	for i in _layer_opt.item_count:
@@ -687,7 +821,10 @@ func _select_face(face_key: String) -> void:
 	if _current != null:
 		var tname: String = String(_current.call("get_face_texture", face_key)).get_file().get_basename()
 		var rot: int = int(_current.call("get_face_rot", face_key))
+		var ftint: bool = bool(_current.call("is_face_tinted", face_key))
 		_face_info_label.text = "%s (%d°)" % [tname, rot]
+		if _face_tint_cb != null:
+			_face_tint_cb.set_pressed_no_signal(ftint)
 
 	var n: Vector3 = MESH_BUILDER.FACE_NORMALS.get(face_key, Vector3.BACK)
 	_face_highlight.position = n * 0.51
@@ -730,6 +867,18 @@ func _rebuild_cbm_preview_bar() -> void:
 				_refresh_preview()
 			)
 			_cbm_preview_bar.add_child(cb)
+
+
+func _update_ctm_options_visibility() -> void:
+	var ctm_on := bool(_current.get("ctm_enabled")) if _current != null else false
+	if _ctm_source_row != null:
+		_ctm_source_row.visible = ctm_on
+	if _ctm_group_edit != null:
+		_ctm_group_edit.visible = ctm_on
+	if _ctm_source_label != null and _current != null:
+		var src := String(_current.call("effective_ctm_source"))
+		_ctm_source_label.text = src.get_file().get_basename() if not src.is_empty() else "(none)"
+		_ctm_source_label.tooltip_text = src
 
 
 func _update_fence_options_visibility() -> void:
@@ -799,7 +948,7 @@ func _refresh_preview() -> void:
 				_add_preview_mesh(parts.get(arm_prefix + "-z", parts.get("arm_-z")))
 		return
 
-	var sub := "center" if _preview_shape == "bar" else ("top" if _preview_shape in ["slab", "panel"] else "normal")
+	var sub := "center" if _preview_shape == "bar" else ("top" if _preview_shape in ["slab", "panel", "overlay"] else "normal")
 	_add_preview_mesh(MESH_BUILDER.build_variant_mesh(_current, _preview_shape, sub, _texture_cache))
 
 
@@ -1175,6 +1324,123 @@ func _on_save_material_pressed() -> void:
 		_populate_materials()
 	else:
 		_mat_status_label.text = "Save failed (%d)" % err
+
+
+func _on_open_promote_source_dialog() -> void:
+	if _promote_source_dialog == null:
+		_promote_source_dialog = AcceptDialog.new()
+		_promote_source_dialog.title = "Promote Autoblock / Auto-Connecting Block"
+		_promote_source_dialog.ok_button_text = "Promote"
+		_promote_source_dialog.min_size = Vector2i(460, 420)
+		var dv := VBoxContainer.new()
+		dv.add_theme_constant_override("separation", 6)
+		_promote_source_dialog.add_child(dv)
+
+		var hint := Label.new()
+		hint.text = "Select a source texture to copy into a new editable custom block."
+		dv.add_child(hint)
+
+		_promote_source_search = LineEdit.new()
+		_promote_source_search.placeholder_text = "Search autoblocks & CTM..."
+		_promote_source_search.text_changed.connect(func(_t: String) -> void:
+			_populate_promote_source_list()
+		)
+		dv.add_child(_promote_source_search)
+
+		_promote_source_list = ItemList.new()
+		_promote_source_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		_promote_source_list.custom_minimum_size = Vector2(420, 280)
+		_promote_source_list.item_activated.connect(func(_idx: int) -> void:
+			_on_confirm_promote_source()
+			_promote_source_dialog.hide()
+		)
+		dv.add_child(_promote_source_list)
+
+		_promote_source_dialog.confirmed.connect(_on_confirm_promote_source)
+		add_child(_promote_source_dialog)
+
+	_promote_source_search.text = ""
+	_populate_promote_source_list()
+	_promote_source_dialog.popup_centered()
+
+
+func _populate_promote_source_list() -> void:
+	if _promote_source_list == null:
+		return
+	_promote_source_list.clear()
+	_promote_source_entries.clear()
+	var query := _promote_source_search.text.strip_edges().to_lower() if _promote_source_search != null else ""
+
+	for folder_spec: Array in [
+		[AUTOBLOCKS_DIR, false, "[Auto] "],
+		[CTM_TEXTURES_DIR, true, "[CTM] "],
+	]:
+		var folder := String(folder_spec[0])
+		var is_ctm := bool(folder_spec[1])
+		var tag := String(folder_spec[2])
+		if not DirAccess.dir_exists_absolute(folder):
+			continue
+		var files := Array(DirAccess.get_files_at(folder))
+		files.sort()
+		for file_name: Variant in files:
+			var fn := String(file_name)
+			if not fn.to_lower().ends_with(".png"):
+				continue
+			var base := fn.get_basename()
+			if not query.is_empty() and not (query in base.to_lower()):
+				continue
+			var path := folder.path_join(fn)
+			var tex := MESH_BUILDER.load_texture(path, _texture_cache)
+			_promote_source_entries.append({
+				"base": base,
+				"path": path,
+				"is_ctm": is_ctm,
+			})
+			var idx := _promote_source_list.add_item(tag + base, tex)
+			_promote_source_list.set_item_metadata(idx, _promote_source_entries.size() - 1)
+
+
+func _on_confirm_promote_source() -> void:
+	if _promote_source_list == null:
+		return
+	var selected := _promote_source_list.get_selected_items()
+	if selected.is_empty():
+		return
+	var entry_idx := int(_promote_source_list.get_item_metadata(selected[0]))
+	if entry_idx < 0 or entry_idx >= _promote_source_entries.size():
+		return
+
+	var entry: Dictionary = _promote_source_entries[entry_idx]
+	var base := String(entry["base"])
+	var path := String(entry["path"])
+	var is_ctm := bool(entry["is_ctm"])
+	var is_cb := base.to_lower().contains("_colorbase")
+	var clean_base := base
+	if is_cb:
+		clean_base = clean_base.replace("_colorbase", "").replace("_COLORBASE", "")
+
+	var def := DEF_SCRIPT.new()
+	var slug := DEF_SCRIPT.sanitize_slug(clean_base)
+	def.slug = slug
+	def.display_name = clean_base.replace("_", " ").capitalize()
+	var matched_mat := BLOCK_MATERIALS.material_id(base)
+	def.material_id = matched_mat if not matched_mat.is_empty() else "concrete"
+	def.is_colorbase = is_cb
+	def.set_all_faces(path, 0)
+	def.variants = ["block", "slab", "panel", "overlay", "stairs"]
+	def.source_layer = "builtin"
+
+	if is_ctm:
+		def.ctm_enabled = true
+		def.ctm_source_texture = path
+		def.ctm_group = slug
+		def.roughness = 0.15
+	else:
+		def.ctm_enabled = false
+		def.roughness = 1.0
+
+	_load_definition(def)
+	_status_label.text = "Promoted %s (unsaved — click Save Custom Block)" % base
 
 
 func _on_back_pressed() -> void:

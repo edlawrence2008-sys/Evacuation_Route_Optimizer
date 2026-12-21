@@ -102,9 +102,21 @@ func setup(
 		elif lower_name.begins_with("panel_side_"):
 			material_name = clean_name.substr(11)
 			shape_suffix = "_Panel"
-		if lower_name.begins_with("panel_"):
+		elif lower_name.begins_with("panel_"):
 			material_name = clean_name.substr(6)
 			shape_suffix = "_Panel"
+		elif lower_name.begins_with("overlay_top_"):
+			material_name = clean_name.substr(12)
+			shape_suffix = "_Overlay"
+		elif lower_name.begins_with("overlay_bottom_"):
+			material_name = clean_name.substr(15)
+			shape_suffix = "_Overlay"
+		elif lower_name.begins_with("overlay_side_"):
+			material_name = clean_name.substr(13)
+			shape_suffix = "_Overlay"
+		elif lower_name.begins_with("overlay_"):
+			material_name = clean_name.substr(8)
+			shape_suffix = "_Overlay"
 		elif lower_name.begins_with("water_"):
 			material_name = "Water"
 			shape_suffix = " " + clean_name.substr(6).capitalize()

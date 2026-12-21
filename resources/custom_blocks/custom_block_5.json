@@ -1,0 +1,75 @@
+{
+	"cbm_connect_non_group": false,
+	"cbm_group": "",
+	"cbm_kind": "none",
+	"cbm_post_on_above": false,
+	"cbm_post_on_below": false,
+	"cbm_post_on_neighbor": false,
+	"cbm_post_spacing": 0,
+	"ctm_enabled": false,
+	"ctm_group": "",
+	"ctm_source_texture": "",
+	"directional_kind": 0,
+	"display_name": "floortile_sink",
+	"faces": {
+		"+x": {
+			"rot": 0,
+			"texture": "res://textures/autoblocks/floortile_blue.png",
+			"tint": true
+		},
+		"+y": {
+			"rot": 0,
+			"texture": "res://textures/blocks/sink_top.png",
+			"tint": true
+		},
+		"+z": {
+			"rot": 0,
+			"texture": "res://textures/autoblocks/floortile_blue.png",
+			"tint": true
+		},
+		"-x": {
+			"rot": 0,
+			"texture": "res://textures/autoblocks/floortile_blue.png",
+			"tint": true
+		},
+		"-y": {
+			"rot": 0,
+			"texture": "res://textures/autoblocks/floortile_blue.png",
+			"tint": true
+		},
+		"-z": {
+			"rot": 0,
+			"texture": "res://textures/autoblocks/floortile_blue.png",
+			"tint": true
+		}
+	},
+	"is_colorbase": false,
+	"material_id": "floortile",
+	"metallic": 0.0,
+	"metallic_specular": 0.5,
+	"roughness": 1.0,
+	"slug": "custom_block_5",
+	"transparent": false,
+	"unshaded": false,
+	"variant_ids": {
+		"block": 10013,
+		"overlay_bottom": 10021,
+		"overlay_side": 10022,
+		"overlay_top": 10020,
+		"panel_bottom": 10018,
+		"panel_side": 10019,
+		"panel_top": 10017,
+		"slab_bottom": 10015,
+		"slab_side": 10016,
+		"slab_top": 10014,
+		"stairs": 10023,
+		"stairs_upsidedown": 10024
+	},
+	"variants": [
+		"block",
+		"slab",
+		"stairs",
+		"panel",
+		"overlay"
+	]
+}

@@ -35,7 +35,13 @@ const ALPHA_CUTOUT := 1
 const ALPHA_BLEND := 2
 
 
-static func build_material(source_path: String) -> StandardMaterial3D:
+static func build_material(
+	source_path: String,
+	roughness: float = 0.15,
+	metallic: float = 0.0,
+	metallic_specular: float = 0.5,
+	unshaded: bool = false
+) -> StandardMaterial3D:
 	var texture := _load_texture(source_path)
 	if texture == null:
 		return null
@@ -56,7 +62,11 @@ static func build_material(source_path: String) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()
 	material.albedo_texture = ImageTexture.create_from_image(atlas)
 	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
+	material.shading_mode = (
+		BaseMaterial3D.SHADING_MODE_UNSHADED
+		if unshaded
+		else BaseMaterial3D.SHADING_MODE_PER_PIXEL
+	)
 	material.vertex_color_use_as_albedo = true
 	# CTM quads are outward-facing box faces with the same winding as the cube
 	# path. Culling backfaces keeps the inside of the far side from drawing over
@@ -70,8 +80,9 @@ static func build_material(source_path: String) -> StandardMaterial3D:
 			material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		_:
 			material.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
-	material.roughness = 0.15
-	material.metallic = 0.0
+	material.roughness = clampf(roughness, 0.0, 1.0)
+	material.metallic = clampf(metallic, 0.0, 1.0)
+	material.metallic_specular = clampf(metallic_specular, 0.0, 1.0)
 	return material
 
 

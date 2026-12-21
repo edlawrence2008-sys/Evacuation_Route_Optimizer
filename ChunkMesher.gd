@@ -914,10 +914,15 @@ func _build_item_info() -> void:
 		# meshes with dynamic CTM UVs. Override the authored material with the
 		# runtime CTM atlas in both cases.
 		if _grid.is_ctm_item(id):
+			var ctm_mat: Material = _grid.get_ctm_material(id)
+			var ctm_opaque := false
+			if ctm_mat is BaseMaterial3D:
+				ctm_opaque = (ctm_mat as BaseMaterial3D).transparency == BaseMaterial3D.TRANSPARENCY_DISABLED
 			info["ctm"] = true
+			info["ao_opaque"] = ctm_opaque
 			info["opaque"] = false
-			info["material"] = _grid.get_ctm_material(id)
-			info["ao_material"] = info["material"]
+			info["material"] = ctm_mat
+			info["ao_material"] = ctm_mat
 
 		if _grid.is_cbm_item(id):
 			info["cbm"] = true
@@ -2194,7 +2199,7 @@ static func _collect_box_faces(
 		var ao_sig: int = 0
 		if count_debug and job.baked_ao and not job.debug_colors and not job.suppress_ao:
 			ao_sig = _box_face_ao_sig_job(
-				job, cell, direction_id, u0, u1, v0, v1
+				job, cell, direction_id, plane, u0, u1, v0, v1
 			)
 		mask_arr[local[u_axis] + local[v_axis] * job.dims[u_axis]] = (
 			(ao_sig << 23) | (color_code << 16) | (item & 0xFFFF)
@@ -2731,6 +2736,17 @@ static func _corner_ao_level_job(
 	du: int,
 	dv: int
 ) -> int:
+	if du == 0 and dv == 0:
+		return 3
+	if du == 0:
+		var side_v_only: Vector3i = outside
+		side_v_only[v_axis] += dv
+		return 2 if _is_ao_solid_job(job, side_v_only) else 3
+	if dv == 0:
+		var side_u_only: Vector3i = outside
+		side_u_only[u_axis] += du
+		return 2 if _is_ao_solid_job(job, side_u_only) else 3
+
 	var side_u: Vector3i = outside
 	var side_v: Vector3i = outside
 	var diagonal: Vector3i = outside
@@ -2763,25 +2779,38 @@ static func _cube_face_ao_sig_job(
 	return ao00 | (ao10 << 2) | (ao11 << 4) | (ao01 << 6)
 
 
+static func _ao_axis_dir(coord: float, cell_extent: float) -> int:
+	if coord <= cell_extent * 0.25:
+		return -1
+	if coord >= cell_extent * 0.75:
+		return 1
+	return 0
+
+
 static func _box_face_ao_sig_job(
 	job: ChunkBuildJob,
 	cell: Vector3i,
 	direction_id: int,
+	plane: float,
 	u0: float,
 	u1: float,
 	v0: float,
 	v1: float
 ) -> int:
 	var axis: int = direction_id >> 1
+	var face_sign: int = 1 if (direction_id & 1) == 0 else -1
 	var u_axis: int = (axis + 1) % 3
 	var v_axis: int = (axis + 2) % 3
-	var outside: Vector3i = cell + FACE_NORMALS[direction_id]
-	var half_u: float = job.cell_size[u_axis] * 0.5
-	var half_v: float = job.cell_size[v_axis] * 0.5
-	var du0: int = 1 if u0 > half_u else -1
-	var du1: int = 1 if u1 > half_u else -1
-	var dv0: int = 1 if v0 > half_v else -1
-	var dv1: int = 1 if v1 > half_v else -1
+	var on_outer := (
+		plane >= job.cell_size[axis] - 0.02
+		if face_sign > 0
+		else plane <= 0.02
+	)
+	var outside: Vector3i = cell + FACE_NORMALS[direction_id] if on_outer else cell
+	var du0: int = _ao_axis_dir(u0, job.cell_size[u_axis])
+	var du1: int = _ao_axis_dir(u1, job.cell_size[u_axis])
+	var dv0: int = _ao_axis_dir(v0, job.cell_size[v_axis])
+	var dv1: int = _ao_axis_dir(v1, job.cell_size[v_axis])
 	var ao00: int = _corner_ao_level_job(job, outside, u_axis, v_axis, du0, dv0)
 	var ao10: int = _corner_ao_level_job(job, outside, u_axis, v_axis, du1, dv0)
 	var ao11: int = _corner_ao_level_job(job, outside, u_axis, v_axis, du1, dv1)
@@ -2832,7 +2861,11 @@ static func _is_ao_solid_job(job: ChunkBuildJob, cell: Vector3i) -> bool:
 	if item == -1:
 		return false
 	var info: Dictionary = job.item_info.get(item, {})
-	return bool(info.get("opaque", true))
+	if not bool(info.get("cube", false)):
+		return false
+	if bool(info.get("ctm", false)):
+		return bool(info.get("ao_opaque", false))
+	return bool(info.get("opaque", false))
 
 
 static func _face_uv_static(
@@ -2958,8 +2991,10 @@ func _get_item_parts(item: int) -> Array:
 			if arrays[Mesh.ARRAY_INDEX] != null:
 				indices = arrays[Mesh.ARRAY_INDEX]
 
+			var pmat: Material = mesh.surface_get_material(surface_index)
 			parts.append({
-				"material": mesh.surface_get_material(surface_index),
+				"material": pmat,
+				"no_tint": pmat != null and bool(pmat.get_meta("no_cell_tint", false)),
 				"vertices": vertices,
 				"normals": normals,
 				"uvs": uvs,
@@ -2997,6 +3032,7 @@ static func _emit_item_mesh_job(
 		var material: Material = part["material"]
 		if (use_ao or job.has_colored_cells) and job.ao_materials.has(material):
 			material = job.ao_materials[material]
+		var part_tint: Color = Color.WHITE if bool(part.get("no_tint", false)) else tint
 		var surface: MeshSurface = _job_surface(job, surfaces, material)
 		var vertices: PackedVector3Array = part["vertices"]
 		var normals: PackedVector3Array = part["normals"]
@@ -3035,10 +3071,10 @@ static func _emit_item_mesh_job(
 						job, cell, local_vertex, local_normal
 					)
 					surface.colors.append(
-						Color(ao.r * tint.r, ao.g * tint.g, ao.b * tint.b, 1.0)
+						Color(ao.r * part_tint.r, ao.g * part_tint.g, ao.b * part_tint.b, 1.0)
 					)
 				else:
-					surface.colors.append(tint)
+					surface.colors.append(part_tint)
 
 		if indices.is_empty():
 			for vertex_index: int in vertices.size():
@@ -3072,8 +3108,10 @@ func _extract_mesh_surface_parts(mesh: Mesh) -> Array:
 		var indices: PackedInt32Array = PackedInt32Array()
 		if arrays[Mesh.ARRAY_INDEX] != null:
 			indices = arrays[Mesh.ARRAY_INDEX]
+		var pmat: Material = mesh.surface_get_material(surface_index)
 		parts.append({
-			"material": mesh.surface_get_material(surface_index),
+			"material": pmat,
+			"no_tint": pmat != null and bool(pmat.get_meta("no_cell_tint", false)),
 			"vertices": vertices,
 			"normals": normals,
 			"uvs": uvs,
@@ -3139,6 +3177,7 @@ static func _emit_cbm_part_list(
 		var material: Material = part["material"]
 		if (use_ao or job.has_colored_cells) and job.ao_materials.has(material):
 			material = job.ao_materials[material]
+		var part_tint: Color = Color.WHITE if bool(part.get("no_tint", false)) else tint
 		var surface: MeshSurface = _job_surface(job, surfaces, material)
 		var vertices: PackedVector3Array = part["vertices"]
 		var normals: PackedVector3Array = part["normals"]
@@ -3169,9 +3208,9 @@ static func _emit_cbm_part_list(
 			elif include_colors:
 				if use_ao:
 					var ao: Color = _item_vertex_ao_job(job, cell, local_vertex, n)
-					surface.colors.append(Color(ao.r * tint.r, ao.g * tint.g, ao.b * tint.b, 1.0))
+					surface.colors.append(Color(ao.r * part_tint.r, ao.g * part_tint.g, ao.b * part_tint.b, 1.0))
 				else:
-					surface.colors.append(tint)
+					surface.colors.append(part_tint)
 
 		if indices.is_empty():
 			for vi: int in vertices.size():
@@ -3358,32 +3397,21 @@ static func _item_vertex_ao_job(
 
 	var u_axis: int = (axis + 1) % 3
 	var v_axis: int = (axis + 2) % 3
-	var center: Vector3 = _job_cell_min(job, cell) + job.cell_size * 0.5
-
-	var du: int = 1 if local_vertex[u_axis] > center[u_axis] else -1
-	var dv: int = 1 if local_vertex[v_axis] > center[v_axis] else -1
+	var cell_min: Vector3 = _job_cell_min(job, cell)
+	var local_axis: float = local_vertex[axis] - cell_min[axis]
+	var on_outer := (
+		local_axis >= job.cell_size[axis] - 0.02
+		if sign_value > 0.0
+		else local_axis <= 0.02
+	)
+	var du: int = _ao_axis_dir(local_vertex[u_axis] - cell_min[u_axis], job.cell_size[u_axis])
+	var dv: int = _ao_axis_dir(local_vertex[v_axis] - cell_min[v_axis], job.cell_size[v_axis])
 
 	var outside := cell
-	outside[axis] += 1 if sign_value > 0.0 else -1
+	if on_outer:
+		outside[axis] += 1 if sign_value > 0.0 else -1
 
-	var side_u: Vector3i = outside
-	var side_v: Vector3i = outside
-	var diagonal: Vector3i = outside
-	side_u[u_axis] += du
-	side_v[v_axis] += dv
-	diagonal[u_axis] += du
-	diagonal[v_axis] += dv
-
-	var solid_u := _is_ao_solid_job(job, side_u)
-	var solid_v := _is_ao_solid_job(job, side_v)
-	var solid_diagonal := _is_ao_solid_job(job, diagonal)
-
-	var level: int
-	if solid_u and solid_v:
-		level = 0
-	else:
-		level = 3 - int(solid_u) - int(solid_v) - int(solid_diagonal)
-
+	var level: int = _corner_ao_level_job(job, outside, u_axis, v_axis, du, dv)
 	var brightness: float = AO_BRIGHTNESS[level]
 	return Color(brightness, brightness, brightness, 1.0)
 
@@ -3536,6 +3564,25 @@ static func _emit_ctm_quad_job(
 	)
 	var color_code: int = _job_snap_color_code(job, cell)
 	var tint: Color = _job_color_tint(job, color_code)
+	var ctm_mat: Material = job.ctm_materials.get(_job_snap_item(job, cell))
+	if ctm_mat != null:
+		var nt_mask: int = int(ctm_mat.get_meta("no_tint_face_mask", 0))
+		if nt_mask != 0:
+			var fbit: int = 0
+			if normal.x > 0.5:
+				fbit = 1
+			elif normal.x < -0.5:
+				fbit = 2
+			elif normal.y > 0.5:
+				fbit = 4
+			elif normal.y < -0.5:
+				fbit = 8
+			elif normal.z > 0.5:
+				fbit = 16
+			elif normal.z < -0.5:
+				fbit = 32
+			if (nt_mask & fbit) != 0:
+				tint = Color.WHITE
 
 	for corner: Vector3 in corners:
 		var local: Vector3 = corner - cell_min
@@ -3615,6 +3662,7 @@ static func _emit_ctm_item_mesh_job(
 	var tile_cache: Dictionary = {}
 
 	for part: Dictionary in parts:
+		var part_tint: Color = Color.WHITE if bool(part.get("no_tint", false)) else tint
 		var vertices: PackedVector3Array = part["vertices"]
 		var normals: PackedVector3Array = part["normals"]
 		var indices: PackedInt32Array = part["indices"]
@@ -3717,10 +3765,10 @@ static func _emit_ctm_item_mesh_job(
 				elif use_ao:
 					var ao: Color = _item_vertex_ao_job(job, cell, corner, normal)
 					surface.colors.append(
-						Color(ao.r * tint.r, ao.g * tint.g, ao.b * tint.b, 1.0)
+						Color(ao.r * part_tint.r, ao.g * part_tint.g, ao.b * part_tint.b, 1.0)
 					)
 				else:
-					surface.colors.append(tint)
+					surface.colors.append(part_tint)
 
 			surface.indices.append_array(PackedInt32Array([
 				first_index,
@@ -5194,9 +5242,15 @@ static func _is_array_batch_eligible(mat: Material) -> bool:
 	if not (mat is BaseMaterial3D):
 		return false
 	var base := mat as BaseMaterial3D
+	if bool(base.get_meta("no_cell_tint", false)):
+		return false
 	if base.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
 		return false
 	if base.metallic > 0.001:
+		return false
+	if absf(base.metallic_specular - 0.5) > 0.001:
+		return false
+	if base.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED:
 		return false
 	if base.normal_enabled or base.emission_enabled or base.heightmap_enabled or base.anisotropy_enabled:
 		return false

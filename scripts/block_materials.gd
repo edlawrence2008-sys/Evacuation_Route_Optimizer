@@ -56,6 +56,9 @@ const SHAPE_PREFIXES: Array[String] = [
 	"panel_bottom_",
 	"panel_top_",
 	"panel_side_",
+	"overlay_bottom_",
+	"overlay_top_",
+	"overlay_side_",
 	"bar_center_",
 	"bar_bottom_",
 	"bar_top_",
@@ -63,6 +66,7 @@ const SHAPE_PREFIXES: Array[String] = [
 	"stairs_",
 	"slab_",
 	"panel_",
+	"overlay_",
 	"bar_",
 	"stair_",
 	"connect_",
@@ -311,7 +315,7 @@ static func block_group_id(item_name: String) -> String:
 	return material_name(item_name)
 
 
-## "block", "slab", "stairs" or "panel".
+## "block", "slab", "stairs", "panel", "overlay" or "bar".
 static func variant_of(item_name: String) -> String:
 	var lower := item_name.to_lower()
 	if lower.begins_with("auto_"):
@@ -327,6 +331,8 @@ static func variant_of(item_name: String) -> String:
 		return "slab"
 	if lower.begins_with("panel_"):
 		return "panel"
+	if lower.begins_with("overlay_"):
+		return "overlay"
 	if lower.begins_with("stairs_") or lower.begins_with("stair_"):
 		return "stairs"
 	return "block"

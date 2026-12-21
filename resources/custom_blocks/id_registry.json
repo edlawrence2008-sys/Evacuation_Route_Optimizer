@@ -1,5 +1,5 @@
 {
-	"next_id": 10013,
+	"next_id": 10025,
 	"slot_to_id": {
 		"custom_block_1:bar_bottom": 10002,
 		"custom_block_1:bar_center": 10000,
@@ -13,6 +13,18 @@
 		"custom_block_3:bar_center": 10008,
 		"custom_block_3:bar_side": 10011,
 		"custom_block_3:bar_top": 10009,
-		"custom_block_4:block": 10012
+		"custom_block_4:block": 10012,
+		"custom_block_5:block": 10013,
+		"custom_block_5:overlay_bottom": 10021,
+		"custom_block_5:overlay_side": 10022,
+		"custom_block_5:overlay_top": 10020,
+		"custom_block_5:panel_bottom": 10018,
+		"custom_block_5:panel_side": 10019,
+		"custom_block_5:panel_top": 10017,
+		"custom_block_5:slab_bottom": 10015,
+		"custom_block_5:slab_side": 10016,
+		"custom_block_5:slab_top": 10014,
+		"custom_block_5:stairs": 10023,
+		"custom_block_5:stairs_upsidedown": 10024
 	}
 }

@@ -10,6 +10,7 @@ extends Node3D
 const BOID_TEXTURE := preload("res://textures/particles/Boid.png")
 const PARTICLE_SHADER := preload("res://shaders/false_boid_particles.gdshader")
 const DRAW_SHADER := preload("res://shaders/false_boid_draw.gdshader")
+const HEIGHTMAP_SCRIPT := preload("res://scripts/world/voxel_heightmap_texture.gd")
 const DIRECTOR_GROUP := &"false_boid_director"
 
 @export_group("Particle Source")
@@ -56,10 +57,17 @@ const DIRECTOR_GROUP := &"false_boid_director"
 @export var inter_flock_spook_radius: float = 18.0
 @export var inter_flock_spook_duration: float = 2.0
 
+@export_group("Block Avoidance")
+@export var avoid_blocks: bool = true
+@export_range(32, 256, 16) var heightmap_size: int = 128
+@export var ground_clearance: float = 1.6
+
 var _particles: GPUParticles3D = null
 var _flock_layer: int = 1
 var _process_mat: ShaderMaterial = null
 var _draw_mat: ShaderMaterial = null
+var _heightmap: RefCounted = null
+var _heightmap_ready: bool = false
 static var _director_pending: bool = false
 var _director_check_timer: float = 1.0
 
@@ -77,7 +85,29 @@ func _process(delta: float) -> void:
 		_director_check_timer = 1.0
 		call_deferred("_ensure_director")
 
+	if avoid_blocks:
+		if _heightmap == null:
+			_heightmap = HEIGHTMAP_SCRIPT.new()
+		if bool(_heightmap.call("tick", self, global_position, heightmap_size, delta)):
+			_heightmap_ready = true
+			_sync_heightmap_uniforms()
+	elif _heightmap_ready:
+		_heightmap_ready = false
+		_sync_heightmap_uniforms()
+
 	_sync_shader_uniforms()
+
+
+func _sync_heightmap_uniforms() -> void:
+	if _process_mat == null:
+		return
+	var enabled := avoid_blocks and _heightmap_ready and _heightmap != null and _heightmap.get("texture") != null
+	_process_mat.set_shader_parameter("heightmap_enabled", enabled)
+	if enabled:
+		_process_mat.set_shader_parameter("heightmap_tex", _heightmap.get("texture"))
+		_process_mat.set_shader_parameter("heightmap_origin", _heightmap.get("origin_xz"))
+		_process_mat.set_shader_parameter("heightmap_extent", float(_heightmap.get("extent")))
+	_process_mat.set_shader_parameter("ground_clearance", ground_clearance)
 
 
 func _build_particles() -> void:
@@ -147,6 +177,7 @@ func _sync_shader_uniforms() -> void:
 	_process_mat.set_shader_parameter("turbulence_influence_max", 0.25)
 	_process_mat.set_shader_parameter("min_flap_fps", 9.0)
 	_process_mat.set_shader_parameter("max_flap_fps", 16.0)
+	_process_mat.set_shader_parameter("ground_clearance", ground_clearance)
 
 
 func _build_quad(size: float, material: Material) -> ArrayMesh:

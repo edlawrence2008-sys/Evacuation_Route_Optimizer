@@ -605,6 +605,7 @@ func _blank_platform_item(grid) -> int:
 		if (
 			not item_name.contains("slab")
 			and not item_name.contains("panel")
+			and not item_name.contains("overlay")
 			and not item_name.contains("stairs")
 			and not item_name.begins_with("water_")
 		):

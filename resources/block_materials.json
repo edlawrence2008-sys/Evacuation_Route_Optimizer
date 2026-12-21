@@ -230,6 +230,12 @@
       "base_weight": 1.0,
       "label": "Block"
     },
+    "overlay": {
+      "base_durability": 0.25,
+      "base_stability": 0.35,
+      "base_weight": 0.05,
+      "label": "Overlay"
+    },
     "panel": {
       "base_durability": 0.45,
       "base_stability": 0.5,

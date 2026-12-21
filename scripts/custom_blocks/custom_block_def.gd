@@ -8,6 +8,7 @@ const ALL_VARIANTS: Array[String] = [
 	"block",
 	"slab",
 	"panel",
+	"overlay",
 	"stairs",
 	"bar",
 ]
@@ -32,6 +33,13 @@ var material_id: String = "concrete"
 var directional_kind: int = DIR_NONE
 var transparent: bool = false
 var is_colorbase: bool = false
+var roughness: float = 1.0
+var metallic: float = 0.0
+var metallic_specular: float = 0.5
+var unshaded: bool = false
+var ctm_enabled: bool = false
+var ctm_source_texture: String = ""
+var ctm_group: String = ""
 var source_layer: String = "builtin"
 var faces: Dictionary = {}
 var variants: Array[String] = ["block"]
@@ -85,21 +93,63 @@ func get_face_rot(face_key: String) -> int:
 	return 0
 
 
+func is_face_tinted(face_key: String) -> bool:
+	var entry: Variant = faces.get(face_key, null)
+	if entry is Dictionary:
+		return bool((entry as Dictionary).get("tint", true))
+	return true
+
+
+func set_face_tinted(face_key: String, tinted: bool) -> void:
+	if not FACE_KEYS.has(face_key):
+		return
+	var entry: Variant = faces.get(face_key, null)
+	if entry is Dictionary:
+		(entry as Dictionary)["tint"] = tinted
+	else:
+		faces[face_key] = {
+			"texture": DEFAULT_TEXTURE,
+			"rot": 0,
+			"tint": tinted,
+		}
+
+
+## Bitmask of faces excluded from colorbase tinting (+x=1, -x=2, +y=4, -y=8, +z=16, -z=32).
+func no_tint_face_mask() -> int:
+	var mask := 0
+	for i in FACE_KEYS.size():
+		if not is_face_tinted(FACE_KEYS[i]):
+			mask |= (1 << i)
+	return mask
+
+
 func set_face(face_key: String, texture_path: String, rot: int = 0) -> void:
 	if not FACE_KEYS.has(face_key):
 		return
 	var norm_rot := (((rot % 360) + 360) % 360)
 	if norm_rot % 90 != 0:
 		norm_rot = (roundi(float(norm_rot) / 90.0) * 90) % 360
+	var prev_tint := is_face_tinted(face_key)
 	faces[face_key] = {
 		"texture": texture_path if not texture_path.is_empty() else DEFAULT_TEXTURE,
 		"rot": norm_rot,
+		"tint": prev_tint,
 	}
 
 
 func set_all_faces(texture_path: String, rot: int = 0) -> void:
 	for fk in FACE_KEYS:
 		set_face(fk, texture_path, rot)
+
+
+func effective_ctm_group() -> String:
+	var clean := ctm_group.strip_edges()
+	return clean if not clean.is_empty() else slug
+
+
+func effective_ctm_source() -> String:
+	var clean := ctm_source_texture.strip_edges()
+	return clean if not clean.is_empty() else get_face_texture("+z")
 
 
 func effective_cbm_group() -> String:
@@ -184,6 +234,29 @@ func variant_slots() -> Array[Dictionary]:
 			"cbm_kind": "none",
 		})
 
+	if has_variant("overlay"):
+		result.append({
+			"slot_key": "overlay_top",
+			"item_name": "Custom_Overlay_Top_" + s + cb_suffix,
+			"shape": "overlay",
+			"sub_variant": "top",
+			"cbm_kind": "none",
+		})
+		result.append({
+			"slot_key": "overlay_bottom",
+			"item_name": "Custom_Overlay_Bottom_" + s + cb_suffix,
+			"shape": "overlay",
+			"sub_variant": "bottom",
+			"cbm_kind": "none",
+		})
+		result.append({
+			"slot_key": "overlay_side",
+			"item_name": "Custom_Overlay_Side_" + s + cb_suffix,
+			"shape": "overlay",
+			"sub_variant": "side",
+			"cbm_kind": "none",
+		})
+
 	if has_variant("stairs"):
 		var stair_cbm := "stairs_connect" if cbm_kind == "stairs_connect" else "none"
 		result.append({
@@ -241,6 +314,7 @@ func to_dict() -> Dictionary:
 		faces_out[fk] = {
 			"texture": get_face_texture(fk),
 			"rot": get_face_rot(fk),
+			"tint": is_face_tinted(fk),
 		}
 	var vids_out: Dictionary = {}
 	for k: Variant in variant_ids:
@@ -252,6 +326,13 @@ func to_dict() -> Dictionary:
 		"directional_kind": directional_kind,
 		"transparent": transparent,
 		"is_colorbase": is_colorbase,
+		"roughness": roughness,
+		"metallic": metallic,
+		"metallic_specular": metallic_specular,
+		"unshaded": unshaded,
+		"ctm_enabled": ctm_enabled,
+		"ctm_source_texture": ctm_source_texture,
+		"ctm_group": ctm_group,
 		"faces": faces_out,
 		"variants": variants.duplicate(),
 		"cbm_kind": cbm_kind,
@@ -276,6 +357,13 @@ static func from_dict(d: Dictionary) -> RefCounted:
 	def.directional_kind = int(d.get("directional_kind", DIR_NONE))
 	def.transparent = bool(d.get("transparent", false))
 	def.is_colorbase = bool(d.get("is_colorbase", false))
+	def.roughness = clampf(float(d.get("roughness", 1.0)), 0.0, 1.0)
+	def.metallic = clampf(float(d.get("metallic", 0.0)), 0.0, 1.0)
+	def.metallic_specular = clampf(float(d.get("metallic_specular", 0.5)), 0.0, 1.0)
+	def.unshaded = bool(d.get("unshaded", false))
+	def.ctm_enabled = bool(d.get("ctm_enabled", false))
+	def.ctm_source_texture = String(d.get("ctm_source_texture", ""))
+	def.ctm_group = String(d.get("ctm_group", ""))
 
 	var raw_faces: Variant = d.get("faces", {})
 	if raw_faces is Dictionary:
@@ -287,6 +375,7 @@ static func from_dict(d: Dictionary) -> RefCounted:
 					String((f_entry as Dictionary).get("texture", DEFAULT_TEXTURE)),
 					int((f_entry as Dictionary).get("rot", 0))
 				)
+				def.set_face_tinted(fk, bool((f_entry as Dictionary).get("tint", true)))
 
 	var raw_variants: Variant = d.get("variants", ["block"])
 	def.variants.clear()

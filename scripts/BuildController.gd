@@ -515,8 +515,10 @@ func _process(_delta: float) -> void:
 
 	if build_mode_active and not inventory_open:
 		# Resolve the aimed face/zone first: the ghost preview picks the slab
-		# variant and orientation from this same face data.
-		_update_face_indicator()
+		# variant and orientation from this same face data. While dragging an
+		# area the face snapshot is already frozen, so skip the extra raycast.
+		if not _area_active:
+			_update_face_indicator()
 		_update_ghost_block()
 		_update_stability_readout(_delta)
 
@@ -2195,7 +2197,38 @@ func _area_will_change(
 	)
 	if needs_item and _current_build_item() == -1:
 		return false
-	return not _tool_affected(cells, target_cell, face).is_empty()
+	match build_tool:
+		BuildTool.FILL:
+			for cell: Vector3i in cells:
+				if _cell_overlaps_player(cell):
+					continue
+				if not grid_map.has_block(cell):
+					return true
+			return false
+		BuildTool.PLACE:
+			for cell: Vector3i in cells:
+				if not _cell_overlaps_player(cell):
+					return true
+			return false
+		BuildTool.REPLACE, BuildTool.CLEAR:
+			for cell: Vector3i in cells:
+				if _cell_overlaps_player(cell):
+					continue
+				if grid_map.has_block(cell):
+					return true
+			return false
+		BuildTool.OVERLAY:
+			for cell: Vector3i in cells:
+				if not grid_map.has_block(cell):
+					continue
+				var above := cell + Vector3i.UP
+				if _cell_overlaps_player(above):
+					continue
+				if not grid_map.has_block(above):
+					return true
+			return false
+		_:
+			return not _tool_affected(cells, target_cell, face).is_empty()
 
 
 func _without_player_cells(cells: Array[Vector3i]) -> Array[Vector3i]:
@@ -2590,8 +2623,7 @@ func _apply_tool_to_cells(
 		BuildTool.FLATTEN:
 			_flatten_apply(cells, target_cell, place_item, orientation, place_color)
 		BuildTool.PLACE, BuildTool.REPLACE:
-			grid_map.remove_blocks(affected)
-			grid_map.place_blocks(affected, place_item, orientation, place_color)
+			grid_map.replace_blocks(affected, affected, place_item, orientation, place_color)
 		_:
 			grid_map.place_blocks(affected, place_item, orientation, place_color)
 
@@ -2791,9 +2823,12 @@ func _show_area_preview(
 	var mesh_origin: Vector3 = placement_basis * mesh_transform.origin
 
 	ghost_multimesh.mesh = mesh
-	ghost_multimesh.instance_count = cells.size()
+	var needed: int = cells.size()
+	if ghost_multimesh.instance_count < needed:
+		ghost_multimesh.instance_count = maxi(needed, max_build_area_volume)
+	ghost_multimesh.visible_instance_count = needed
 
-	for index in cells.size():
+	for index in needed:
 		var origin: Vector3 = (
 			_cell_preview_origin(cells[index]) + mesh_origin
 		)
@@ -2833,6 +2868,18 @@ func _panel_material(item_name: String) -> String:
 	var lower := clean.to_lower()
 
 	for prefix in ["panel_top_", "panel_bottom_", "panel_side_", "panel_"]:
+		if lower.begins_with(prefix):
+			return clean.substr(prefix.length())
+
+	return ""
+
+
+## Returns the material suffix for any overlay variant, or "" for other items.
+func _overlay_material(item_name: String) -> String:
+	var clean := _strip_item_namespace(item_name)
+	var lower := clean.to_lower()
+
+	for prefix in ["overlay_top_", "overlay_bottom_", "overlay_side_", "overlay_"]:
 		if lower.begins_with(prefix):
 			return clean.substr(prefix.length())
 
@@ -2899,12 +2946,14 @@ func _resolve_placement(
 
 	var slab_material := _slab_material(item_name)
 	var panel_material := _panel_material(item_name)
+	var overlay_material := _overlay_material(item_name)
 	var bar_material := _bar_material(item_name)
 	var stair_material := _stair_material(item_name)
 
 	if (
 		slab_material.is_empty()
 		and panel_material.is_empty()
+		and overlay_material.is_empty()
 		and bar_material.is_empty()
 		and stair_material.is_empty()
 	):
@@ -3006,8 +3055,8 @@ func _resolve_placement(
 			resolved["orientation"] = bar_ori
 		return resolved
 
-	var plate_shape := "Panel" if not panel_material.is_empty() else "Slab"
-	var plate_material := panel_material if not panel_material.is_empty() else slab_material
+	var plate_shape := "Overlay" if not overlay_material.is_empty() else ("Panel" if not panel_material.is_empty() else "Slab")
+	var plate_material := overlay_material if not overlay_material.is_empty() else (panel_material if not panel_material.is_empty() else slab_material)
 	var variant := ""
 	var side_direction := Vector3.ZERO
 
@@ -5052,6 +5101,14 @@ func _canonical_pick_item(item: int) -> int:
 		if panel_item != -1:
 			return panel_item
 
+	var overlay_material := _overlay_material(item_name)
+	if not overlay_material.is_empty():
+		var overlay_item := _find_library_item(
+			item_prefix + "Overlay_Top_" + overlay_material
+		)
+		if overlay_item != -1:
+			return overlay_item
+
 	var stair_material := _stair_material(item_name)
 	if not stair_material.is_empty():
 		var stair_item := _find_library_item(
@@ -5252,21 +5309,39 @@ func _remove_placeables_in_cells(cells: Array[Vector3i]) -> int:
 
 	var cell_set: Dictionary = {}
 	var centers: Array[Vector3] = []
+	var first_center: Vector3 = grid_map.to_global(grid_map.map_to_local(cells[0]))
+	var b_min: Vector3 = first_center
+	var b_max: Vector3 = first_center
 	for cell: Vector3i in cells:
 		cell_set[cell] = true
-		centers.append(grid_map.to_global(grid_map.map_to_local(cell)))
+		var center: Vector3 = grid_map.to_global(grid_map.map_to_local(cell))
+		centers.append(center)
+		b_min.x = minf(b_min.x, center.x)
+		b_min.y = minf(b_min.y, center.y)
+		b_min.z = minf(b_min.z, center.z)
+		b_max.x = maxf(b_max.x, center.x)
+		b_max.y = maxf(b_max.y, center.y)
+		b_max.z = maxf(b_max.z, center.z)
 
 	var removed := 0
 	var radius := maxf(grid_map.cell_size.x, grid_map.cell_size.z) * 0.7
+	var radius_sq := radius * radius
+	b_min -= Vector3(radius, radius, radius)
+	b_max += Vector3(radius, radius, radius)
 	for node in get_tree().get_nodes_in_group("placeables"):
 		if not is_instance_valid(node) or not node is Node3D:
 			continue
 		var position := (node as Node3D).global_position
 		var node_cell := grid_map.local_to_map(grid_map.to_local(position))
 		var remove := cell_set.has(node_cell)
-		if not remove:
+		if (
+			not remove
+			and position.x >= b_min.x and position.x <= b_max.x
+			and position.y >= b_min.y and position.y <= b_max.y
+			and position.z >= b_min.z and position.z <= b_max.z
+		):
 			for center: Vector3 in centers:
-				if position.distance_to(center) <= radius:
+				if position.distance_squared_to(center) <= radius_sq:
 					remove = true
 					break
 		if remove:

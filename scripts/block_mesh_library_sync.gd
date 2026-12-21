@@ -138,6 +138,9 @@ static func _make_texture_preview(
 		"Panel_Bottom_",
 		"Panel_Side_",
 		"Panel_Top_",
+		"Overlay_Bottom_",
+		"Overlay_Side_",
+		"Overlay_Top_",
 		"Stairs_UpsideDown_",
 		"Stairs_",
 	]:

@@ -185,6 +185,7 @@ const VARIANT_ORDER := {
 	"slab": 1,
 	"stairs": 2,
 	"panel": 3,
+	"overlay": 4,
 }
 
 ## Drop texture and scene references while the rendering server is still alive
@@ -723,6 +724,18 @@ func _get_item_tags(item_name: String) -> Array[String]:
 	elif lower.begins_with("panel_"):
 		tags.append("Panel")
 		clean = clean.substr(6)
+	elif lower.begins_with("overlay_top_"):
+		tags.append("Overlay")
+		clean = clean.substr(12)
+	elif lower.begins_with("overlay_bottom_"):
+		tags.append("Overlay")
+		clean = clean.substr(15)
+	elif lower.begins_with("overlay_side_"):
+		tags.append("Overlay")
+		clean = clean.substr(13)
+	elif lower.begins_with("overlay_"):
+		tags.append("Overlay")
+		clean = clean.substr(8)
 	elif lower.begins_with("stairs_upsidedown_"):
 		tags.append("Stairs")
 		clean = clean.substr(18)
@@ -760,6 +773,10 @@ func _is_hidden_block_variant(item_name: String) -> bool:
 		if (
 			lower.begins_with("auto_connect_slab_bottom_")
 			or lower.begins_with("auto_connect_slab_side_")
+			or lower.begins_with("auto_connect_panel_bottom_")
+			or lower.begins_with("auto_connect_panel_side_")
+			or lower.begins_with("auto_connect_overlay_bottom_")
+			or lower.begins_with("auto_connect_overlay_side_")
 			or lower.begins_with("auto_connect_stairs_upsidedown_")
 		):
 			return true
@@ -769,11 +786,15 @@ func _is_hidden_block_variant(item_name: String) -> bool:
 		or lower.begins_with("auto_slab_side_")
 		or lower.begins_with("auto_panel_bottom_")
 		or lower.begins_with("auto_panel_side_")
+		or lower.begins_with("auto_overlay_bottom_")
+		or lower.begins_with("auto_overlay_side_")
 		or lower.begins_with("auto_stairs_upsidedown_")
 		or lower.begins_with("custom_slab_bottom_")
 		or lower.begins_with("custom_slab_side_")
 		or lower.begins_with("custom_panel_bottom_")
 		or lower.begins_with("custom_panel_side_")
+		or lower.begins_with("custom_overlay_bottom_")
+		or lower.begins_with("custom_overlay_side_")
 		or lower.begins_with("custom_bar_top_")
 		or lower.begins_with("custom_bar_bottom_")
 		or lower.begins_with("custom_bar_side_")
@@ -2714,8 +2735,10 @@ func _format_item_title(item_name: String) -> String:
 	if lower.begins_with("water_"):
 		return "Water " + clean.substr(6).capitalize()
 	if lower.begins_with("connect_"):
-		material_name = clean.substr(8)
-	elif lower.begins_with("bar_center_"):
+		clean = clean.substr(8)
+		lower = clean.to_lower()
+		material_name = clean
+	if lower.begins_with("bar_center_"):
 		material_name = clean.substr(11)
 		shape = "Bar"
 	elif lower.begins_with("bar_top_"):
@@ -2754,6 +2777,18 @@ func _format_item_title(item_name: String) -> String:
 	elif lower.begins_with("panel_"):
 		material_name = clean.substr(6)
 		shape = "Panel"
+	elif lower.begins_with("overlay_top_"):
+		material_name = clean.substr(12)
+		shape = "Overlay"
+	elif lower.begins_with("overlay_bottom_"):
+		material_name = clean.substr(15)
+		shape = "Overlay"
+	elif lower.begins_with("overlay_side_"):
+		material_name = clean.substr(13)
+		shape = "Overlay"
+	elif lower.begins_with("overlay_"):
+		material_name = clean.substr(8)
+		shape = "Overlay"
 	elif lower.begins_with("stairs_upsidedown_"):
 		material_name = clean.substr(18)
 		shape = "Stairs Upside Down"
@@ -2811,6 +2846,10 @@ func _describe_block(item_name: String) -> String:
 		"panel_bottom_",
 		"panel_side_",
 		"panel_",
+		"overlay_top_",
+		"overlay_bottom_",
+		"overlay_side_",
+		"overlay_",
 		"stairs_upsidedown_",
 		"stairs_",
 		"stair_",

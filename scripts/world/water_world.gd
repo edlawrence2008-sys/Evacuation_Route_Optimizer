@@ -154,6 +154,7 @@ var _wave_prev: PackedFloat32Array = PackedFloat32Array()
 var _wave_next: PackedFloat32Array = PackedFloat32Array()
 var _wake_solid: PackedByteArray = PackedByteArray()
 var _wake_solid_y: int = -99999
+var _wake_solids_dirty: bool = false
 var _wake_bytes: PackedByteArray = PackedByteArray()
 var _wake_image: Image = null
 var _wake_texture: ImageTexture = null
@@ -245,6 +246,9 @@ func _process(delta: float) -> void:
 		if _wave_accum >= WAVE_STEP_INTERVAL:
 			_wave_accum = fmod(_wave_accum, WAVE_STEP_INTERVAL)
 			_recenter_wake_grid()
+			if _wake_solids_dirty:
+				_wake_solids_dirty = false
+				_refresh_wake_solids(_wake_solid_y)
 			_inject_entity_wakes()
 			_step_waves()
 			_upload_wake_texture()
@@ -1933,6 +1937,7 @@ func _recenter_wake_grid() -> void:
 
 func _refresh_wake_solids(sample_y: int) -> void:
 	_wake_solid_y = sample_y
+	_wake_solids_dirty = false
 	if _grid == null or not is_instance_valid(_grid):
 		_wake_solid.fill(0)
 		return
@@ -2411,7 +2416,7 @@ func _on_block_changed(cell: Vector3i, _item: int = -1, _orientation: int = 0) -
 			if nck != ck:
 				_queue_mesh_rebuild(nck)
 	if _wake_initialized and fluid_cell.y == _wake_solid_y:
-		_refresh_wake_solids(_wake_solid_y)
+		_wake_solids_dirty = true
 
 
 func _inject_ambient_ripple() -> void:

@@ -7,6 +7,8 @@ const DEF_SCRIPT := preload("res://scripts/custom_blocks/custom_block_def.gd")
 const BLOCK_SIZE := Vector3(1.0, 1.0, 1.0)
 const SLAB_HEIGHT: float = 0.5
 const PANEL_THICKNESS: float = 3.0 / 16.0
+const OVERLAY_THICKNESS: float = 0.01
+const OVERLAY_OFFSET: float = 0.006
 const BAR_THICKNESS: float = 1.0 / 16.0
 
 const FACE_NORMALS := {
@@ -46,14 +48,27 @@ static func load_texture(path: String, cache: Dictionary = {}) -> Texture2D:
 static func make_material(
 	texture: Texture2D,
 	transparent: bool = false,
-	tint: Color = Color.WHITE
+	tint: Color = Color.WHITE,
+	roughness: float = 1.0,
+	metallic: float = 0.0,
+	metallic_specular: float = 0.5,
+	unshaded: bool = false,
+	no_cell_tint: bool = false
 ) -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
 	mat.albedo_texture = texture
 	mat.albedo_color = tint
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-	mat.roughness = 1.0
-	mat.metallic = 0.0
+	mat.roughness = clampf(roughness, 0.0, 1.0)
+	mat.metallic = clampf(metallic, 0.0, 1.0)
+	mat.metallic_specular = clampf(metallic_specular, 0.0, 1.0)
+	mat.shading_mode = (
+		BaseMaterial3D.SHADING_MODE_UNSHADED
+		if unshaded
+		else BaseMaterial3D.SHADING_MODE_PER_PIXEL
+	)
+	if no_cell_tint:
+		mat.set_meta("no_cell_tint", true)
 	if transparent:
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 		mat.alpha_scissor_threshold = 0.5
@@ -70,9 +85,11 @@ static func build_boxes_mesh(
 	if boxes.is_empty() or def == null:
 		return mesh
 
-	# Group faces by (texture_path) so faces sharing a texture share one surface.
+	# Group faces by (texture_path, no_cell_tint) so faces sharing a texture
+	# and tint eligibility share one surface.
 	var groups: Dictionary = {}
 	var group_order: Array[String] = []
+	var def_is_cb := bool(def.get("is_colorbase"))
 
 	for box: Dictionary in boxes:
 		var size: Vector3 = box.get("size", BLOCK_SIZE)
@@ -86,24 +103,33 @@ static func build_boxes_mesh(
 		for face_key: String in DEF_SCRIPT.FACE_KEYS:
 			var tex_path: String = String(def.call("get_face_texture", face_key))
 			var rot: int = int(def.call("get_face_rot", face_key))
-			if not groups.has(tex_path):
-				groups[tex_path] = {
+			var no_tint: bool = def_is_cb and not bool(def.call("is_face_tinted", face_key))
+			var gkey: String = tex_path + ("|nt" if no_tint else "|t")
+			if not groups.has(gkey):
+				groups[gkey] = {
+					"tex_path": tex_path,
+					"no_tint": no_tint,
 					"vertices": PackedVector3Array(),
 					"normals": PackedVector3Array(),
 					"uvs": PackedVector2Array(),
 					"indices": PackedInt32Array(),
 				}
-				group_order.append(tex_path)
+				group_order.append(gkey)
 			_append_box_face(
-				groups[tex_path],
+				groups[gkey],
 				face_key,
 				bmin,
 				bmax,
 				rot
 			)
 
-	for tex_path: String in group_order:
-		var g: Dictionary = groups[tex_path]
+	var mat_roughness := float(def.get("roughness"))
+	var mat_metallic := float(def.get("metallic"))
+	var mat_specular := float(def.get("metallic_specular"))
+	var mat_unshaded := bool(def.get("unshaded"))
+
+	for gkey: String in group_order:
+		var g: Dictionary = groups[gkey]
 		var verts: PackedVector3Array = g["vertices"]
 		if verts.is_empty():
 			continue
@@ -116,8 +142,20 @@ static func build_boxes_mesh(
 
 		var surf_idx := mesh.get_surface_count()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-		var tex := load_texture(tex_path, texture_cache)
-		mesh.surface_set_material(surf_idx, make_material(tex, def.transparent))
+		var tex := load_texture(String(g["tex_path"]), texture_cache)
+		mesh.surface_set_material(
+			surf_idx,
+			make_material(
+				tex,
+				bool(def.get("transparent")),
+				Color.WHITE,
+				mat_roughness,
+				mat_metallic,
+				mat_specular,
+				mat_unshaded,
+				bool(g["no_tint"])
+			)
+		)
 
 	return mesh
 
@@ -252,6 +290,15 @@ static func variant_boxes(shape: String, sub_variant: String = "default") -> Arr
 					return [{"size": Vector3(1.0, PANEL_THICKNESS, 1.0), "offset": Vector3(0.0, -p_off, 0.0)}]
 				"side":
 					return [{"size": Vector3(PANEL_THICKNESS, 1.0, 1.0), "offset": Vector3(p_off, 0.0, 0.0)}]
+		"overlay":
+			var o_off := (1.0 - OVERLAY_THICKNESS) * 0.5 - OVERLAY_OFFSET
+			match sub_variant:
+				"top":
+					return [{"size": Vector3(1.0, OVERLAY_THICKNESS, 1.0), "offset": Vector3(0.0, o_off, 0.0)}]
+				"bottom":
+					return [{"size": Vector3(1.0, OVERLAY_THICKNESS, 1.0), "offset": Vector3(0.0, -o_off, 0.0)}]
+				"side":
+					return [{"size": Vector3(OVERLAY_THICKNESS, 1.0, 1.0), "offset": Vector3(o_off, 0.0, 0.0)}]
 		"stairs":
 			var step_y := SLAB_HEIGHT * 0.5 if sub_variant == "upsidedown" else -SLAB_HEIGHT * 0.5
 			return [
@@ -460,6 +507,10 @@ static func build_preview_texture(
 				img.set_pixel(x, y, Color(0, 0, 0, 0))
 	elif shape == "panel":
 		for y in range(0, 52):
+			for x in range(64):
+				img.set_pixel(x, y, Color(0, 0, 0, 0))
+	elif shape == "overlay":
+		for y in range(0, 59):
 			for x in range(64):
 				img.set_pixel(x, y, Color(0, 0, 0, 0))
 	elif shape == "stairs":

@@ -3845,10 +3845,35 @@ func _on_navigation_changed(changed_cells: Array[Vector3i]) -> void:
 	) * 1.2
 	var vertical_tolerance: float = gridmap.cell_size.y * 2.0
 
+	# Compute an AABB covering the remaining path (expanded by radius/vertical_tolerance)
+	# so cells far from this NPC's path skip Geometry3D segment checks entirely.
+	var p_min: Vector3 = global_position
+	var p_max: Vector3 = global_position
+	for index: int in range(path_index, current_path.size()):
+		var wp: Vector3 = current_path[index]
+		p_min.x = minf(p_min.x, wp.x)
+		p_min.y = minf(p_min.y, wp.y)
+		p_min.z = minf(p_min.z, wp.z)
+		p_max.x = maxf(p_max.x, wp.x)
+		p_max.y = maxf(p_max.y, wp.y)
+		p_max.z = maxf(p_max.z, wp.z)
+	p_min.x -= radius
+	p_min.y -= vertical_tolerance
+	p_min.z -= radius
+	p_max.x += radius
+	p_max.y += vertical_tolerance
+	p_max.z += radius
+
 	for cell: Vector3i in changed_cells:
 		var center: Vector3 = gridmap.to_global(
 			gridmap.map_to_local(cell)
 		)
+		if (
+			center.x < p_min.x or center.x > p_max.x
+			or center.y < p_min.y or center.y > p_max.y
+			or center.z < p_min.z or center.z > p_max.z
+		):
+			continue
 
 		if _path_passes_near(
 			center,
