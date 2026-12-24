@@ -98,7 +98,7 @@ func _build_layers() -> void:
 		primary_speed,
 		primary_color,
 		0,
-		-10
+		RenderOrder.CLOUDS_NEAR
 	)
 	_add_layer(
 		"SecondaryClouds",
@@ -110,7 +110,7 @@ func _build_layers() -> void:
 		secondary_speed,
 		secondary_color,
 		7919,
-		-11
+		RenderOrder.CLOUDS_FAR
 	)
 
 
@@ -128,6 +128,43 @@ func _process(delta: float) -> void:
 			node.position.x += span
 
 	_update_colors(delta)
+	_update_layer_priorities()
+
+
+## Keeps cloud draw order consistent both from below and above the cloud decks.
+## Lower render_priority draws first (behind); higher draws last (on top).
+## - Below a layer: draw before WORLD_TRANSPARENT so glass/water below clouds win.
+## - Above a layer: draw after WORLD_TRANSPARENT so clouds blend over water/glass
+##   below them instead of letting distant water/CTM draw on top of clouds.
+func _update_layer_priorities() -> void:
+	if _layers.size() < 2:
+		return
+	var vp := get_viewport()
+	var cam := vp.get_camera_3d() if vp != null else null
+	if cam == null:
+		return
+	var cam_y: float = cam.global_position.y
+	var primary_node: Node3D = _layers[0]["node"]
+	var secondary_node: Node3D = _layers[1]["node"]
+	var primary_mat: ShaderMaterial = _layers[0]["material"]
+	var secondary_mat: ShaderMaterial = _layers[1]["material"]
+	var primary_y: float = primary_node.global_position.y
+	var secondary_y: float = secondary_node.global_position.y
+
+	var primary_prio: int = (
+		RenderOrder.CLOUDS_ABOVE_NEAR
+		if cam_y > primary_y
+		else RenderOrder.CLOUDS_NEAR
+	)
+	var secondary_prio: int = (
+		RenderOrder.CLOUDS_ABOVE_FAR
+		if cam_y > secondary_y
+		else RenderOrder.CLOUDS_FAR
+	)
+	if primary_mat.render_priority != primary_prio:
+		primary_mat.render_priority = primary_prio
+	if secondary_mat.render_priority != secondary_prio:
+		secondary_mat.render_priority = secondary_prio
 
 
 func _add_layer(

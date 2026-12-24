@@ -136,7 +136,7 @@ class _SubLevelHighlightHost extends Node3D:
 			return
 
 		var live_ids: Dictionary = {}
-		var sublevels := tree.current_scene.find_children("*", "SubLevel", true, false)
+		var sublevels := tree.get_nodes_in_group("sublevels")
 		var total_cells := 0
 		var idx := 0
 
@@ -182,6 +182,7 @@ class _SubLevelHighlightHost extends Node3D:
 			wmat.albedo_color = Color(color.r, color.g, color.b, 0.95)
 			wmat.no_depth_test = true
 			wmat.disable_fog = true
+			wmat.render_priority = RenderOrder.XRAY_WIRE
 			wire.material_override = wmat
 			root_n.add_child(wire)
 
@@ -193,12 +194,14 @@ class _SubLevelHighlightHost extends Node3D:
 			cmat.albedo_color = Color(color.r, color.g, color.b, 0.28)
 			cmat.no_depth_test = true
 			cmat.disable_fog = true
+			cmat.render_priority = RenderOrder.XRAY_FILL
 			cells_mm.material_override = cmat
 			root_n.add_child(cells_mm)
 
 			var lbl := Label3D.new()
 			lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 			lbl.no_depth_test = true
+			lbl.render_priority = RenderOrder.XRAY_LABEL
 			lbl.fixed_size = true
 			lbl.pixel_size = 0.0022
 			lbl.font_size = 32
@@ -225,7 +228,7 @@ class _SubLevelHighlightHost extends Node3D:
 		var cells_mm := rec["cells"] as MultiMeshInstance3D
 		var lbl := rec["label"] as Label3D
 
-		root_n.global_transform = sl.global_transform
+		root_n.global_transform = sl.get_global_transform_interpolated()
 
 		var show_box := (mode == 0 or mode == 2)
 		var show_cells := (mode == 1 or mode == 2)
@@ -244,7 +247,7 @@ class _SubLevelHighlightHost extends Node3D:
 					mn = Vector3i(mini(mn.x, c.x), mini(mn.y, c.y), mini(mn.z, c.z))
 					mx = Vector3i(maxi(mx.x, c.x), maxi(mx.y, c.y), maxi(mx.z, c.z))
 				var bsize := sl.block_size
-				var min_p := Vector3(mn) * bsize
+				var min_p := Vector3(mn) * bsize - bsize * 0.5
 				var box_sz := Vector3((mx - mn) + Vector3i.ONE) * bsize
 				wire.mesh = _build_wire_box(min_p, box_sz)
 				rec["center"] = min_p + box_sz * 0.5
@@ -258,7 +261,7 @@ class _SubLevelHighlightHost extends Node3D:
 					mm.mesh = bm
 					mm.instance_count = all_cells.size()
 					for i in all_cells.size():
-						var p := (Vector3(all_cells[i]) + Vector3(0.5, 0.5, 0.5)) * bsize
+						var p := sl.cell_center_local(all_cells[i])
 						mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, p))
 					cells_mm.multimesh = mm
 

@@ -757,23 +757,25 @@ func _test_nav_bake() -> void:
 
 	var nav_before: int = _grid.get_nav_point_count()
 	var baked: int = _manager.bake_nav(body)
-	_expect("nav bodifier: markers baked", baked > 0, str(baked))
+	_expect("nav bodifier: native AStar3D points registered", baked > 0, str(baked))
 	_expect("nav bodifier: body marked baked", body.nav_baked)
 	_expect("nav bodifier: body frozen", body.freeze)
 	_expect(
-		"nav bodifier: marker cells recorded",
-		not body.nav_marker_cells.is_empty()
-	)
-	var marker_cell: Vector3i = body.nav_marker_cells[0]
-	_expect(
-		"nav bodifier: world nav marker exists",
-		_grid.is_nav_marker_cell(marker_cell)
+		"nav bodifier: grid tracks sublevel nav points",
+		_grid.get_sublevel_nav_point_count(body) == baked
 	)
 	_expect(
-		"nav bodifier: marker sits on the body top, not the air above",
-		absf(
-			_grid.get_nav_point_world(marker_cell).y
-			- (body.global_position.y + _grid.cell_size.y * 0.5)
+		"nav bodifier: no world NavMarker chunk pollution",
+		body.nav_marker_cells.is_empty()
+	)
+	var top_probe: Vector3 = body.global_position + Vector3(0.0, _grid.cell_size.y * 0.5, 0.0)
+	var closest_id: int = _grid.astar.get_closest_point(_grid.to_local(top_probe))
+	_expect(
+		"nav bodifier: AStar3D point sits on the body top, not the air above",
+		closest_id != -1
+		and absf(
+			_grid.to_global(_grid.astar.get_point_position(closest_id)).y
+			- top_probe.y
 		) < 0.02
 	)
 	_expect(
@@ -790,12 +792,12 @@ func _test_nav_bake() -> void:
 	)
 
 	var removed: int = _manager.unbake_nav(body)
-	_expect("nav bodifier: markers removed", removed > 0, str(removed))
+	_expect("nav bodifier: native AStar3D points removed", removed == baked, str(removed))
 	_expect("nav bodifier: body unbaked", not body.nav_baked)
 	_expect("nav bodifier: body unfrozen", not body.freeze)
 	_expect(
-		"nav bodifier: marker block cleared",
-		not _grid.is_nav_marker_cell(marker_cell)
+		"nav bodifier: sublevel nav count cleared",
+		_grid.get_sublevel_nav_point_count(body) == 0
 	)
 
 	_free_all()

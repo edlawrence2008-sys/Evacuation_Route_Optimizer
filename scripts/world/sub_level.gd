@@ -17,6 +17,10 @@ extends RigidBody3D
 
 const SUBLEVEL_LAYER: int = 16
 const MAX_COLLISION_SHAPES: int = 128
+## Above this dynamic shape budget, large SubLevels fall back to unified
+## full-cell greedy merging so Jolt Physics isn't burdened by 60-128 dynamic
+## BoxShape3Ds per RigidBody3D.
+const MAX_PARTIAL_COLLISION_SHAPES: int = 32
 const STRUCTURAL_STABILITY = preload("res://scripts/world/structural_stability.gd")
 const BLOCK_MATERIALS = preload("res://scripts/block_materials.gd")
 const COLOR_PALETTE = preload("res://scripts/color_palette_db.gd")
@@ -59,6 +63,7 @@ const SIDE_DIRS: Array[Vector3i] = [
 ## Live body count. Agents use this to skip the sub-level obstacle ray entirely
 ## on maps that do not have any moving structures.
 static var live_count: int = 0
+static var _live_instances: Array[SubLevel] = []
 
 ## Unified section-based voxel store (shared with NavGridMap).
 var store: VoxelSectionStore = VoxelSectionStore.new()
@@ -83,6 +88,10 @@ var topology_dirty: bool = true
 ## static collider.
 var nav_baked: bool = false
 var nav_marker_cells: Array[Vector3i] = []
+## Set when a nav_baked body is edited so SubLevelManager refreshes its AStar3D
+## sub-graph automatically after a short debounce.
+var nav_dirty: bool = false
+var nav_dirty_at: float = 0.0
 
 ## Copied from the owning grid/PerformanceSettings on spawn/restore.
 var stability_enabled: bool = false
@@ -106,6 +115,23 @@ var stability_checked: bool = false
 var _visual: MeshInstance3D = null
 var _collision_shapes: Array[CollisionShape3D] = []
 var _mesh: ArrayMesh = null
+
+## Per-section visual/mesh/collider maps keyed by Vector3i(cx, sy, cz).
+var _section_visuals: Dictionary = {}
+var _section_meshes: Dictionary = {}
+var _section_colliders: Dictionary = {}
+var _pending_sections: Array[Vector3i] = []
+var _using_section_chunking: bool = false
+var _using_trimesh_collision: bool = false
+var _visual_offset: Vector3 = Vector3.ZERO
+var _last_rebuilt_sections_count: int = 0
+
+## O(1) cached local & world AABB.
+var _local_aabb: AABB = AABB()
+var _local_aabb_valid: bool = false
+var _cached_world_aabb: AABB = AABB()
+var _cached_world_xform: Transform3D = Transform3D()
+var _cached_world_aabb_valid: bool = false
 
 ## Contact damage cadence and per-target cooldown.
 var _contact_accum: float = 0.0
@@ -136,22 +162,76 @@ func configure(
 	max_contacts_reported = 8
 	linear_damp = 0.05
 	angular_damp = 0.1
+	sync_physics_state()
+
+
+## Synchronizes physics flags (CCD, contact monitoring, _physics_process) with
+## frozen/rule state so permanent frozen buildings cost near-zero CPU/Jolt time.
+func sync_physics_state() -> void:
+	if freeze:
+		continuous_cd = false
+		contact_monitor = false
+		max_contacts_reported = 0
+		set_physics_process(false)
+	else:
+		continuous_cd = true
+		contact_monitor = true
+		max_contacts_reported = 8
+		set_physics_process(contact_damage_enabled or collision_destruction_enabled)
+
+
+## Switches a SubLevel between permanent static mode (exact per-section trimesh
+## collision, zero dynamic physics cost) and dynamic RigidBody3D mode (greedy
+## compound BoxShape3D collision).
+func set_static_frozen(enabled: bool) -> void:
+	freeze = enabled
+	if enabled:
+		linear_velocity = Vector3.ZERO
+		angular_velocity = Vector3.ZERO
+	else:
+		sleeping = false
+	sync_physics_state()
+	if not cells.is_empty() and _using_trimesh_collision != enabled:
+		_rebuild_collision_only()
+
+
+func has_pending_section_builds() -> bool:
+	return not _pending_sections.is_empty()
+
+
+static func any_aabb_contains_point(world_pos: Vector3, pad: float = 1.5) -> bool:
+	if _live_instances.is_empty():
+		return false
+	for sub: SubLevel in _live_instances:
+		if not is_instance_valid(sub) or sub.cells.is_empty():
+			continue
+		if sub.world_aabb().grow(pad).has_point(world_pos):
+			return true
+	return false
 
 
 func _enter_tree() -> void:
 	live_count += 1
+	if not _live_instances.has(self):
+		_live_instances.append(self)
 	add_to_group("sublevels")
+	sync_physics_state()
 
 
 func _exit_tree() -> void:
 	live_count = maxi(0, live_count - 1)
+	_live_instances.erase(self)
 	remove_from_group("sublevels")
+	if nav_baked and ctm_grid != null and is_instance_valid(ctm_grid):
+		if ctm_grid.has_method("unregister_sublevel_nav"):
+			ctm_grid.call("unregister_sublevel_nav", self)
 
 
-func set_cells(data: Dictionary, apply_stability: bool = true) -> void:
+func set_cells(data: Dictionary, apply_stability: bool = true, defer_build: bool = false) -> void:
 	cells.clear()
 	topology_dirty = true
 	stability_checked = false
+	_invalidate_bounds()
 
 	for cell: Vector3i in data:
 		var entry: Dictionary = data[cell]
@@ -175,7 +255,14 @@ func set_cells(data: Dictionary, apply_stability: bool = true) -> void:
 		queue_free()
 		return
 
-	_rebuild()
+	if nav_baked:
+		nav_dirty = true
+		nav_dirty_at = _now()
+
+	if defer_build and _can_use_section_chunking():
+		_queue_all_sections_for_amortized_build()
+	else:
+		_rebuild(false)
 
 
 func get_store() -> VoxelSectionStore:
@@ -223,7 +310,7 @@ func serialize_state() -> Dictionary:
 
 ## Restores a snapshot produced by `serialize_state()`. Supports both the new
 ## compressed `sections` format (VoxelSectionStore) and legacy `cells` rows.
-func restore_state(state: Dictionary) -> bool:
+func restore_state(state: Dictionary, defer_build: bool = false) -> bool:
 	var xform_values: Variant = state.get("xform", [])
 	if xform_values is Array and (xform_values as Array).size() == 12:
 		var values: Array = xform_values
@@ -268,8 +355,6 @@ func restore_state(state: Dictionary) -> bool:
 	if data.is_empty():
 		return false
 
-	set_cells(data, false)
-
 	nav_baked = bool(state.get("nav_baked", false))
 	nav_marker_cells.clear()
 	var marker_rows: Variant = state.get("nav_marker_cells", [])
@@ -303,7 +388,14 @@ func restore_state(state: Dictionary) -> bool:
 	axis_lock_angular_y = bool(state.get("lock_y", false))
 	axis_lock_angular_z = bool(state.get("lock_z", false))
 	freeze = bool(state.get("freeze", false))
-	sleeping = false
+	if nav_baked:
+		set_meta("nav_baked", true)
+	sync_physics_state()
+
+	set_cells(data, false, defer_build)
+
+	if not freeze:
+		sleeping = false
 	return true
 
 
@@ -337,13 +429,24 @@ func add_cell(
 		"orientation": orientation,
 		"color": color_index,
 	}
+	_expand_local_aabb(cell)
 	topology_dirty = true
 	last_edit_at = _now()
+	if nav_baked:
+		nav_dirty = true
+		nav_dirty_at = last_edit_at
 
 	if stability_enabled:
-		_apply_local_stability()
+		var shed := _apply_local_stability()
+		if not shed.is_empty():
+			_invalidate_bounds()
+			_rebuild(false)
+			return true
 
-	_rebuild()
+	if _using_section_chunking and _can_use_section_chunking():
+		_rebuild_dirty_sections(_dirty_sections_for_cell(cell))
+	else:
+		_rebuild(false)
 	return true
 
 
@@ -351,9 +454,13 @@ func remove_cell(cell: Vector3i) -> bool:
 	if not cells.erase(cell):
 		return false
 	store.remove_cell(cell)
+	_invalidate_bounds()
 	topology_dirty = true
 
 	last_edit_at = _now()
+	if nav_baked:
+		nav_dirty = true
+		nav_dirty_at = last_edit_at
 
 	if cells.is_empty():
 		move_placeables_to(get_parent())
@@ -362,9 +469,15 @@ func remove_cell(cell: Vector3i) -> bool:
 		return true
 
 	if stability_enabled:
-		_apply_local_stability()
+		var shed := _apply_local_stability()
+		if not shed.is_empty():
+			_rebuild(false)
+			return true
 
-	_rebuild()
+	if _using_section_chunking and _can_use_section_chunking():
+		_rebuild_dirty_sections(_dirty_sections_for_cell(cell))
+	else:
+		_rebuild(false)
 	return true
 
 
@@ -397,9 +510,26 @@ func nearest_cell_to_world(world_position: Vector3) -> Vector3i:
 	if cells.has(rounded):
 		return rounded
 
-	var best: Vector3i = cells.keys()[0]
+	# Boundary ray hits are almost always 1 cell away from an occupied cell.
+	# Check the 26-neighbourhood in O(1) before falling back to a full scan.
+	var best := Vector3i(2147483647, 2147483647, 2147483647)
 	var best_distance: float = INF
+	for dx in range(-1, 2):
+		for dy in range(-1, 2):
+			for dz in range(-1, 2):
+				if dx == 0 and dy == 0 and dz == 0:
+					continue
+				var nb := Vector3i(rounded.x + dx, rounded.y + dy, rounded.z + dz)
+				if not cells.has(nb):
+					continue
+				var d: float = (Vector3(nb) - local).length_squared()
+				if d < best_distance:
+					best_distance = d
+					best = nb
+	if best_distance < INF:
+		return best
 
+	best = cells.keys()[0]
 	for cell: Vector3i in cells:
 		var distance: float = (Vector3(cell) - local).length_squared()
 		if distance < best_distance:
@@ -822,7 +952,11 @@ func carve_at_world(world_position: Vector3, radius: float) -> int:
 		cells.erase(cell)
 		store.remove_cell(cell)
 		erase_burning_cell(cell)
+	_invalidate_bounds()
 	topology_dirty = true
+	if nav_baked:
+		nav_dirty = true
+		nav_dirty_at = _now()
 
 	if cells.is_empty():
 		move_placeables_to(get_parent())
@@ -924,7 +1058,11 @@ func _consume_cells(removed: Array[Vector3i]) -> void:
 	for cell: Vector3i in removed:
 		cells.erase(cell)
 		store.remove_cell(cell)
+	_invalidate_bounds()
 	topology_dirty = true
+	if nav_baked:
+		nav_dirty = true
+		nav_dirty_at = _now()
 
 	_place_ash_panels(removed)
 	store.from_cell_dict(cells)
@@ -998,19 +1136,69 @@ func detach_ash() -> void:
 	pass
 
 
+func _invalidate_bounds() -> void:
+	_local_aabb_valid = false
+	_cached_world_aabb_valid = false
+
+
+func _expand_local_aabb(cell: Vector3i) -> void:
+	_cached_world_aabb_valid = false
+	var pt: Vector3 = cell_center_local(cell)
+	if not _local_aabb_valid:
+		if cells.size() <= 1:
+			_local_aabb = AABB(pt, Vector3.ZERO)
+			_local_aabb_valid = true
+		return
+	var mn: Vector3 = _local_aabb.position.min(pt)
+	var mx: Vector3 = _local_aabb.end.max(pt)
+	_local_aabb = AABB(mn, mx - mn)
+
+
+func _ensure_local_aabb() -> void:
+	if _local_aabb_valid:
+		return
+	if cells.is_empty():
+		_local_aabb = AABB()
+		_local_aabb_valid = true
+		return
+	var mn := Vector3.INF
+	var mx := -Vector3.INF
+	for cell: Vector3i in cells:
+		var pt: Vector3 = cell_center_local(cell)
+		mn = mn.min(pt)
+		mx = mx.max(pt)
+	_local_aabb = AABB(mn, mx - mn)
+	_local_aabb_valid = true
+
+
 func world_aabb() -> AABB:
 	if cells.is_empty():
 		return AABB(global_position, Vector3.ZERO)
 
+	_ensure_local_aabb()
+	var xform: Transform3D = global_transform
+	if _cached_world_aabb_valid and xform == _cached_world_xform:
+		return _cached_world_aabb
+
+	var p0: Vector3 = _local_aabb.position
+	var p1: Vector3 = _local_aabb.end
 	var minimum := Vector3.INF
 	var maximum := -Vector3.INF
+	for ix in 2:
+		var cx: float = p0.x if ix == 0 else p1.x
+		for iy in 2:
+			var cy: float = p0.y if iy == 0 else p1.y
+			for iz in 2:
+				var cz: float = p0.z if iz == 0 else p1.z
+				var world_pt: Vector3 = xform * Vector3(cx, cy, cz)
+				minimum = minimum.min(world_pt)
+				maximum = maximum.max(world_pt)
 
-	for cell: Vector3i in cells:
-		var point: Vector3 = cell_center_world(cell)
-		minimum = minimum.min(point)
-		maximum = maximum.max(point)
-
-	return AABB(minimum, maximum - minimum).grow(block_size.length())
+	var result := AABB(minimum, maximum - minimum).grow(block_size.length())
+	_cached_world_xform = xform
+	_cached_world_aabb = result
+	_cached_world_aabb_valid = true
+	return result
 
 
 func is_settled() -> bool:
@@ -1119,6 +1307,7 @@ func merge_guest(other: SubLevel) -> int:
 
 	for cell: Vector3i in additions:
 		cells[cell] = additions[cell]
+	_invalidate_bounds()
 	topology_dirty = true
 
 	# Furniture on the welded body follows the host instead of being freed with
@@ -1293,35 +1482,315 @@ func _now() -> float:
 	return float(Time.get_ticks_msec()) / 1000.0
 
 
-func _rebuild() -> void:
-	store.from_cell_dict(cells)
-	_clear_visuals()
+func _can_use_section_chunking() -> bool:
+	return (
+		ctm_grid != null
+		and is_instance_valid(ctm_grid)
+		and ctm_grid.get_mesher() != null
+	)
 
+
+func _section_key_for_cell(cell: Vector3i) -> Vector3i:
+	var col: Vector2i = VoxelSectionStore.column_of(cell)
+	return Vector3i(col.x, VoxelSectionStore.section_y(cell.y), col.y)
+
+
+func _collect_store_sections() -> Array[Vector3i]:
+	var keys: Array[Vector3i] = []
+	for col: Vector2i in store.get_column_chunks():
+		for sy: int in store.get_column_section_ys(col):
+			keys.append(Vector3i(col.x, sy, col.y))
+	return keys
+
+
+func _dirty_sections_for_cell(cell: Vector3i) -> Array[Vector3i]:
+	var base: Vector3i = _section_key_for_cell(cell)
+	var dirty: Dictionary = {base: true}
+	var lx: int = posmod(cell.x, 16)
+	var ly: int = posmod(cell.y, 16)
+	var lz: int = posmod(cell.z, 16)
+	var dx_list: Array[int] = [0]
+	var dy_list: Array[int] = [0]
+	var dz_list: Array[int] = [0]
+	if lx == 0:
+		dx_list.append(-1)
+	elif lx == 15:
+		dx_list.append(1)
+	if ly == 0:
+		dy_list.append(-1)
+	elif ly == 15:
+		dy_list.append(1)
+	if lz == 0:
+		dz_list.append(-1)
+	elif lz == 15:
+		dz_list.append(1)
+	for dx: int in dx_list:
+		for dy: int in dy_list:
+			for dz: int in dz_list:
+				if dx == 0 and dy == 0 and dz == 0:
+					continue
+				var nk := Vector3i(base.x + dx, base.y + dy, base.z + dz)
+				if _section_visuals.has(nk) or store.has_column(Vector2i(nk.x, nk.z)):
+					dirty[nk] = true
+	var out: Array[Vector3i] = []
+	out.assign(dirty.keys())
+	return out
+
+
+func _section_visibility_range() -> float:
+	if ctm_grid == null or not is_instance_valid(ctm_grid):
+		return 0.0
+	var mesher: ChunkMesher = ctm_grid.get_mesher()
+	if mesher == null:
+		return 0.0
+	if "chunk_radius" in mesher:
+		var cr: int = int(mesher.get("chunk_radius"))
+		if cr > 0:
+			return float(cr + 2) * 16.0 * maxf(block_size.x, block_size.z)
+	return 0.0
+
+
+func _queue_all_sections_for_amortized_build() -> void:
+	_clear_visuals()
+	_using_section_chunking = true
+	_using_trimesh_collision = freeze
+	_visual_offset = -block_size * 0.5
+	_pending_sections = _collect_store_sections()
+	mass = clampf(float(cells.size()) * 0.15, 1.0, 500.0)
+	if not freeze:
+		sleeping = false
+
+
+## Builds pending sections within `budget_usec`. Returns true once complete.
+func step_amortized_build(budget_usec: int = 4000) -> bool:
+	if _pending_sections.is_empty():
+		return true
+	if not _can_use_section_chunking():
+		_pending_sections.clear()
+		_rebuild(false)
+		return true
+	var mesher: ChunkMesher = ctm_grid.get_mesher()
+	var use_ao: bool = ctm_grid.baked_ao_enabled
+	var vis_range: float = _section_visibility_range()
+	var start: int = Time.get_ticks_usec()
+	while not _pending_sections.is_empty():
+		var sec_key: Vector3i = _pending_sections.pop_back()
+		_rebuild_section_node(sec_key, mesher, use_ao, vis_range)
+		if Time.get_ticks_usec() - start >= budget_usec:
+			break
+	if _pending_sections.is_empty():
+		_sync_primary_visual_ref()
+		if not freeze:
+			_build_dynamic_collision_all()
+		return true
+	return false
+
+
+func _rebuild_section_node(
+	sec_key: Vector3i,
+	mesher: ChunkMesher,
+	use_ao: bool,
+	vis_range: float
+) -> void:
+	if _section_visuals.has(sec_key):
+		var old_vis: Variant = _section_visuals[sec_key]
+		if is_instance_valid(old_vis):
+			(old_vis as Node).free()
+		_section_visuals.erase(sec_key)
+	_section_meshes.erase(sec_key)
+	if _section_colliders.has(sec_key):
+		var old_col: Variant = _section_colliders[sec_key]
+		if is_instance_valid(old_col):
+			(old_col as Node).free()
+		_section_colliders.erase(sec_key)
+
+	var sec_mesh: ArrayMesh = mesher.build_store_section_mesh(
+		store,
+		sec_key,
+		Vector3.ZERO,
+		use_ao
+	)
+	if sec_mesh == null:
+		return
+
+	var mi := MeshInstance3D.new()
+	mi.name = "SubLevelSec_%d_%d_%d" % [sec_key.x, sec_key.y, sec_key.z]
+	mi.mesh = sec_mesh
+	mi.position = _visual_offset
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	if vis_range > 0.0:
+		mi.visibility_range_end = vis_range
+	add_child(mi)
+	_section_visuals[sec_key] = mi
+	_section_meshes[sec_key] = sec_mesh
+
+	if _using_trimesh_collision:
+		var tri: ConcavePolygonShape3D = sec_mesh.create_trimesh_shape()
+		if tri != null:
+			var cs := CollisionShape3D.new()
+			cs.name = "SubLevelCol_%d_%d_%d" % [sec_key.x, sec_key.y, sec_key.z]
+			cs.shape = tri
+			cs.position = _visual_offset
+			add_child(cs)
+			_section_colliders[sec_key] = cs
+
+
+func _sync_primary_visual_ref() -> void:
+	_visual = null
+	_mesh = null
+	for k: Variant in _section_visuals:
+		var v: Variant = _section_visuals[k]
+		if is_instance_valid(v):
+			_visual = v as MeshInstance3D
+			_mesh = _section_meshes.get(k, null) as ArrayMesh
+			break
+
+
+func _rebuild_dirty_sections(dirty_keys: Array[Vector3i]) -> void:
+	var mesher: ChunkMesher = ctm_grid.get_mesher()
+	var use_ao: bool = ctm_grid.baked_ao_enabled
+	var vis_range: float = _section_visibility_range()
+	_using_trimesh_collision = freeze
+	_last_rebuilt_sections_count = 0
+	for sec_key: Vector3i in dirty_keys:
+		_rebuild_section_node(sec_key, mesher, use_ao, vis_range)
+		_last_rebuilt_sections_count += 1
+	_sync_primary_visual_ref()
+	if not _using_trimesh_collision:
+		_clear_dynamic_collision_shapes()
+		_build_dynamic_collision_all()
+	mass = clampf(float(cells.size()) * 0.15, 1.0, 500.0)
+	if not freeze:
+		sleeping = false
+
+
+func _rebuild_collision_only() -> void:
+	_using_trimesh_collision = freeze
+	_clear_dynamic_collision_shapes()
+	_clear_section_colliders()
+
+	if _using_trimesh_collision:
+		if _using_section_chunking and not _section_meshes.is_empty():
+			for sec_key: Variant in _section_meshes:
+				var sec_mesh: ArrayMesh = _section_meshes[sec_key] as ArrayMesh
+				if sec_mesh == null:
+					continue
+				var tri: ConcavePolygonShape3D = sec_mesh.create_trimesh_shape()
+				if tri != null:
+					var cs := CollisionShape3D.new()
+					cs.shape = tri
+					cs.position = _visual_offset
+					add_child(cs)
+					_section_colliders[sec_key] = cs
+		elif _mesh != null:
+			var tri: ConcavePolygonShape3D = _mesh.create_trimesh_shape()
+			if tri != null:
+				var cs := CollisionShape3D.new()
+				cs.shape = tri
+				cs.position = _visual_offset
+				add_child(cs)
+				_collision_shapes.append(cs)
+	else:
+		_build_dynamic_collision_all()
+
+
+func _build_dynamic_collision_all() -> void:
+	var fallback_mesh: ArrayMesh = _mesh
+	if fallback_mesh == null and not _section_meshes.is_empty():
+		for k: Variant in _section_meshes:
+			fallback_mesh = _section_meshes[k] as ArrayMesh
+			if fallback_mesh != null:
+				break
+	_build_collision(fallback_mesh, _visual_offset)
+
+
+func _rebuild(sync_store: bool = true) -> void:
+	if sync_store or store.cell_count() != cells.size():
+		store.from_cell_dict(cells)
+	_clear_visuals()
+	_pending_sections.clear()
+	_using_trimesh_collision = freeze
+
+	if _can_use_section_chunking():
+		_using_section_chunking = true
+		_visual_offset = -block_size * 0.5
+		var mesher: ChunkMesher = ctm_grid.get_mesher()
+		var use_ao: bool = ctm_grid.baked_ao_enabled
+		var vis_range: float = _section_visibility_range()
+		var sections: Array[Vector3i] = _collect_store_sections()
+		_last_rebuilt_sections_count = sections.size()
+		for sec_key: Vector3i in sections:
+			_rebuild_section_node(sec_key, mesher, use_ao, vis_range)
+		_sync_primary_visual_ref()
+		if not _using_trimesh_collision:
+			_build_dynamic_collision_all()
+		mass = clampf(float(cells.size()) * 0.15, 1.0, 500.0)
+		if not freeze:
+			sleeping = false
+		return
+
+	_using_section_chunking = false
+	var visual_offset := Vector3.ZERO
 	_mesh = _build_mesh()
 	if _mesh == null:
 		return
+	if _mesh.has_meta(&"sublevel_visual_offset"):
+		visual_offset = _mesh.get_meta(&"sublevel_visual_offset")
+	_visual_offset = visual_offset
 
 	_visual = MeshInstance3D.new()
 	_visual.name = "SubLevelVisual"
 	_visual.mesh = _mesh
+	_visual.position = visual_offset
 	_visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	add_child(_visual)
+	_last_rebuilt_sections_count = 1
 
-	_build_collision(_mesh)
+	if _using_trimesh_collision:
+		var tri: ConcavePolygonShape3D = _mesh.create_trimesh_shape()
+		if tri != null:
+			var cs := CollisionShape3D.new()
+			cs.shape = tri
+			cs.position = visual_offset
+			add_child(cs)
+			_collision_shapes.append(cs)
+	else:
+		_build_collision(_mesh, visual_offset)
 
 	mass = clampf(float(cells.size()) * 0.15, 1.0, 500.0)
-	sleeping = false
+	if not freeze:
+		sleeping = false
 
 
-func _clear_visuals() -> void:
-	if is_instance_valid(_visual):
-		_visual.free()
-	_visual = null
-
+func _clear_dynamic_collision_shapes() -> void:
 	for shape: Variant in _collision_shapes:
 		if is_instance_valid(shape):
 			shape.free()
 	_collision_shapes.clear()
+
+
+func _clear_section_colliders() -> void:
+	for k: Variant in _section_colliders:
+		var col: Variant = _section_colliders[k]
+		if is_instance_valid(col):
+			(col as Node).free()
+	_section_colliders.clear()
+
+
+func _clear_visuals() -> void:
+	for k: Variant in _section_visuals:
+		var vis: Variant = _section_visuals[k]
+		if is_instance_valid(vis):
+			(vis as Node).free()
+	_section_visuals.clear()
+	_section_meshes.clear()
+	_clear_section_colliders()
+
+	if is_instance_valid(_visual):
+		_visual.free()
+	_visual = null
+
+	_clear_dynamic_collision_shapes()
 
 
 func _basis_for(orientation: int) -> Basis:
@@ -1332,9 +1801,23 @@ func _basis_for(orientation: int) -> Basis:
 	return Basis.IDENTITY
 
 
-## Builds the moving body's visual mesh via the shared host-agnostic
-## VoxelMeshBuilder operating directly on `store: VoxelSectionStore`.
+## Builds the moving body's visual mesh. Routes through ChunkMesher whenever the
+## owning NavGridMap has an active mesher so UVs, colorbase tinting, CTM, CBM,
+## overlays, AO, and Texture2DArray batching stay 100% identical to real chunks.
+## Falls back to the standalone VoxelMeshBuilder when no ChunkMesher is present.
 func _build_mesh() -> ArrayMesh:
+	if ctm_grid != null and is_instance_valid(ctm_grid):
+		var mesher: ChunkMesher = ctm_grid.get_mesher()
+		if mesher != null:
+			var use_ao: bool = ctm_grid.baked_ao_enabled and cells.size() <= 512
+			var unified: ArrayMesh = mesher.build_store_mesh(
+				store,
+				Vector3.ZERO,
+				use_ao
+			)
+			if unified != null:
+				unified.set_meta(&"sublevel_visual_offset", -block_size * 0.5)
+				return unified
 	return VOXEL_MESH_BUILDER.build_store_mesh(
 		store,
 		mesh_library,
@@ -1344,64 +1827,104 @@ func _build_mesh() -> ArrayMesh:
 	)
 
 
-## Greedy 3D box merge over the cells. This keeps a solid wall or floor at a
-## handful of convex shapes instead of one per cell.
-func _build_collision(mesh: ArrayMesh) -> void:
-	var used: Dictionary = {}
-	var boxes: Array[AABB] = []
-
-	var sorted_cells: Array[Vector3i] = []
-	sorted_cells.assign(cells.keys())
-	sorted_cells.sort_custom(
-		func(a: Vector3i, b: Vector3i) -> bool:
-			if a.y != b.y:
-				return a.y < b.y
-			if a.z != b.z:
-				return a.z < b.z
-			return a.x < b.x
+## Greedy 3D box merge over full-cube cells, plus accurate oriented AABB boxes
+## for partial blocks (slabs, panels, overlays, stairs) so physics and aiming
+## raycasts land on the actual visible surfaces. On large structures where
+## per-partial-block splitting would exceed MAX_PARTIAL_COLLISION_SHAPES, falls
+## back to a unified greedy pass so Jolt Physics keeps a low dynamic shape count.
+func _build_collision(mesh: ArrayMesh, visual_offset: Vector3 = Vector3.ZERO) -> void:
+	var mesher: ChunkMesher = (
+		ctm_grid.get_mesher()
+		if ctm_grid != null and is_instance_valid(ctm_grid)
+		else null
 	)
+	var full_cells: Dictionary = {}
+	## (item << 5 | orient) -> { "cells": Dictionary, "bounds": AABB }
+	var partial_groups: Dictionary = {}
+	var col_cache: Dictionary = {}
 
-	for cell: Vector3i in sorted_cells:
-		if used.has(cell):
-			continue
+	for cell: Vector3i in cells:
+		var entry: Dictionary = cells[cell]
+		var item: int = int(entry.get("item", -1))
+		var orient: int = int(entry.get("orientation", 0))
+		var key: int = (item << 5) | (orient & 31)
+		var col_info: Dictionary
+		if col_cache.has(key):
+			col_info = col_cache[key]
+		else:
+			if mesher != null:
+				col_info = mesher.get_item_collision_aabb(item, orient)
+			else:
+				var is_f: bool = VOXEL_MESH_BUILDER.is_full_block_item(mesh_library, item)
+				var b := AABB(-block_size * 0.5, block_size)
+				if not is_f and mesh_library != null and item >= 0:
+					var item_mesh: Mesh = mesh_library.get_item_mesh(item)
+					if item_mesh != null:
+						var raw_b: AABB = mesh_library.get_item_mesh_transform(item) * item_mesh.get_aabb()
+						b = Transform3D(_basis_for(orient), Vector3.ZERO) * raw_b
+				col_info = {"is_full_cube": is_f, "bounds": b}
+			col_cache[key] = col_info
 
-		var span_x: int = 0
-		while (
-			cells.has(cell + Vector3i(span_x + 1, 0, 0))
-			and not used.has(cell + Vector3i(span_x + 1, 0, 0))
-		):
-			span_x += 1
+		if bool(col_info.get("is_full_cube", false)):
+			full_cells[cell] = true
+		else:
+			if not partial_groups.has(key):
+				var bounds: AABB = col_info.get("bounds", AABB(-block_size * 0.5, block_size))
+				if bounds.size.length_squared() <= 0.0001:
+					bounds = AABB(-block_size * 0.5, block_size)
+				partial_groups[key] = {"cells": {}, "bounds": bounds}
+			(partial_groups[key]["cells"] as Dictionary)[cell] = true
 
-		var span_z: int = 0
-		while _slab_free(cell, span_x, 0, span_z + 1, used):
-			span_z += 1
+	var boxes: Array[AABB] = []
+	var shape_limit: int = (
+		MAX_PARTIAL_COLLISION_SHAPES
+		if (cells.size() > 256 and not partial_groups.is_empty())
+		else MAX_COLLISION_SHAPES
+	)
+	_greedy_merge_box_cells(full_cells, AABB(-block_size * 0.5, block_size), boxes, shape_limit)
 
-		var span_y: int = 0
-		while _slab_free(cell, span_x, span_y + 1, span_z, used):
-			span_y += 1
+	if boxes.size() <= shape_limit:
+		for key_var: Variant in partial_groups:
+			var pgroup: Dictionary = partial_groups[key_var]
+			_greedy_merge_box_cells(
+				pgroup["cells"] as Dictionary,
+				pgroup["bounds"] as AABB,
+				boxes,
+				shape_limit
+			)
+			if boxes.size() > shape_limit:
+				break
 
-		for y in span_y + 1:
-			for z in span_z + 1:
-				for x in span_x + 1:
-					used[cell + Vector3i(x, y, z)] = true
-
-		boxes.append(AABB(
-			cell_center_local(cell)
-			+ Vector3(span_x, span_y, span_z) * 0.5 * block_size,
-			Vector3(span_x + 1, span_y + 1, span_z + 1) * block_size
-		))
-
-		if boxes.size() > MAX_COLLISION_SHAPES:
-			break
+	# If partial-block fragmentation exceeded the dynamic budget on a large
+	# SubLevel, retry with a unified greedy merge across all cells to keep
+	# Jolt Physics shape counts low before ever falling back to a convex hull.
+	if boxes.size() > shape_limit and shape_limit < MAX_COLLISION_SHAPES:
+		boxes.clear()
+		_greedy_merge_box_cells(cells, AABB(-block_size * 0.5, block_size), boxes, MAX_COLLISION_SHAPES)
 
 	if boxes.size() > MAX_COLLISION_SHAPES or boxes.is_empty():
-		# Too fragmented for individual boxes; one convex hull still collides.
-		var hull := mesh.create_convex_shape(true, false)
-		if hull != null:
-			var shape := CollisionShape3D.new()
-			shape.shape = hull
-			add_child(shape)
-			_collision_shapes.append(shape)
+		# Too fragmented for individual boxes; build convex hull(s) per section
+		# when chunked so multi-section dynamic bodies keep all sections solid.
+		if _using_section_chunking and not _section_meshes.is_empty():
+			for k: Variant in _section_meshes:
+				var sm: ArrayMesh = _section_meshes[k] as ArrayMesh
+				if sm == null:
+					continue
+				var shull := sm.create_convex_shape(true, false)
+				if shull != null:
+					var shape := CollisionShape3D.new()
+					shape.shape = shull
+					shape.position = visual_offset
+					add_child(shape)
+					_collision_shapes.append(shape)
+		elif mesh != null:
+			var hull := mesh.create_convex_shape(true, false)
+			if hull != null:
+				var shape := CollisionShape3D.new()
+				shape.shape = hull
+				shape.position = visual_offset
+				add_child(shape)
+				_collision_shapes.append(shape)
 		return
 
 	for box: AABB in boxes:
@@ -1415,16 +1938,103 @@ func _build_collision(mesh: ArrayMesh) -> void:
 		_collision_shapes.append(shape)
 
 
-func _slab_free(
+func _greedy_merge_box_cells(
+	source_cells: Dictionary,
+	cell_bounds: AABB,
+	out_boxes: Array[AABB],
+	max_shapes: int = MAX_COLLISION_SHAPES
+) -> void:
+	if source_cells.is_empty() or out_boxes.size() > max_shapes:
+		return
+
+	var used: Dictionary = {}
+	var sorted_cells: Array[Vector3i] = []
+	sorted_cells.assign(source_cells.keys())
+	# Native C++ Vector3i sort (x, y, z) avoids O(N log N) GDScript lambdas.
+	sorted_cells.sort()
+
+	var full_x: bool = cell_bounds.size.x >= block_size.x - 0.02
+	var full_y: bool = cell_bounds.size.y >= block_size.y - 0.02
+	var full_z: bool = cell_bounds.size.z >= block_size.z - 0.02
+	var base_center: Vector3 = cell_bounds.get_center()
+	var base_size := Vector3(
+		maxf(cell_bounds.size.x, 0.05),
+		maxf(cell_bounds.size.y, 0.05),
+		maxf(cell_bounds.size.z, 0.05)
+	)
+
+	for cell: Vector3i in sorted_cells:
+		if used.has(cell):
+			continue
+
+		# Match native Vector3i sort order (x, y, z): expand Z, then Y, then X
+		# so horizontal floors, vertical walls, and solid volumes collapse into
+		# minimal boxes without O(N log N) GDScript sort lambdas.
+		var span_z: int = 0
+		if full_z:
+			while (
+				source_cells.has(cell + Vector3i(0, 0, span_z + 1))
+				and not used.has(cell + Vector3i(0, 0, span_z + 1))
+			):
+				span_z += 1
+
+		var span_y: int = 0
+		if full_y:
+			while _strip_z_free_in(source_cells, cell, 0, span_y + 1, span_z, used):
+				span_y += 1
+
+		var span_x: int = 0
+		if full_x:
+			while _slab_yz_free_in(source_cells, cell, span_x + 1, span_y, span_z, used):
+				span_x += 1
+
+		for x in span_x + 1:
+			for y in span_y + 1:
+				for z in span_z + 1:
+					used[cell + Vector3i(x, y, z)] = true
+
+		var box_pos: Vector3 = (
+			cell_center_local(cell)
+			+ base_center
+			+ Vector3(span_x, span_y, span_z) * 0.5 * block_size
+		)
+		var box_size := Vector3(
+			base_size.x + float(span_x) * block_size.x,
+			base_size.y + float(span_y) * block_size.y,
+			base_size.z + float(span_z) * block_size.z
+		)
+		out_boxes.append(AABB(box_pos, box_size))
+
+		if out_boxes.size() > max_shapes:
+			break
+
+
+func _strip_z_free_in(
+	source_cells: Dictionary,
 	start: Vector3i,
-	span_x: int,
+	offset_x: int,
 	offset_y: int,
-	offset_z: int,
+	span_z: int,
 	used: Dictionary
 ) -> bool:
-	for z in offset_z + 1:
-		for x in span_x + 1:
-			var cell := start + Vector3i(x, offset_y, z)
-			if not cells.has(cell) or used.has(cell):
+	for z in span_z + 1:
+		var cell := start + Vector3i(offset_x, offset_y, z)
+		if not source_cells.has(cell) or used.has(cell):
+			return false
+	return true
+
+
+func _slab_yz_free_in(
+	source_cells: Dictionary,
+	start: Vector3i,
+	offset_x: int,
+	span_y: int,
+	span_z: int,
+	used: Dictionary
+) -> bool:
+	for y in span_y + 1:
+		for z in span_z + 1:
+			var cell := start + Vector3i(offset_x, y, z)
+			if not source_cells.has(cell) or used.has(cell):
 				return false
 	return true

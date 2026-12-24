@@ -1757,6 +1757,7 @@ func _rebuild_chunk_mesh(chunk: FluidChunk) -> void:
 			chunk.edge_mesh_instance = MeshInstance3D.new()
 			chunk.edge_mesh_instance.name = "FluidEdge_%d_%d_%d" % [chunk.key.x, chunk.key.y, chunk.key.z]
 			chunk.edge_mesh_instance.material_override = _edge_material
+			chunk.edge_mesh_instance.sorting_offset = RenderOrder.WATER_FOAM_SORTING_OFFSET
 			chunk.edge_mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			add_child(chunk.edge_mesh_instance)
 		chunk.edge_mesh_instance.mesh = e_mesh
@@ -2045,6 +2046,8 @@ func _collect_water_bodies() -> Array:
 	for group_name: String in ["player", "npc", "sublevels", "buoyant"]:
 		for n in tree.get_nodes_in_group(group_name):
 			if is_instance_valid(n):
+				if n is SubLevel and (n as SubLevel).freeze:
+					continue
 				var id: int = (n as Node).get_instance_id()
 				if not seen.has(id):
 					seen[id] = true
@@ -2053,6 +2056,8 @@ func _collect_water_bodies() -> Array:
 	if scene != null:
 		for child in scene.get_children():
 			if child is RigidBody3D:
+				if child is SubLevel and (child as SubLevel).freeze:
+					continue
 				var id: int = child.get_instance_id()
 				if not seen.has(id):
 					seen[id] = true
@@ -2445,7 +2450,7 @@ func _make_material() -> ShaderMaterial:
 	var shader := load(SHADER_PATH) as Shader
 	var mat := ShaderMaterial.new()
 	mat.shader = shader
-	mat.render_priority = 0
+	mat.render_priority = RenderOrder.WORLD_TRANSPARENT
 	return mat
 
 
@@ -2456,7 +2461,7 @@ func _make_edge_material() -> ShaderMaterial:
 		return null
 	var mat := ShaderMaterial.new()
 	mat.shader = shader
-	mat.render_priority = 1
+	mat.render_priority = RenderOrder.WORLD_TRANSPARENT
 	mat.set_shader_parameter("foam_texture", tex)
 	mat.set_shader_parameter("texture_width", EDGE_FOAM_TEXTURE_WIDTH)
 	mat.set_shader_parameter("scroll_speed", 3.0)
@@ -2485,7 +2490,7 @@ func _init_underwater_overlay() -> void:
 	if c_shader != null:
 		_caustics_material = ShaderMaterial.new()
 		_caustics_material.shader = c_shader
-		_caustics_material.render_priority = -1
+		_caustics_material.render_priority = RenderOrder.UNDERWATER_CAUSTICS
 		var q := QuadMesh.new()
 		q.size = Vector2(2.0, 2.0)
 		q.flip_faces = true
@@ -2500,6 +2505,8 @@ func _init_underwater_overlay() -> void:
 
 
 func _hide_underwater_fx() -> void:
+	if _material != null:
+		_material.set_shader_parameter("camera_underwater", false)
 	if _underwater_rect != null:
 		_underwater_rect.visible = false
 	if _underwater_material != null:
@@ -2531,6 +2538,8 @@ func _update_underwater_overlay() -> void:
 	var aspect := vp_size.x / maxf(vp_size.y, 1.0)
 	var cam_basis := cam.global_transform.basis
 	_underwater_rect.visible = true
+	if _material != null:
+		_material.set_shader_parameter("camera_underwater", cam_pos.y < surface_y)
 	_underwater_material.set_shader_parameter("water_active", true)
 	_underwater_material.set_shader_parameter("water_surface_y", surface_y)
 	if _caustics_quad != null and is_instance_valid(_caustics_quad) and _caustics_material != null:
@@ -2552,7 +2561,6 @@ func _create_splash_pool() -> void:
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-	mat.render_priority = 2
 	mat.alpha_scissor_threshold = 0.25
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	mat.vertex_color_use_as_albedo = true
@@ -2826,7 +2834,7 @@ func _create_splash_3d_pool() -> void:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var mat := ShaderMaterial.new()
 		mat.shader = shader
-		mat.render_priority = 2
+		mat.render_priority = RenderOrder.WORLD_TRANSPARENT
 		mi.material_override = mat
 		mi.visible = false
 		add_child(mi)
@@ -2905,7 +2913,7 @@ func _create_mist_pool() -> void:
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.render_priority = 2
+	mat.render_priority = RenderOrder.WORLD_TRANSPARENT
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	mat.vertex_color_use_as_albedo = true
 	if mist_tex != null:

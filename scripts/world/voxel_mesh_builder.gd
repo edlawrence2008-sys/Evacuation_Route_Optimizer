@@ -71,6 +71,8 @@ static func build_store_mesh(
 					"cells": [],
 				}
 			ctm_groups[ctm_key]["cells"].append(cell)
+			if ctm_material is BaseMaterial3D and (ctm_material as BaseMaterial3D).transparency == BaseMaterial3D.TRANSPARENCY_DISABLED:
+				full_opaque_cells[cell] = item
 			continue
 
 		var source: Mesh = null
@@ -83,14 +85,16 @@ static func build_store_mesh(
 
 		var orientation: int = VoxelSectionStore.unpack_orientation(packed)
 		var color_index: int = VoxelSectionStore.unpack_color_index(packed)
-		if orientation == 0 and is_greedy_cube_item(
+		var is_greedy: bool = is_greedy_cube_item(
 			mesh_library,
 			item,
 			source,
 			block_size,
 			full_cube_cache
-		):
+		)
+		if is_greedy:
 			full_opaque_cells[cell] = item
+		if orientation == 0 and is_greedy:
 			if not greedy_groups.has(item):
 				greedy_groups[item] = {
 					"item": item,
@@ -146,6 +150,7 @@ static func build_store_mesh(
 		var builder := SurfaceTool.new()
 		builder.begin(Mesh.PRIMITIVE_TRIANGLES)
 
+		var mesh_xform: Transform3D = mesh_library.get_item_mesh_transform(item)
 		for cell: Vector3i in group["cells"]:
 			var orientation: int = store.get_cell_orientation(cell)
 			builder.append_from(
@@ -154,15 +159,16 @@ static func build_store_mesh(
 				Transform3D(
 					_basis_for(orientation, orientation_provider),
 					Vector3(cell) * block_size
-				)
+				) * mesh_xform
 			)
 
 		builder.commit(result)
 		var material: Material = source.surface_get_material(surface)
 		var group_color: int = int(group.get("color", -1))
-		if group_color >= 0 and material is StandardMaterial3D:
-			var tinted := (material as StandardMaterial3D).duplicate() as StandardMaterial3D
-			tinted.albedo_color = COLOR_PALETTE.color_at(group_color)
+		var no_tint: bool = material != null and bool(material.get_meta("no_cell_tint", false))
+		if group_color >= 0 and not no_tint and material is BaseMaterial3D:
+			var tinted := (material as BaseMaterial3D).duplicate() as BaseMaterial3D
+			tinted.albedo_color = tinted.albedo_color * COLOR_PALETTE.color_at(group_color)
 			material = tinted
 		result.surface_set_material(
 			result.get_surface_count() - 1,
@@ -250,8 +256,11 @@ static func is_full_block_item(
 		"slab" in lower
 		or "stair" in lower
 		or "panel" in lower
+		or "overlay" in lower
 		or "_bar_" in lower
 		or lower.begins_with("bar_")
+		or lower.begins_with("water")
+		or lower.begins_with("navmarker")
 	)
 
 
@@ -272,6 +281,7 @@ static func _append_cbm_cells(
 		var packed: int = store.get_value(cell)
 		var item: int = VoxelSectionStore.unpack_item(packed)
 		var orientation: int = VoxelSectionStore.unpack_orientation(packed)
+		var color_index: int = VoxelSectionStore.unpack_color_index(packed)
 		var spec: Dictionary = grid.get_cbm_spec(item)
 		var parts_map: Variant = spec.get("parts", {})
 		if spec.is_empty() or not (parts_map is Dictionary):
@@ -352,12 +362,19 @@ static func _append_cbm_cells(
 				continue
 			for s_idx in pmesh.get_surface_count():
 				var mat: Material = pmesh.surface_get_material(s_idx)
-				var mat_key := str(mat.get_instance_id()) if mat != null else "null"
+				var no_tint: bool = mat != null and bool(mat.get_meta("no_cell_tint", false))
+				var eff_color: int = -1 if no_tint else color_index
+				var mat_key := "%s:%d" % [str(mat.get_instance_id()) if mat != null else "null", eff_color]
 				if not surface_builders.has(mat_key):
 					var st := SurfaceTool.new()
 					st.begin(Mesh.PRIMITIVE_TRIANGLES)
 					surface_builders[mat_key] = st
-					surface_mats[mat_key] = mat
+					var out_mat: Material = mat
+					if eff_color >= 0 and mat is BaseMaterial3D:
+						var tinted := (mat as BaseMaterial3D).duplicate() as BaseMaterial3D
+						tinted.albedo_color = tinted.albedo_color * COLOR_PALETTE.color_at(eff_color)
+						out_mat = tinted
+					surface_mats[mat_key] = out_mat
 				var builder: SurfaceTool = surface_builders[mat_key]
 				builder.append_from(pmesh, s_idx, Transform3D(pbasis, cell_pos))
 
@@ -554,22 +571,25 @@ static func _append_greedy_cube_groups(
 					)
 					for ci: int in winding:
 						var corner: Vector3 = corners[ci]
+						# Shift by +0.5*block_size into [0, 1] chunk-grid space so UVs
+						# align identically with ChunkMesher._face_uv_static().
+						var uv_pos: Vector3 = corner + block_size * 0.5
 						var uv: Vector2
 						match axis:
 							0:
 								uv = Vector2(
-									-face_sign * corner.z / block_size.z,
-									-corner.y / block_size.y
+									-face_sign * uv_pos.z / block_size.z,
+									-uv_pos.y / block_size.y
 								)
 							1:
 								uv = Vector2(
-									corner.x / block_size.x,
-									face_sign * corner.z / block_size.z
+									uv_pos.x / block_size.x,
+									face_sign * uv_pos.z / block_size.z
 								)
 							_:
 								uv = Vector2(
-									face_sign * corner.x / block_size.x,
-									-corner.y / block_size.y
+									face_sign * uv_pos.x / block_size.x,
+									-uv_pos.y / block_size.y
 								)
 						builder.set_normal(normal)
 						if has_color:

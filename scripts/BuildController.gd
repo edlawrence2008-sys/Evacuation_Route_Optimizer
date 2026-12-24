@@ -60,6 +60,7 @@ var _stability_signals_connected: bool = false
 ## local cell; parented to the body so it follows the body's interpolation.
 var _sublevel_area_preview: MultiMeshInstance3D = null
 var _sublevel_area_multimesh: MultiMesh = null
+var _sublevel_fallback_box: BoxMesh = null
 ## G-key grab. Deliberately "just a grab": a spring pull with a 2D line beam,
 ## no axis lock, no freeze, no emitter. Works on any RigidBody3D, including
 ## sub-levels. Separate from the Useables physics gun below.
@@ -638,6 +639,7 @@ func _init_ghost_block() -> void:
 	ghost_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	ghost_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	ghost_material.albedo_color = PLACE_PREVIEW_COLOR
+	ghost_material.render_priority = RenderOrder.BUILD_GHOST
 	ghost_area.material_override = ghost_material
 
 	ghost_cube_mesh = BoxMesh.new()
@@ -650,6 +652,7 @@ func _init_ghost_block() -> void:
 	_face_material.vertex_color_use_as_albedo = true
 	_face_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_face_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_face_material.render_priority = RenderOrder.FACE_INDICATOR
 
 	_face_indicator = MeshInstance3D.new()
 	_face_indicator.name = "FaceIndicator"
@@ -1091,7 +1094,16 @@ func _update_face_indicator() -> void:
 			return
 
 	var hit := _get_build_hit()
-	if hit.is_empty() or not _is_grid_collider(hit.collider):
+	if hit.is_empty():
+		_hide_face_indicator()
+		return
+
+	var sublevel := _sublevel_from_collider(hit.get("collider"))
+	if sublevel != null:
+		_update_sublevel_face_indicator(sublevel, hit)
+		return
+
+	if not _is_grid_collider(hit.collider):
 		_hide_face_indicator()
 		return
 
@@ -3454,6 +3466,7 @@ func _ensure_grab_line() -> void:
 	material.vertex_color_use_as_albedo = true
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	material.no_depth_test = true
+	material.render_priority = RenderOrder.XRAY_WIRE
 	material.albedo_color = Color.WHITE
 	_grab_line.material_override = material
 
@@ -3549,7 +3562,10 @@ func begin_gun_hold(
 	_stop_grab()
 
 	if body.freeze:
-		body.freeze = false
+		if body is SubLevel:
+			(body as SubLevel).set_static_frozen(false)
+		else:
+			body.freeze = false
 
 	_gun_previous_gravity = body.gravity_scale
 	_gun_previous_lock_x = body.axis_lock_angular_x
@@ -3758,12 +3774,15 @@ func toggle_gun_freeze() -> void:
 	if body == null or not is_instance_valid(body):
 		return
 
-	body.freeze = not body.freeze
-	if body.freeze:
-		body.linear_velocity = Vector3.ZERO
-		body.angular_velocity = Vector3.ZERO
+	if body is SubLevel:
+		(body as SubLevel).set_static_frozen(not body.freeze)
 	else:
-		body.sleeping = false
+		body.freeze = not body.freeze
+		if body.freeze:
+			body.linear_velocity = Vector3.ZERO
+			body.angular_velocity = Vector3.ZERO
+		else:
+			body.sleeping = false
 
 
 func _start_gun_rotate() -> void:
@@ -3866,7 +3885,10 @@ func rotate_gun_held(step_degrees: float) -> bool:
 		return false
 
 	if _gun_body.freeze:
-		_gun_body.freeze = false
+		if _gun_body is SubLevel:
+			(_gun_body as SubLevel).set_static_frozen(false)
+		else:
+			_gun_body.freeze = false
 
 	var axis: Vector3 = -_camera.global_transform.basis.z
 	var pivot: Vector3 = _gun_body.to_global(_gun_local_point)
@@ -3928,6 +3950,7 @@ func _ensure_gun_beam() -> void:
 	material.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	material.no_depth_test = false
+	material.render_priority = RenderOrder.WORLD_TRANSPARENT
 	material.vertex_color_use_as_albedo = true
 	material.albedo_color = Color.WHITE
 	_gun_beam.material_override = material
@@ -4260,6 +4283,10 @@ func _finish_sublevel_area() -> void:
 	var sublevel := _area_sublevel
 	var destroying := _area_destroying
 	var face := _area_face
+	var resolved_item := _area_resolved_item
+	var resolved_orientation := _area_resolved_orientation
+	var source_color := _area_source_color
+	var area_palette_id := _area_palette_id
 	var cells: Array[Vector3i] = []
 	cells.append_array(_area_cells)
 
@@ -4294,7 +4321,16 @@ func _finish_sublevel_area() -> void:
 	):
 		return
 
-	_apply_sublevel_cells(sublevel, cells, destroying, face)
+	_apply_sublevel_cells(
+		sublevel,
+		cells,
+		destroying,
+		face,
+		resolved_item,
+		resolved_orientation,
+		source_color,
+		area_palette_id
+	)
 
 	if _hand != null:
 		_hand.call("play_impact")
@@ -4385,10 +4421,24 @@ func _apply_sublevel_cells(
 	sublevel: SubLevel,
 	cells: Array[Vector3i],
 	removing: bool,
-	face: Vector3i
+	face: Vector3i,
+	forced_item: int = -1,
+	forced_orientation: int = -1,
+	forced_color: int = -2,
+	palette_override: String = ""
 ) -> int:
 	var tool := BuildTool.CLEAR if removing else build_tool
-	return _mutate_sublevel(sublevel, cells, tool, removing, face)
+	return _mutate_sublevel(
+		sublevel,
+		cells,
+		tool,
+		removing,
+		face,
+		forced_item,
+		forced_orientation,
+		forced_color,
+		palette_override
+	)
 
 
 ## Shared mutation for sub-level drags and brushes. Edits are applied to a copy
@@ -4399,7 +4449,11 @@ func _mutate_sublevel(
 	cells: Array[Vector3i],
 	tool: int,
 	_removing: bool,
-	face: Vector3i
+	face: Vector3i,
+	forced_item: int = -1,
+	forced_orientation: int = -1,
+	forced_color: int = -2,
+	palette_override: String = ""
 ) -> int:
 	if (
 		sublevel == null
@@ -4411,7 +4465,7 @@ func _mutate_sublevel(
 	var data: Dictionary = sublevel.cells.duplicate(true)
 	var changed := 0
 	var palette_entries: Array[Dictionary] = []
-	var palette_id := _active_palette_id()
+	var palette_id := palette_override if not palette_override.is_empty() else _active_palette_id()
 	if not palette_id.is_empty() and hud_manager != null:
 		palette_entries = hud_manager.get_palette_block_entries(palette_id)
 
@@ -4426,7 +4480,13 @@ func _mutate_sublevel(
 			for cell: Vector3i in cells:
 				if not data.has(cell):
 					continue
-				var placement := _sublevel_placement(cell, palette_entries)
+				var placement := _sublevel_placement(
+					cell,
+					palette_entries,
+					forced_item,
+					forced_orientation,
+					forced_color
+				)
 				if placement.is_empty():
 					continue
 				data[cell] = placement
@@ -4439,7 +4499,13 @@ func _mutate_sublevel(
 				var above := cell + direction
 				if data.has(above):
 					continue
-				var placement := _sublevel_placement(cell, palette_entries)
+				var placement := _sublevel_placement(
+					cell,
+					palette_entries,
+					forced_item,
+					forced_orientation,
+					forced_color
+				)
 				if placement.is_empty():
 					continue
 				data[above] = placement
@@ -4452,7 +4518,13 @@ func _mutate_sublevel(
 					continue
 				if data.has(cell):
 					continue
-				var placement := _sublevel_placement(cell, palette_entries)
+				var placement := _sublevel_placement(
+					cell,
+					palette_entries,
+					forced_item,
+					forced_orientation,
+					forced_color
+				)
 				if placement.is_empty():
 					continue
 				data[cell] = placement
@@ -4472,8 +4544,17 @@ func _mutate_sublevel(
 
 func _sublevel_placement(
 	cell: Vector3i,
-	palette_entries: Array[Dictionary]
+	palette_entries: Array[Dictionary],
+	forced_item: int = -1,
+	forced_orientation: int = -1,
+	forced_color: int = -2
 ) -> Dictionary:
+	if palette_entries.is_empty() and forced_item >= 0:
+		return {
+			"item": forced_item,
+			"orientation": forced_orientation if forced_orientation >= 0 else 0,
+			"color": forced_color if forced_color != -2 else _current_build_color(),
+		}
 	var item := -1
 	var color_index := -1
 	if not palette_entries.is_empty():
@@ -4482,7 +4563,7 @@ func _sublevel_placement(
 		color_index = int(chosen.get("color_index", -1))
 	else:
 		item = _current_build_item()
-		color_index = _current_build_color()
+		color_index = forced_color if forced_color != -2 else _current_build_color()
 	if item < 0:
 		return {}
 	var resolved := _resolve_placement(item, [cell])
@@ -4598,6 +4679,75 @@ func _place_placeable_on_sublevel(
 		_hand.call("play_place_swing")
 
 
+func _update_sublevel_face_indicator(sublevel: SubLevel, hit: Dictionary) -> void:
+	if _face_indicator == null or sublevel == null or not is_instance_valid(sublevel):
+		_hide_face_indicator()
+		return
+
+	var host := VOXEL_CELL_HOST.new(sublevel)
+	var cell := host.hit_cell(hit.position, hit.normal)
+	if not host.has_cell(cell):
+		_hide_face_indicator()
+		return
+
+	var local_face: Vector3i = host.local_face_normal(hit.normal)
+	var local_axis := Vector3(local_face)
+	var local_u: Vector3
+	if absf(local_axis.y) > 0.5:
+		local_u = Vector3.RIGHT
+	else:
+		local_u = Vector3.UP.cross(local_axis).normalized()
+	var local_v: Vector3 = local_axis.cross(local_u).normalized()
+
+	var size: Vector3 = sublevel.block_size
+	var half_u: float = absf(size.dot(local_u)) * 0.5
+	var half_v: float = absf(size.dot(local_v)) * 0.5
+	var local_center: Vector3 = sublevel.cell_center_local(cell)
+	var local_face_center: Vector3 = local_center + local_axis * (
+		absf(size.dot(local_axis)) * 0.5 + 0.004
+	)
+	var local_hit: Vector3 = sublevel.to_local(hit.position)
+	var offset: Vector3 = local_hit - local_face_center
+	var u: float = clampf(offset.dot(local_u) / maxf(half_u, 0.0001), -1.0, 1.0)
+	var v: float = clampf(offset.dot(local_v) / maxf(half_v, 0.0001), -1.0, 1.0)
+	var zone: int = _face_zone_for_uv(u, v)
+
+	_last_face_info = {
+		"axis": local_axis,
+		"cell": cell,
+		"tangent_u": local_u,
+		"tangent_v": local_v,
+		"u": u,
+		"v": v,
+		"zone": zone,
+	}
+
+	var key := "sl:%d:%d:%d:%d|%d|%d" % [
+		sublevel.get_instance_id(),
+		cell.x,
+		cell.y,
+		cell.z,
+		int(local_axis.x + local_axis.y * 2.0 + local_axis.z * 3.0),
+		zone,
+	]
+	if key != _face_key or _face_indicator.mesh == null:
+		_face_key = key
+		_build_face_mesh(zone)
+
+	var body_xform: Transform3D = sublevel.get_global_transform_interpolated()
+	var world_face_center: Vector3 = body_xform * local_face_center
+	var world_basis: Basis = body_xform.basis
+	_face_indicator.transform = Transform3D(
+		Basis(
+			world_basis * (local_u * half_u),
+			world_basis * (local_v * half_v),
+			world_basis * local_axis
+		),
+		world_face_center
+	)
+	_face_indicator.visible = true
+
+
 func _ensure_sublevel_area_preview(
 	sublevel: SubLevel
 ) -> MultiMeshInstance3D:
@@ -4605,11 +4755,14 @@ func _ensure_sublevel_area_preview(
 		if _sublevel_area_preview.get_parent() != sublevel:
 			_sublevel_area_preview.reparent(sublevel, false)
 			_sublevel_area_preview.transform = Transform3D.IDENTITY
+			_sublevel_area_preview.reset_physics_interpolation()
 		return _sublevel_area_preview
 
 	_sublevel_area_preview = MultiMeshInstance3D.new()
 	_sublevel_area_preview.name = "SubLevelAreaPreview"
-	_sublevel_area_preview.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	# Inherit the parent RigidBody3D's physics interpolation so the ghost stays
+	# locked to SubLevel._visual while the body moves or settles.
+	_sublevel_area_preview.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_INHERIT
 	_sublevel_area_preview.cast_shadow = (
 		GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	)
@@ -4626,11 +4779,13 @@ func _ensure_sublevel_area_preview(
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	material.albedo_color = PLACE_PREVIEW_COLOR
+	material.render_priority = RenderOrder.BUILD_GHOST
 	_sublevel_area_preview.material_override = material
 
 	# Parented to the body: local cell transforms stay valid while it moves.
 	sublevel.add_child(_sublevel_area_preview)
 	_sublevel_area_preview.transform = Transform3D.IDENTITY
+	_sublevel_area_preview.reset_physics_interpolation()
 	_sublevel_area_preview.visible = false
 	return _sublevel_area_preview
 
@@ -4657,7 +4812,7 @@ func _show_sublevel_ghost(sublevel: SubLevel, hit: Dictionary) -> void:
 			_show_sublevel_area_preview(sublevel, volume, clearing)
 			return
 
-	var target := hit_cell if clearing else hit_cell + face
+	var target := hit_cell if clearing else _placement_anchor(hit_cell, face)
 	_show_sublevel_area_preview(sublevel, [target], clearing)
 
 
@@ -4680,23 +4835,66 @@ func _show_sublevel_area_preview(
 	if _sublevel_area_multimesh == null:
 		return
 
-	_sublevel_area_multimesh.instance_count = cells.size()
-	for index in cells.size():
+	var item: int = -1
+	var orientation: int = 0
+	if not destroying:
+		if _area_source_item != -1 and _area_resolved_item != -1:
+			item = _area_resolved_item
+			orientation = _area_resolved_orientation
+		elif _area_palette_id.is_empty():
+			var selected: int = _current_build_item()
+			if selected != -1:
+				var resolved: Dictionary = _resolve_placement(selected, cells)
+				item = int(resolved["item"])
+				orientation = int(resolved["orientation"])
+
+	var mesh: Mesh = null
+	var mesh_transform := Transform3D.IDENTITY
+	var lib: MeshLibrary = sublevel.mesh_library
+	if not destroying and lib != null and item != -1:
+		var item_mesh: Mesh = lib.get_item_mesh(item)
+		if item_mesh != null:
+			mesh = item_mesh
+			mesh_transform = lib.get_item_mesh_transform(item)
+	if mesh == null:
+		if _sublevel_fallback_box == null:
+			_sublevel_fallback_box = BoxMesh.new()
+		var target_size: Vector3 = sublevel.block_size * 0.98
+		if not _sublevel_fallback_box.size.is_equal_approx(target_size):
+			_sublevel_fallback_box.size = target_size
+		mesh = _sublevel_fallback_box
+
+	var placement_basis := Basis.IDENTITY
+	if orientation != 0:
+		if sublevel.orientation_provider.is_valid():
+			var val: Variant = sublevel.orientation_provider.call(orientation)
+			if val is Basis:
+				placement_basis = val as Basis
+		elif grid_map != null:
+			placement_basis = grid_map.get_orientation_basis(orientation)
+
+	var mesh_basis: Basis = placement_basis * mesh_transform.basis
+	var mesh_origin: Vector3 = placement_basis * mesh_transform.origin
+
+	if _sublevel_area_multimesh.mesh != mesh:
+		_sublevel_area_multimesh.mesh = mesh
+	var needed: int = cells.size()
+	if _sublevel_area_multimesh.instance_count < needed:
+		_sublevel_area_multimesh.instance_count = maxi(needed, max_build_area_volume)
+	_sublevel_area_multimesh.visible_instance_count = needed
+
+	for index in needed:
 		_sublevel_area_multimesh.set_instance_transform(
 			index,
 			Transform3D(
-				Basis.IDENTITY,
-				sublevel.cell_center_local(cells[index])
+				mesh_basis,
+				sublevel.cell_center_local(cells[index]) + mesh_origin
 			)
 		)
 
 	var material := preview.material_override as StandardMaterial3D
 	if material != null:
-		material.albedo_color = (
-			DESTROY_PREVIEW_COLOR
-			if destroying
-			else PLACE_PREVIEW_COLOR
-		)
+		material.albedo_color = _preview_color(destroying, false)
 	preview.visible = true
 
 

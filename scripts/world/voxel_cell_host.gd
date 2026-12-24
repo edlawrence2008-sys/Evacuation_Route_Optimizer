@@ -340,11 +340,10 @@ static func is_world_point_in_sublevel(
 	tree: SceneTree,
 	world_pos: Vector3
 ) -> bool:
-	if SubLevel.live_count <= 0 or tree == null:
+	if SubLevel.live_count <= 0:
 		return false
-	for node in tree.get_nodes_in_group("sublevels"):
-		var sub := node as SubLevel
-		if sub == null or not is_instance_valid(sub):
+	for sub: SubLevel in SubLevel._live_instances:
+		if not is_instance_valid(sub) or sub.cells.is_empty():
 			continue
 		if sub.world_aabb().has_point(world_pos):
 			if sub.has_block(sub.local_cell_at_world(world_pos)):

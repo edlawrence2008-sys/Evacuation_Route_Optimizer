@@ -1300,6 +1300,8 @@ func _is_grounded() -> bool:
 func _sublevel_blocks_step(from: Vector3, to: Vector3) -> bool:
 	if _sublevel_query == null or SubLevel.live_count <= 0:
 		return false
+	if not SubLevel.any_aabb_contains_point(to, 1.5):
+		return false
 
 	var world := get_world_3d()
 	if world == null:

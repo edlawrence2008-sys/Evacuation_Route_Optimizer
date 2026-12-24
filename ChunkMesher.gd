@@ -112,6 +112,7 @@ var baked_ao_enabled: bool = true
 var _grid: NavGridMap
 var _root: Node3D
 var _chunk_nodes: Dictionary = {}
+var _transparent_chunk_nodes: Dictionary = {}
 var _dirty: Dictionary = {}
 var _item_info: Dictionary = {}
 var _item_opaque_cube_flags: PackedByteArray = PackedByteArray()
@@ -339,6 +340,7 @@ func stop() -> void:
 	_occluder_pool.clear()
 	_lod_region_pool.clear()
 	_chunk_nodes.clear()
+	_transparent_chunk_nodes.clear()
 	_collision_nodes.clear()
 	_pending_colliders.clear()
 	_occluder_nodes.clear()
@@ -3835,6 +3837,16 @@ func _commit_job_result(job: ChunkBuildJob, immediate_collision: bool = true) ->
 		)
 
 
+static func _is_blended_transparent_material(material: Material) -> bool:
+	if material is BaseMaterial3D:
+		var t := (material as BaseMaterial3D).transparency
+		return (
+			t == BaseMaterial3D.TRANSPARENCY_ALPHA
+			or t == BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
+		)
+	return false
+
+
 func _commit_chunk(
 	chunk: Vector2i,
 	surfaces: Dictionary,
@@ -3843,8 +3855,9 @@ func _commit_chunk(
 	occluder_surface: MeshSurface = null
 ) -> void:
 	# Reuse the chunk's ArrayMesh instead of allocating a new mesh resource on
-	# every rebuild. The node and its RID survive, and only the surface buffers
-	# are replaced.
+	# every rebuild. Blended transparent surfaces (CTM/non-CTM glass) go into a
+	# separate tight-AABB MeshInstance3D so they sort against water/fire by the
+	# glass blocks' own bounds instead of the entire 16x16xH opaque chunk.
 	var node: MeshInstance3D = _chunk_nodes.get(chunk)
 
 	if node == null or not is_instance_valid(node):
@@ -3858,42 +3871,39 @@ func _commit_chunk(
 	else:
 		mesh.clear_surfaces()
 
+	var trans_surfaces: Array[MeshSurface] = []
 	for key: Variant in surfaces:
 		var surface: MeshSurface = surfaces[key]
-
 		if surface.vertices.is_empty():
 			continue
+		if _is_blended_transparent_material(surface.material):
+			trans_surfaces.append(surface)
+			continue
+		_add_surface_to_array_mesh(mesh, surface)
 
-		var arrays: Array = []
-		arrays.resize(Mesh.ARRAY_MAX)
-		arrays[Mesh.ARRAY_VERTEX] = surface.vertices
-		arrays[Mesh.ARRAY_NORMAL] = surface.normals
-		arrays[Mesh.ARRAY_TEX_UV] = surface.uvs
-		if not surface.uv2s.is_empty():
-			arrays[Mesh.ARRAY_TEX_UV2] = surface.uv2s
-		arrays[Mesh.ARRAY_INDEX] = surface.indices
-		if (
-			surface.normals.size() == surface.vertices.size()
-			and not surface.normals.is_empty()
-			and _material_needs_tangents(surface.material)
-		):
-			arrays[Mesh.ARRAY_TANGENT] = _build_tangents_for_normals(surface.normals)
+	var trans_mesh: ArrayMesh = null
+	if not trans_surfaces.is_empty():
+		var trans_node: MeshInstance3D = _transparent_chunk_nodes.get(chunk)
+		if trans_node == null or not is_instance_valid(trans_node):
+			trans_node = _acquire_chunk_mesh_node(chunk)
+			trans_node.name = "ChunkTrans_%d_%d" % [chunk.x, chunk.y]
+			_transparent_chunk_nodes[chunk] = trans_node
+		trans_mesh = trans_node.mesh as ArrayMesh
+		if trans_mesh == null:
+			trans_mesh = ArrayMesh.new()
+			trans_node.mesh = trans_mesh
+		else:
+			trans_mesh.clear_surfaces()
+		for t_surf: MeshSurface in trans_surfaces:
+			_add_surface_to_array_mesh(trans_mesh, t_surf)
+	else:
+		_remove_transparent_chunk_node(chunk)
 
-		if not surface.colors.is_empty():
-			arrays[Mesh.ARRAY_COLOR] = surface.colors
-
-		mesh.add_surface_from_arrays(
-			Mesh.PRIMITIVE_TRIANGLES,
-			arrays
-		)
-		mesh.surface_set_material(
-			mesh.get_surface_count() - 1,
-			surface.material
-		)
-
-	if mesh.get_surface_count() == 0:
+	if mesh.get_surface_count() == 0 and (trans_mesh == null or trans_mesh.get_surface_count() == 0):
 		_remove_chunk_node(chunk)
 		return
+
+	node.visible = mesh.get_surface_count() > 0
 
 	if build_occluders and _chunk_lod.get(chunk, 0) == 0:
 		_commit_occluder(chunk, occluder_surface)
@@ -3901,7 +3911,19 @@ func _commit_chunk(
 		_remove_occluder(chunk)
 
 	if _chunk_lod.get(chunk, 0) == 0 and build_collision and _within_collider_radius(chunk):
-		var col_source: ArrayMesh = collision_mesh if collision_mesh != null else mesh
+		var col_source: ArrayMesh = collision_mesh
+		if col_source == null:
+			if trans_mesh == null or trans_mesh.get_surface_count() == 0:
+				col_source = mesh
+			elif mesh.get_surface_count() == 0:
+				col_source = trans_mesh
+			else:
+				# Merge opaque + transparent surfaces for full trimesh collision.
+				col_source = ArrayMesh.new()
+				for s in mesh.get_surface_count():
+					col_source.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, mesh.surface_get_arrays(s))
+				for s in trans_mesh.get_surface_count():
+					col_source.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, trans_mesh.surface_get_arrays(s))
 		if immediate_collision:
 			_pending_colliders.erase(chunk)
 			_commit_collision(chunk, col_source)
@@ -3914,6 +3936,427 @@ func _commit_chunk(
 			_pending_colliders[chunk] = col_source
 	else:
 		_remove_collision(chunk)
+
+
+func _add_surface_to_array_mesh(mesh: ArrayMesh, surface: MeshSurface) -> void:
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = surface.vertices
+	arrays[Mesh.ARRAY_NORMAL] = surface.normals
+	arrays[Mesh.ARRAY_TEX_UV] = surface.uvs
+	if not surface.uv2s.is_empty():
+		arrays[Mesh.ARRAY_TEX_UV2] = surface.uv2s
+	arrays[Mesh.ARRAY_INDEX] = surface.indices
+	if (
+		surface.normals.size() == surface.vertices.size()
+		and not surface.normals.is_empty()
+		and _material_needs_tangents(surface.material)
+	):
+		arrays[Mesh.ARRAY_TANGENT] = _build_tangents_for_normals(surface.normals)
+	if not surface.colors.is_empty():
+		arrays[Mesh.ARRAY_COLOR] = surface.colors
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.surface_set_material(mesh.get_surface_count() - 1, surface.material)
+
+
+func _remove_transparent_chunk_node(chunk: Vector2i) -> void:
+	var tnode: MeshInstance3D = _transparent_chunk_nodes.get(chunk)
+	if tnode != null and is_instance_valid(tnode):
+		_release_chunk_mesh_node(tnode)
+	_transparent_chunk_nodes.erase(chunk)
+
+
+## Meshes an arbitrary bounded VoxelSectionStore (such as a SubLevel) using
+## ChunkMesher's exact item catalog, greedy/AO/CTM/CBM/colorbase/Texture2DArray
+## pipeline. Vertices are emitted in chunk-grid space [0, cell_size] so UVs and
+## native meshing are bit-for-bit identical to real chunks, then shifted by
+## `vertex_offset` (e.g. `-block_size * 0.5` for centered SubLevel cells).
+func build_store_mesh(
+	store: VoxelSectionStore,
+	vertex_offset: Vector3 = Vector3.ZERO,
+	use_baked_ao: bool = true
+) -> ArrayMesh:
+	if store == null or _grid == null or _grid.mesh_library == null or store.cell_count() == 0:
+		return null
+
+	if _item_info.is_empty():
+		_build_item_info()
+
+	var all_cells: Array[Vector3i] = store.get_all_cells()
+	if all_cells.is_empty():
+		return null
+
+	var min_c: Vector3i = all_cells[0]
+	var max_c: Vector3i = all_cells[0]
+	for cell: Vector3i in all_cells:
+		min_c = min_c.min(cell)
+		max_c = max_c.max(cell)
+
+	var dims: Vector3i = max_c - min_c + Vector3i.ONE
+	var snap_origin: Vector3i = min_c - Vector3i.ONE
+	var snap_dims: Vector3i = dims + Vector3i(2, 2, 2)
+	var total: int = snap_dims.x * snap_dims.y * snap_dims.z
+	if total <= 0 or total > 262144:
+		return null
+
+	var job := ChunkBuildJob.new()
+	job.chunk = Vector2i.ZERO
+	job.generation = 0
+	job.suppress_ao = not use_baked_ao
+	job.baked_ao = baked_ao_enabled and use_baked_ao
+	job.debug_colors = debug_colors
+	job.build_collision = false
+	job.build_occluders = false
+	job.cell_size = _grid.cell_size
+	job.center_offset = _grid.map_to_local(Vector3i.ZERO) - _cell_min_corner(Vector3i.ZERO)
+	job.item_info = _item_info
+	job.item_opaque_cube_flags = _item_opaque_cube_flags
+	job.item_cube_flags = _item_cube_flags
+	job.item_opaque_flags = _item_opaque_flags
+	job.item_array_layers = _item_array_layers
+	job.item_array_albedos = _item_array_albedos
+	job.item_array_roughness = _item_array_roughness
+	job.array_material = _chunk_array_material if use_texture_array_batching else null
+	job.native_mesher = _lod_native_mesher if use_native_lod0_mesher else null
+	job.palette_colors = PackedColorArray(ColorPaletteDBScript.colors())
+	job.needs_unpack = false
+	job.origin = min_c
+	job.dims = dims
+	job.cells = all_cells
+	job.snap_origin = snap_origin
+	job.snap_dims = snap_dims
+	job.snap_slice = snap_dims.x * snap_dims.z
+	job.snap_items.resize(total)
+	job.snap_items.fill(-1)
+	job.snap_opaque.resize(total)
+	job.snap_opaque.fill(0)
+	job.snap_orientations.resize(total)
+	job.snap_orientations.fill(0)
+	job.snap_colors.resize(total)
+	job.snap_colors.fill(0)
+
+	if job.debug_colors:
+		job.debug_material = _get_debug_material()
+
+	var opaque_flags: PackedByteArray = job.item_opaque_cube_flags
+	var opaque_count: int = opaque_flags.size()
+	var snap_ox: int = snap_origin.x
+	var snap_oy: int = snap_origin.y
+	var snap_oz: int = snap_origin.z
+	var snap_dx: int = snap_dims.x
+	var snap_slice: int = job.snap_slice
+	var distinct_packed: Dictionary = {}
+
+	for cell: Vector3i in all_cells:
+		var packed: int = store.get_value(cell)
+		if packed < 0:
+			continue
+		var item: int = VoxelSectionStoreScript.unpack_item(packed)
+		var orient: int = VoxelSectionStoreScript.unpack_orientation(packed)
+		var color_code: int = VoxelSectionStoreScript.unpack_color_code(packed)
+		if color_code > 0:
+			job.has_colored_cells = true
+		var sidx: int = (
+			(cell.x - snap_ox)
+			+ (cell.z - snap_oz) * snap_dx
+			+ (cell.y - snap_oy) * snap_slice
+		)
+		job.snap_items[sidx] = item
+		if item >= 0 and item < opaque_count and opaque_flags[item] != 0:
+			job.snap_opaque[sidx] = 1
+		job.snap_orientations[sidx] = orient
+		job.snap_colors[sidx] = color_code
+		distinct_packed[(item << 8) | (orient & 0xFF)] = true
+
+	for key_val: Variant in distinct_packed:
+		var item_check: int = int(key_val) >> 8
+		if item_check >= 0 and not _item_info.has(item_check):
+			_build_item_info()
+			job.item_info = _item_info
+			job.item_opaque_cube_flags = _item_opaque_cube_flags
+			job.item_cube_flags = _item_cube_flags
+			job.item_opaque_flags = _item_opaque_flags
+			job.item_array_layers = _item_array_layers
+			job.item_array_albedos = _item_array_albedos
+			job.item_array_roughness = _item_array_roughness
+			break
+
+	for key_val: Variant in distinct_packed:
+		var k: int = int(key_val)
+		_cache_job_item(job, k >> 8, k & 0xFF, true)
+
+	_execute_job(job)
+
+	var mesh := ArrayMesh.new()
+	var apply_offset: bool = not vertex_offset.is_zero_approx()
+	for key: Variant in job.surfaces:
+		var surface: MeshSurface = job.surfaces[key]
+		if surface.vertices.is_empty():
+			continue
+
+		var verts: PackedVector3Array = surface.vertices
+		if apply_offset:
+			var shifted := PackedVector3Array()
+			shifted.resize(verts.size())
+			for vi in verts.size():
+				shifted[vi] = verts[vi] + vertex_offset
+			verts = shifted
+
+		var arrays: Array = []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = verts
+		arrays[Mesh.ARRAY_NORMAL] = surface.normals
+		arrays[Mesh.ARRAY_TEX_UV] = surface.uvs
+		if not surface.uv2s.is_empty():
+			arrays[Mesh.ARRAY_TEX_UV2] = surface.uv2s
+		arrays[Mesh.ARRAY_INDEX] = surface.indices
+		if (
+			surface.normals.size() == verts.size()
+			and not surface.normals.is_empty()
+			and _material_needs_tangents(surface.material)
+		):
+			arrays[Mesh.ARRAY_TANGENT] = _build_tangents_for_normals(surface.normals)
+		if not surface.colors.is_empty():
+			arrays[Mesh.ARRAY_COLOR] = surface.colors
+
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		mesh.surface_set_material(mesh.get_surface_count() - 1, surface.material)
+
+	return mesh if mesh.get_surface_count() > 0 else null
+
+
+## Meshes a single 16x16x16 section (`section_key = Vector3i(cx, sy, cz)`) of a
+## VoxelSectionStore while sampling a 1-cell halo from neighboring sections so
+## face culling, CTM borders, CBM connections, and baked AO are seamless across
+## section boundaries. Always uses a fixed 18x18x18 snapshot (5,832 cells),
+## removing any building-size cap and enabling fast incremental section edits.
+func build_store_section_mesh(
+	store: VoxelSectionStore,
+	section_key: Vector3i,
+	vertex_offset: Vector3 = Vector3.ZERO,
+	use_baked_ao: bool = true
+) -> ArrayMesh:
+	if store == null or _grid == null or _grid.mesh_library == null:
+		return null
+
+	var col := Vector2i(section_key.x, section_key.z)
+	if not store.has_column(col):
+		return null
+
+	var raw_cells: Array = []
+	var raw_values: Array = []
+	store.get_section_cells_and_values(col, section_key.y, raw_cells, raw_values)
+	if raw_cells.is_empty():
+		return null
+
+	if _item_info.is_empty():
+		_build_item_info()
+
+	var all_cells: Array[Vector3i] = []
+	all_cells.assign(raw_cells)
+
+	var min_c := Vector3i(section_key.x * 16, section_key.y * 16, section_key.z * 16)
+	var dims := Vector3i(16, 16, 16)
+	var snap_origin: Vector3i = min_c - Vector3i.ONE
+	var snap_dims := Vector3i(18, 18, 18)
+	var total: int = 18 * 18 * 18
+
+	var job := ChunkBuildJob.new()
+	job.chunk = col
+	job.generation = 0
+	job.suppress_ao = not use_baked_ao
+	job.baked_ao = baked_ao_enabled and use_baked_ao
+	job.debug_colors = debug_colors
+	job.build_collision = false
+	job.build_occluders = false
+	job.cell_size = _grid.cell_size
+	job.center_offset = _grid.map_to_local(Vector3i.ZERO) - _cell_min_corner(Vector3i.ZERO)
+	job.item_info = _item_info
+	job.item_opaque_cube_flags = _item_opaque_cube_flags
+	job.item_cube_flags = _item_cube_flags
+	job.item_opaque_flags = _item_opaque_flags
+	job.item_array_layers = _item_array_layers
+	job.item_array_albedos = _item_array_albedos
+	job.item_array_roughness = _item_array_roughness
+	job.array_material = _chunk_array_material if use_texture_array_batching else null
+	job.native_mesher = _lod_native_mesher if use_native_lod0_mesher else null
+	job.palette_colors = PackedColorArray(ColorPaletteDBScript.colors())
+	job.needs_unpack = false
+	job.origin = min_c
+	job.dims = dims
+	job.cells = all_cells
+	job.snap_origin = snap_origin
+	job.snap_dims = snap_dims
+	job.snap_slice = 18 * 18
+	job.snap_items.resize(total)
+	job.snap_items.fill(-1)
+	job.snap_opaque.resize(total)
+	job.snap_opaque.fill(0)
+	job.snap_orientations.resize(total)
+	job.snap_orientations.fill(0)
+	job.snap_colors.resize(total)
+	job.snap_colors.fill(0)
+
+	if job.debug_colors:
+		job.debug_material = _get_debug_material()
+
+	var opaque_flags: PackedByteArray = job.item_opaque_cube_flags
+	var opaque_count: int = opaque_flags.size()
+	var snap_ox: int = snap_origin.x
+	var snap_oy: int = snap_origin.y
+	var snap_oz: int = snap_origin.z
+	var snap_dx: int = 18
+	var snap_slice: int = 324
+	var distinct_packed: Dictionary = {}
+
+	for i in raw_cells.size():
+		var packed: int = int(raw_values[i])
+		if packed < 0:
+			continue
+		var cell: Vector3i = raw_cells[i]
+		var item: int = VoxelSectionStoreScript.unpack_item(packed)
+		var orient: int = VoxelSectionStoreScript.unpack_orientation(packed)
+		var color_code: int = VoxelSectionStoreScript.unpack_color_code(packed)
+		if color_code > 0:
+			job.has_colored_cells = true
+		var sidx: int = (
+			(cell.x - snap_ox)
+			+ (cell.z - snap_oz) * snap_dx
+			+ (cell.y - snap_oy) * snap_slice
+		)
+		job.snap_items[sidx] = item
+		if item >= 0 and item < opaque_count and opaque_flags[item] != 0:
+			job.snap_opaque[sidx] = 1
+		job.snap_orientations[sidx] = orient
+		job.snap_colors[sidx] = color_code
+		distinct_packed[(item << 8) | (orient & 0xFF)] = true
+
+	# Populate 1-cell border halo from existing neighboring sections only.
+	for dx in range(-1, 2):
+		var ncx: int = section_key.x + dx
+		var x_start: int = min_c.x - 1 if dx == -1 else (min_c.x + 16 if dx == 1 else min_c.x)
+		var x_end: int = x_start + (1 if dx != 0 else 16)
+		for dz in range(-1, 2):
+			var ncz: int = section_key.z + dz
+			var ncol := Vector2i(ncx, ncz)
+			if not store.has_column(ncol):
+				continue
+			var z_start: int = min_c.z - 1 if dz == -1 else (min_c.z + 16 if dz == 1 else min_c.z)
+			var z_end: int = z_start + (1 if dz != 0 else 16)
+			for dy in range(-1, 2):
+				if dx == 0 and dy == 0 and dz == 0:
+					continue
+				var nsy: int = section_key.y + dy
+				var y_start: int = min_c.y - 1 if dy == -1 else (min_c.y + 16 if dy == 1 else min_c.y)
+				var y_end: int = y_start + (1 if dy != 0 else 16)
+				for wy in range(y_start, y_end):
+					var y_off: int = (wy - snap_oy) * snap_slice
+					for wz in range(z_start, z_end):
+						var z_off: int = (wz - snap_oz) * snap_dx + y_off
+						for wx in range(x_start, x_end):
+							var packed: int = store.get_value(Vector3i(wx, wy, wz))
+							if packed < 0:
+								continue
+							var item: int = VoxelSectionStoreScript.unpack_item(packed)
+							var orient: int = VoxelSectionStoreScript.unpack_orientation(packed)
+							var color_code: int = VoxelSectionStoreScript.unpack_color_code(packed)
+							var sidx: int = (wx - snap_ox) + z_off
+							job.snap_items[sidx] = item
+							if item >= 0 and item < opaque_count and opaque_flags[item] != 0:
+								job.snap_opaque[sidx] = 1
+							job.snap_orientations[sidx] = orient
+							job.snap_colors[sidx] = color_code
+
+	for key_val: Variant in distinct_packed:
+		var item_check: int = int(key_val) >> 8
+		if item_check >= 0 and not _item_info.has(item_check):
+			_build_item_info()
+			job.item_info = _item_info
+			job.item_opaque_cube_flags = _item_opaque_cube_flags
+			job.item_cube_flags = _item_cube_flags
+			job.item_opaque_flags = _item_opaque_flags
+			job.item_array_layers = _item_array_layers
+			job.item_array_albedos = _item_array_albedos
+			job.item_array_roughness = _item_array_roughness
+			break
+
+	for key_val: Variant in distinct_packed:
+		var k: int = int(key_val)
+		_cache_job_item(job, k >> 8, k & 0xFF, true)
+
+	_execute_job(job)
+
+	var mesh := ArrayMesh.new()
+	var apply_offset: bool = not vertex_offset.is_zero_approx()
+	for key: Variant in job.surfaces:
+		var surface: MeshSurface = job.surfaces[key]
+		if surface.vertices.is_empty():
+			continue
+
+		var verts: PackedVector3Array = surface.vertices
+		if apply_offset:
+			var shifted := PackedVector3Array()
+			shifted.resize(verts.size())
+			for vi in verts.size():
+				shifted[vi] = verts[vi] + vertex_offset
+			verts = shifted
+
+		var arrays: Array = []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = verts
+		arrays[Mesh.ARRAY_NORMAL] = surface.normals
+		arrays[Mesh.ARRAY_TEX_UV] = surface.uvs
+		if not surface.uv2s.is_empty():
+			arrays[Mesh.ARRAY_TEX_UV2] = surface.uv2s
+		arrays[Mesh.ARRAY_INDEX] = surface.indices
+		if (
+			surface.normals.size() == verts.size()
+			and not surface.normals.is_empty()
+			and _material_needs_tangents(surface.material)
+		):
+			arrays[Mesh.ARRAY_TANGENT] = _build_tangents_for_normals(surface.normals)
+		if not surface.colors.is_empty():
+			arrays[Mesh.ARRAY_COLOR] = surface.colors
+
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		mesh.surface_set_material(mesh.get_surface_count() - 1, surface.material)
+
+	return mesh if mesh.get_surface_count() > 0 else null
+
+
+## Returns geometry-based collision classification for an item in cell-centered
+## local coordinates (centered at Vector3.ZERO), matching ChunkMesher's catalog.
+func get_item_collision_aabb(item: int, orientation: int = 0) -> Dictionary:
+	if _grid == null or _grid.mesh_library == null or item < 0:
+		return {"is_full_cube": false, "bounds": AABB()}
+	if _item_info.is_empty():
+		_build_item_info()
+	if not _item_info.has(item):
+		_build_item_info()
+
+	var info: Dictionary = _item_info.get(item, {})
+	if bool(info.get("cube", false)):
+		return {
+			"is_full_cube": true,
+			"bounds": AABB(-_grid.cell_size * 0.5, _grid.cell_size),
+		}
+
+	var lib: MeshLibrary = _grid.mesh_library
+	var item_mesh: Mesh = lib.get_item_mesh(item)
+	if item_mesh == null:
+		return {
+			"is_full_cube": false,
+			"bounds": AABB(-_grid.cell_size * 0.5, _grid.cell_size),
+		}
+
+	var mesh_xform: Transform3D = info.get("mesh_transform", lib.get_item_mesh_transform(item))
+	var raw_bounds: AABB = mesh_xform * item_mesh.get_aabb()
+	var basis: Basis = _grid.get_orientation_basis(orientation)
+	var oriented_bounds: AABB = Transform3D(basis, Vector3.ZERO) * raw_bounds
+	return {
+		"is_full_cube": false,
+		"bounds": oriented_bounds,
+	}
 
 
 # ---------------------------------------------------------------------------
@@ -5043,6 +5486,7 @@ func _remove_chunk_node(chunk: Vector2i) -> void:
 		_release_chunk_mesh_node(node)
 
 	_chunk_nodes.erase(chunk)
+	_remove_transparent_chunk_node(chunk)
 
 
 func _acquire_chunk_mesh_node(chunk: Vector2i) -> MeshInstance3D:

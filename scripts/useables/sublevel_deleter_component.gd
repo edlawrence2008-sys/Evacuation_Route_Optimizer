@@ -138,6 +138,7 @@ func _show_target_box(actor: Node, sl: SubLevel) -> void:
 		mat.albedo_color = Color(1.0, 0.22, 0.22, 0.95)
 		mat.no_depth_test = true
 		mat.disable_fog = true
+		mat.render_priority = RenderOrder.XRAY_WIRE
 		_wire_mi.material_override = mat
 		_preview_root.add_child(_wire_mi)
 

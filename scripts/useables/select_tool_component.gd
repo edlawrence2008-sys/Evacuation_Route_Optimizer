@@ -400,6 +400,7 @@ func _ensure_preview_nodes(actor: Node) -> bool:
 	src_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	src_mat.albedo_color = Color(0.35, 0.78, 1.0, 0.85)
 	src_mat.no_depth_test = true
+	src_mat.render_priority = RenderOrder.XRAY_WIRE
 	_src_wire_mi.material_override = src_mat
 	_preview_root.add_child(_src_wire_mi)
 
@@ -410,6 +411,7 @@ func _ensure_preview_nodes(actor: Node) -> bool:
 	dst_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	dst_mat.albedo_color = Color(0.30, 1.0, 0.58, 0.95)
 	dst_mat.no_depth_test = true
+	dst_mat.render_priority = RenderOrder.XRAY_WIRE
 	_dst_wire_mi.material_override = dst_mat
 	_preview_root.add_child(_dst_wire_mi)
 
@@ -418,6 +420,7 @@ func _ensure_preview_nodes(actor: Node) -> bool:
 	var gmat := StandardMaterial3D.new()
 	gmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	gmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	gmat.render_priority = RenderOrder.BUILD_GHOST
 	gmat.albedo_color = Color(0.30, 0.95, 0.65, 0.35)
 	_ghost_mm.material_override = gmat
 	_preview_root.add_child(_ghost_mm)

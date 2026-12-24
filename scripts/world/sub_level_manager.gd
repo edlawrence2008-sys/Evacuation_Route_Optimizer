@@ -17,6 +17,8 @@ const DOCK_SETTLE: float = 1.5
 ## A newly spawned/loaded body gets one ground-backed stability check after it
 ## has been at rest this long.
 const STABILITY_SETTLE: float = 0.6
+const NAV_EDIT_DEBOUNCE: float = 0.15
+const RESTORE_BUDGET_USEC: int = 4000
 
 var grid: NavGridMap = null
 var host: Node3D = null
@@ -116,6 +118,7 @@ func _apply_grid_rules(node: SubLevel) -> void:
 		node.fire_enabled = bool(grid.sublevel_fire_enabled)
 		if not node.fire_enabled and node.is_burning():
 			node.extinguish_all()
+	node.sync_physics_state()
 
 
 ## Pushes the current grid rules onto live bodies after a settings change.
@@ -143,8 +146,9 @@ func serialize_all() -> Array:
 
 
 ## Replaces the live bodies with a serialized array. Returns how many were
-## restored; malformed entries are skipped.
-func restore_all(entries: Array) -> int:
+## restored; malformed entries are skipped. When `amortized` is true, section
+## meshes and colliders are built incrementally across frames in `_process()`.
+func restore_all(entries: Array, amortized: bool = false) -> int:
 	clear_all()
 
 	if grid == null or not is_instance_valid(grid) or host == null:
@@ -171,9 +175,21 @@ func restore_all(entries: Array) -> int:
 		).bind(node)
 		host.add_child(node)
 
-		if not node.restore_state(state):
+		if not node.restore_state(state, amortized):
 			node.queue_free()
 			continue
+
+		# Migrate any legacy world NavMarker cells and register native AStar3D nav.
+		if node.nav_baked:
+			if not node.nav_marker_cells.is_empty():
+				var legacy_remove: Array[Vector3i] = []
+				for cell: Vector3i in node.nav_marker_cells:
+					if grid.is_nav_marker_cell(cell):
+						legacy_remove.append(cell)
+				if not legacy_remove.is_empty():
+					grid.remove_blocks(legacy_remove)
+				node.nav_marker_cells.clear()
+			grid.register_sublevel_nav(node)
 
 		sublevels.append(node)
 
@@ -244,6 +260,18 @@ func _process(delta: float) -> void:
 	if grid == null or not is_instance_valid(grid):
 		return
 
+	# Drain amortized section builds within a small per-frame budget.
+	var build_start: int = Time.get_ticks_usec()
+	for node: Variant in sublevels:
+		if not is_instance_valid(node):
+			continue
+		var sl := node as SubLevel
+		if sl != null and sl.has_pending_section_builds():
+			var rem: int = RESTORE_BUDGET_USEC - (Time.get_ticks_usec() - build_start)
+			if rem <= 0:
+				break
+			sl.step_amortized_build(rem)
+
 	_check_accum += delta
 	if _check_accum < CHECK_INTERVAL:
 		return
@@ -256,29 +284,36 @@ func _process(delta: float) -> void:
 
 	_prune()
 
+	var now_sec: float = float(Time.get_ticks_msec()) / 1000.0
 	for node: Variant in sublevels.duplicate():
 		if not is_instance_valid(node):
 			continue
-		if node.topology_dirty and not node.nav_baked:
-			node.topology_dirty = false
-			split_disconnected(node)
+		var sl := node as SubLevel
+		if sl.nav_baked and sl.nav_dirty and (now_sec - sl.nav_dirty_at >= NAV_EDIT_DEBOUNCE):
+			sl.nav_dirty = false
+			grid.register_sublevel_nav(sl)
+		if sl.topology_dirty and not sl.nav_baked and not sl.freeze:
+			sl.topology_dirty = false
+			split_disconnected(sl)
 
 	for node: Variant in sublevels.duplicate():
 		if not is_instance_valid(node):
 			continue
-		if node.is_settled():
-			node.settled_for += step
+		var sl := node as SubLevel
+		if sl.freeze or sl.nav_baked:
+			continue
+		if sl.is_settled():
+			sl.settled_for += step
 			if (
-				node.stability_enabled
-				and not node.freeze
-				and not node.stability_checked
-				and node.settled_for >= STABILITY_SETTLE
+				sl.stability_enabled
+				and not sl.stability_checked
+				and sl.settled_for >= STABILITY_SETTLE
 			):
-				node.stability_checked = true
-				node.apply_stability_now()
+				sl.stability_checked = true
+				sl.apply_stability_now()
 		else:
-			node.settled_for = 0.0
-			node.stability_checked = false
+			sl.settled_for = 0.0
+			sl.stability_checked = false
 
 	# One connection decision per tick keeps the loop simple and spread out.
 	if _weld_one():
@@ -296,24 +331,22 @@ func _prune() -> void:
 
 
 func _weld_one() -> bool:
-	for index in sublevels.size():
-		var first: Variant = sublevels[index]
-		if (
-			not is_instance_valid(first)
-			or first.settled_for < WELD_SETTLE
-			or first.nav_baked
-		):
+	var eligible: Array[SubLevel] = []
+	for node: Variant in sublevels:
+		if not is_instance_valid(node):
 			continue
+		var sl := node as SubLevel
+		if sl.freeze or sl.nav_baked or sl.settled_for < WELD_SETTLE:
+			continue
+		eligible.append(sl)
 
-		for other_index in range(index + 1, sublevels.size()):
-			var second: Variant = sublevels[other_index]
-			if (
-				not is_instance_valid(second)
-				or second.settled_for < WELD_SETTLE
-				or second.nav_baked
-			):
-				continue
+	if eligible.size() < 2:
+		return false
 
+	for index in eligible.size():
+		var first: SubLevel = eligible[index]
+		for other_index in range(index + 1, eligible.size()):
+			var second: SubLevel = eligible[other_index]
 			if not first.world_aabb().intersects(second.world_aabb()):
 				continue
 
@@ -339,8 +372,9 @@ func _dock_one() -> bool:
 	for node: Variant in sublevels.duplicate():
 		if (
 			not is_instance_valid(node)
-			or node.settled_for < DOCK_SETTLE
+			or node.freeze
 			or node.nav_baked
+			or node.settled_for < DOCK_SETTLE
 		):
 			continue
 		if dock_now(node):
@@ -502,12 +536,14 @@ func duplicate_snapshot(
 	).bind(copy)
 	host.add_child(copy)
 	copy.global_transform = world_transform
+	copy.gravity_scale = node.gravity_scale if node.freeze else 1.0
+	copy.freeze = node.freeze
+	copy.sync_physics_state()
 	copy.set_cells(cells.duplicate(true), false)
 	copy.linear_velocity = Vector3.ZERO
 	copy.angular_velocity = Vector3.ZERO
-	copy.freeze = node.freeze
-	copy.gravity_scale = node.gravity_scale if node.freeze else 1.0
-	copy.sleeping = false
+	if not copy.freeze:
+		copy.sleeping = false
 
 	for child in node.get_children():
 		if not child is Node3D or not child.is_in_group("placeables"):
@@ -521,10 +557,10 @@ func duplicate_snapshot(
 	return copy
 
 
-## Nav Bodifier: freeze the body in place and register invisible nav-marker
-## world cells along its walkable top surfaces. The body keeps its diagonal
-## visual/collision; the markers make the existing grid A*, routes and optimizer
-## treat the surface as walkable.
+## Nav Bodifier: freeze the body in place as a static trimesh diagonal building
+## and register its walkable local cells directly into `NavGridMap.astar` with
+## automatic portal edges and wall occlusion. Edits auto-refresh navigation
+## without needing to unbake first.
 func bake_nav(node: SubLevel) -> int:
 	if grid == null or not is_instance_valid(grid):
 		return 0
@@ -532,63 +568,41 @@ func bake_nav(node: SubLevel) -> int:
 		return 0
 
 	unbake_nav(node)
-	var placement: Dictionary = node.nav_bake_placement(grid)
-	if placement.is_empty():
-		return 0
-
-	var groups: Dictionary = {}
-	for target_value: Variant in placement:
-		var target: Vector3i = target_value
-		var entry: Dictionary = placement[target]
-		var item: int = int(entry.get("item", -1))
-		if item < 0:
-			continue
-		var key := "%d:%d" % [item, 0]
-		if not groups.has(key):
-			groups[key] = {"item": item, "cells": []}
-		groups[key]["cells"].append(target)
-
-	var placed := 0
-	for key: Variant in groups:
-		var group: Dictionary = groups[key]
-		var cells: Array[Vector3i] = []
-		cells.assign(group["cells"])
-		placed += grid.place_blocks(cells, int(group["item"]), 0)
-
-	if placed == 0:
+	node.set_static_frozen(true)
+	node.gravity_scale = 0.0
+	var placed: int = grid.register_sublevel_nav(node)
+	if placed <= 0:
+		node.set_static_frozen(false)
+		node.gravity_scale = 1.0
 		return 0
 
 	node.nav_marker_cells.clear()
-	for target_value: Variant in placement:
-		node.nav_marker_cells.append(target_value as Vector3i)
 	node.nav_baked = true
+	node.nav_dirty = false
 	node.set_meta("nav_baked", true)
-	node.freeze = true
-	node.linear_velocity = Vector3.ZERO
-	node.angular_velocity = Vector3.ZERO
-	node.gravity_scale = 0.0
-	node.sleeping = false
 	return placed
 
 
 func unbake_nav(node: SubLevel) -> int:
 	if node == null or not is_instance_valid(node) or grid == null:
 		return 0
-	var remove: Array[Vector3i] = []
-	for cell: Vector3i in node.nav_marker_cells:
-		if grid.is_nav_marker_cell(cell):
-			remove.append(cell)
-	var removed := 0
-	if not remove.is_empty():
-		removed = grid.remove_blocks(remove)
+	var removed: int = grid.unregister_sublevel_nav(node)
+	# Also clean up any legacy NavMarker world cells from older saves.
+	if not node.nav_marker_cells.is_empty():
+		var remove: Array[Vector3i] = []
+		for cell: Vector3i in node.nav_marker_cells:
+			if grid.is_nav_marker_cell(cell):
+				remove.append(cell)
+		if not remove.is_empty():
+			removed += grid.remove_blocks(remove)
 	node.nav_marker_cells.clear()
 	node.nav_baked = false
+	node.nav_dirty = false
 	if node.has_meta("nav_baked"):
 		node.remove_meta("nav_baked")
 	if node.freeze:
-		node.freeze = false
+		node.set_static_frozen(false)
 	node.gravity_scale = 1.0
-	node.sleeping = false
 	return removed
 
 

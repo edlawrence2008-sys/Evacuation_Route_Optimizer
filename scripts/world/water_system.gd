@@ -1434,9 +1434,9 @@ func _make_foam_material() -> ShaderMaterial:
 		"texture_width",
 		float(texture.get_width()) if texture != null else FOAM_TEXTURE_WIDTH
 	)
-	# Draw after the water so the unshaded foam is never tinted by the water's
-	# transparent pass when their depth ordering ties.
-	material.render_priority = 1
+	# Share WORLD_TRANSPARENT so water/foam sort against glass by distance;
+	# coplanar foam strips use sorting_offset on their MeshInstance3D.
+	material.render_priority = RenderOrder.WORLD_TRANSPARENT
 	return material
 
 
@@ -1447,7 +1447,6 @@ func _make_foam_corner_material() -> StandardMaterial3D:
 	material.alpha_scissor_threshold = 0.5
 	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	material.render_priority = 1
 
 	var path := "res://textures/particles/sea_foam_corner.png"
 	var texture: Texture2D = null
@@ -2265,11 +2264,12 @@ func _create_renderer() -> void:
 	_ripple_material.albedo_color = Color(1.0, 1.0, 1.0, 1.0)
 	_ripple_material.vertex_color_use_as_albedo = true
 	_ripple_material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_ripple_material.render_priority = 2
+	_ripple_material.render_priority = RenderOrder.WORLD_TRANSPARENT
 
 	_ripple_instance = MeshInstance3D.new()
 	_ripple_instance.name = "WaterRipples"
 	_ripple_instance.material_override = _ripple_material
+	_ripple_instance.sorting_offset = RenderOrder.WATER_RIPPLE_SORTING_OFFSET
 	_ripple_instance.cast_shadow = (
 		GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	)
@@ -2278,6 +2278,7 @@ func _create_renderer() -> void:
 	_splash_ripple_instance = MeshInstance3D.new()
 	_splash_ripple_instance.name = "SplashRipples"
 	_splash_ripple_instance.material_override = _ripple_material
+	_splash_ripple_instance.sorting_offset = RenderOrder.WATER_RIPPLE_SORTING_OFFSET
 	_splash_ripple_instance.cast_shadow = (
 		GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	)
@@ -2443,6 +2444,8 @@ func _set_chunk_foam_mesh(
 				chosen_material = _foam_corner_material
 
 			instance.material_override = chosen_material
+			if key == "foam":
+				instance.sorting_offset = RenderOrder.WATER_FOAM_SORTING_OFFSET
 			instance.cast_shadow = (
 				GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			)
@@ -2584,37 +2587,37 @@ func _add_horizontal_faces(
 			0:
 				_add_quad(
 					st,
-					Vector3(min_x, exposed_bottom, min_z),
 					Vector3(min_x, exposed_bottom, max_z),
-					Vector3(min_x, top, max_z),
+					Vector3(min_x, exposed_bottom, min_z),
 					Vector3(min_x, top, min_z),
+					Vector3(min_x, top, max_z),
 					Vector3.LEFT
 				)
 			1:
 				_add_quad(
 					st,
 					Vector3(max_x, exposed_bottom, min_z),
-					Vector3(max_x, top, min_z),
-					Vector3(max_x, top, max_z),
 					Vector3(max_x, exposed_bottom, max_z),
+					Vector3(max_x, top, max_z),
+					Vector3(max_x, top, min_z),
 					Vector3.RIGHT
 				)
 			4:
 				_add_quad(
 					st,
 					Vector3(min_x, exposed_bottom, min_z),
-					Vector3(min_x, top, min_z),
-					Vector3(max_x, top, min_z),
 					Vector3(max_x, exposed_bottom, min_z),
+					Vector3(max_x, top, min_z),
+					Vector3(min_x, top, min_z),
 					Vector3.FORWARD
 				)
 			5:
 				_add_quad(
 					st,
-					Vector3(min_x, exposed_bottom, max_z),
 					Vector3(max_x, exposed_bottom, max_z),
-					Vector3(max_x, top, max_z),
+					Vector3(min_x, exposed_bottom, max_z),
 					Vector3(min_x, top, max_z),
+					Vector3(max_x, top, max_z),
 					Vector3.BACK
 				)
 

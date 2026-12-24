@@ -62,7 +62,11 @@ var consume_callback: Callable = Callable()
 var _accum: float = 0.0
 var _visual: MultiMeshInstance3D = null
 var _multimesh: MultiMesh = null
+## Per-chunk MultiMeshInstance3D buckets for world fire (`visual_parent == null`)
+## so each chunk's flames have a tight AABB and sort accurately against glass/water.
+var _chunk_visuals: Dictionary = {}
 var _material: ShaderMaterial = null
+var _quad_mesh: QuadMesh = null
 var _light: OmniLight3D = null
 var _base_light_energy: float = 1.5
 
@@ -491,46 +495,111 @@ func _refresh_visual() -> void:
 	if burning_cells.is_empty() or not _host_valid():
 		if is_instance_valid(_visual):
 			_visual.visible = false
+		for key: Variant in _chunk_visuals:
+			var entry: Dictionary = _chunk_visuals[key]
+			var node: MultiMeshInstance3D = entry.get("node") as MultiMeshInstance3D
+			if is_instance_valid(node):
+				node.visible = false
 		if is_instance_valid(_light):
 			_light.visible = false
 		set_process(false)
 		return
 
-	_ensure_fire_visual()
-	var max_instances := max_burning_cells * 4
-	var instance_idx := 0
+	var attached_local := visual_parent != null and is_instance_valid(visual_parent)
+	_ensure_fire_material_and_light()
+
 	var centroid := Vector3.ZERO
 	var count := 0
-	var minimum := Vector3.INF
-	var maximum := -Vector3.INF
+	var total_instances := 0
 
-	for cell_value: Variant in burning_cells:
-		var cell: Vector3i = cell_value
-		var pos := _cell_visual_pos(cell)
-		minimum = minimum.min(pos)
-		maximum = maximum.max(pos)
-		centroid += pos
-		count += 1
-		var phase := fposmod(
-			float(cell.x * 37 + cell.y * 61 + cell.z * 19) * 0.017,
-			1.0
-		)
-		instance_idx = _append_flame_instances(cell, pos, phase, instance_idx, max_instances)
-		if instance_idx >= max_instances:
-			break
+	if attached_local:
+		_ensure_fire_visual()
+		var max_instances := max_burning_cells * 4
+		var instance_idx := 0
+		var minimum := Vector3.INF
+		var maximum := -Vector3.INF
+		for cell_value: Variant in burning_cells:
+			var cell: Vector3i = cell_value
+			var pos := _cell_visual_pos(cell)
+			minimum = minimum.min(pos)
+			maximum = maximum.max(pos)
+			centroid += pos
+			count += 1
+			var phase := fposmod(
+				float(cell.x * 37 + cell.y * 61 + cell.z * 19) * 0.017,
+				1.0
+			)
+			instance_idx = _append_flame_instances_into(
+				_multimesh, cell, pos, phase, instance_idx, max_instances
+			)
+			if instance_idx >= max_instances:
+				break
+		_multimesh.visible_instance_count = instance_idx
+		_visual.visible = instance_idx > 0
+		if _visual.visible:
+			_visual.custom_aabb = AABB(
+				minimum - Vector3(2.0, 1.0, 2.0),
+				(maximum - minimum) + Vector3(4.0, 4.0, 4.0)
+			)
+		total_instances = instance_idx
+	else:
+		# Bucket world flames by 16x16 chunk so each bucket has a tight AABB
+		# for accurate distance sorting against CTM glass and water.
+		var buckets: Dictionary = {}
+		for cell_value: Variant in burning_cells:
+			var cell: Vector3i = cell_value
+			var ck := Vector2i(floori(float(cell.x) / 16.0), floori(float(cell.z) / 16.0))
+			if not buckets.has(ck):
+				buckets[ck] = []
+			(buckets[ck] as Array).append(cell)
 
-	_multimesh.visible_instance_count = instance_idx
-	_visual.visible = instance_idx > 0
-	if _visual.visible:
-		_visual.custom_aabb = AABB(
-			minimum - Vector3(2.0, 1.0, 2.0),
-			(maximum - minimum) + Vector3(4.0, 4.0, 4.0)
-		)
+		for ck_var: Variant in _chunk_visuals.keys():
+			if not buckets.has(ck_var):
+				var stale: Dictionary = _chunk_visuals[ck_var]
+				var snode: MultiMeshInstance3D = stale.get("node") as MultiMeshInstance3D
+				if is_instance_valid(snode):
+					snode.visible = false
+
+		for ck_var: Variant in buckets:
+			var ck: Vector2i = ck_var
+			var bcells: Array = buckets[ck]
+			var entry: Dictionary = _ensure_chunk_fire_visual(ck, bcells.size() * 4)
+			var bnode: MultiMeshInstance3D = entry["node"] as MultiMeshInstance3D
+			var bmm: MultiMesh = entry["mm"] as MultiMesh
+			var cap: int = bmm.instance_count
+			var bidx := 0
+			var bmin := Vector3.INF
+			var bmax := -Vector3.INF
+			for cell_value: Variant in bcells:
+				var cell: Vector3i = cell_value
+				var pos := _cell_visual_pos(cell)
+				bmin = bmin.min(pos)
+				bmax = bmax.max(pos)
+				centroid += pos
+				count += 1
+				var phase := fposmod(
+					float(cell.x * 37 + cell.y * 61 + cell.z * 19) * 0.017,
+					1.0
+				)
+				bidx = _append_flame_instances_into(bmm, cell, pos, phase, bidx, cap)
+				if bidx >= cap:
+					break
+			bmm.visible_instance_count = bidx
+			bnode.visible = bidx > 0
+			if bnode.visible:
+				if _visual == null or not is_instance_valid(_visual):
+					_visual = bnode
+				bnode.custom_aabb = AABB(
+					bmin - Vector3(1.5, 0.75, 1.5),
+					(bmax - bmin) + Vector3(3.0, 3.0, 3.0)
+				)
+			total_instances += bidx
+
 	if is_instance_valid(_light):
-		_light.visible = instance_idx > 0
+		_light.visible = total_instances > 0
 		if _light.visible and count > 0:
 			var center_avg := centroid / float(count)
-			if visual_parent != null and is_instance_valid(visual_parent):
+			if attached_local:
 				_light.position = center_avg + Vector3.UP * (host.cell_size().y * 0.5 + 0.4)
 			else:
 				_light.global_position = center_avg + Vector3.UP * 0.85
@@ -543,7 +612,8 @@ func _refresh_visual() -> void:
 
 ## Places an upright flame on the top face when exposed upward, or on exposed
 ## side faces when covered. Returns the updated MultiMesh instance index.
-func _append_flame_instances(
+func _append_flame_instances_into(
+	target_mm: MultiMesh,
 	cell: Vector3i,
 	center: Vector3,
 	phase: float,
@@ -555,11 +625,11 @@ func _append_flame_instances(
 	var size: Vector3 = host.cell_size()
 	if not host.has_cell(cell + Vector3i(0, 1, 0)):
 		var top_pos := center + Vector3.UP * (size.y * 0.48)
-		_multimesh.set_instance_transform(
+		target_mm.set_instance_transform(
 			start_idx,
 			Transform3D(Basis.IDENTITY, top_pos)
 		)
-		_multimesh.set_instance_custom_data(start_idx, Color(phase, 0.0, 0.0, 0.0))
+		target_mm.set_instance_custom_data(start_idx, Color(phase, 0.0, 0.0, 0.0))
 		return start_idx + 1
 
 	var idx := start_idx
@@ -574,8 +644,8 @@ func _append_flame_instances(
 			+ Vector3(dir) * (size * 0.52)
 			- Vector3.UP * (size.y * 0.35)
 		)
-		_multimesh.set_instance_transform(idx, Transform3D(side_basis, side_pos))
-		_multimesh.set_instance_custom_data(
+		target_mm.set_instance_transform(idx, Transform3D(side_basis, side_pos))
+		target_mm.set_instance_custom_data(
 			idx,
 			Color(fposmod(phase + float(idx) * 0.13, 1.0), 0.0, 0.0, 0.0)
 		)
@@ -583,7 +653,57 @@ func _append_flame_instances(
 	return idx
 
 
+func _ensure_fire_material_and_light() -> void:
+	if _quad_mesh == null:
+		_quad_mesh = QuadMesh.new()
+		_quad_mesh.size = Vector2(0.92, 1.05)
+		_quad_mesh.center_offset = Vector3(0.0, 0.48, 0.0)
+	if _material == null:
+		_material = ShaderMaterial.new()
+		_material.shader = FIRE_SHADER
+		_material.render_priority = RenderOrder.WORLD_TRANSPARENT
+		_material.set_shader_parameter("fire_texture", FIRE_TEXTURE)
+		_material.set_shader_parameter("frame_count", fire_frame_count())
+		_material.set_shader_parameter("frames_per_second", 14.0)
+	if _light == null or not is_instance_valid(_light):
+		_light = OmniLight3D.new()
+		_light.light_color = Color(1.0, 0.46, 0.12, 1.0)
+		_light.light_energy = _base_light_energy
+		_light.omni_range = 4.5
+		_light.shadow_enabled = false
+		_attach_visual(_light)
+
+
+func _ensure_chunk_fire_visual(ck: Vector2i, min_capacity: int) -> Dictionary:
+	var existing: Variant = _chunk_visuals.get(ck)
+	if existing is Dictionary:
+		var enode: MultiMeshInstance3D = (existing as Dictionary).get("node") as MultiMeshInstance3D
+		var emm: MultiMesh = (existing as Dictionary).get("mm") as MultiMesh
+		if is_instance_valid(enode) and emm != null:
+			if emm.instance_count < min_capacity:
+				emm.instance_count = maxi(min_capacity, 64)
+			return existing as Dictionary
+
+	var node := MultiMeshInstance3D.new()
+	node.name = "WorldFire_%d_%d" % [ck.x, ck.y]
+	node.top_level = true
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	mm.mesh = _quad_mesh
+	mm.instance_count = maxi(min_capacity, 64)
+	mm.visible_instance_count = 0
+	node.multimesh = mm
+	node.material_override = _material
+	_attach_visual(node)
+	var rec := {"node": node, "mm": mm}
+	_chunk_visuals[ck] = rec
+	return rec
+
+
 func _ensure_fire_visual() -> void:
+	_ensure_fire_material_and_light()
 	if _visual != null and is_instance_valid(_visual):
 		return
 
@@ -595,28 +715,12 @@ func _ensure_fire_visual() -> void:
 	_multimesh = MultiMesh.new()
 	_multimesh.transform_format = MultiMesh.TRANSFORM_3D
 	_multimesh.use_custom_data = true
-	var quad := QuadMesh.new()
-	quad.size = Vector2(0.92, 1.05)
-	quad.center_offset = Vector3(0.0, 0.48, 0.0)
-	_multimesh.mesh = quad
+	_multimesh.mesh = _quad_mesh
 	_multimesh.instance_count = max_burning_cells * 4
 	_multimesh.visible_instance_count = 0
 	_visual.multimesh = _multimesh
-	_material = ShaderMaterial.new()
-	_material.shader = FIRE_SHADER
-	_material.render_priority = 2
-	_material.set_shader_parameter("fire_texture", FIRE_TEXTURE)
-	_material.set_shader_parameter("frame_count", fire_frame_count())
-	_material.set_shader_parameter("frames_per_second", 14.0)
 	_visual.material_override = _material
 	_attach_visual(_visual)
-
-	_light = OmniLight3D.new()
-	_light.light_color = Color(1.0, 0.46, 0.12, 1.0)
-	_light.light_energy = _base_light_energy
-	_light.omni_range = 4.5
-	_light.shadow_enabled = false
-	_attach_visual(_light)
 
 
 func _attach_visual(node: Node) -> void:
@@ -632,7 +736,17 @@ func _attach_visual(node: Node) -> void:
 
 
 func _exit_tree() -> void:
-	if is_instance_valid(_visual):
+	var freed_visual := false
+	for key: Variant in _chunk_visuals:
+		var entry: Dictionary = _chunk_visuals[key]
+		var node: MultiMeshInstance3D = entry.get("node") as MultiMeshInstance3D
+		if is_instance_valid(node):
+			if node == _visual:
+				freed_visual = true
+			node.queue_free()
+	_chunk_visuals.clear()
+	if not freed_visual and is_instance_valid(_visual):
 		_visual.queue_free()
+	_visual = null
 	if is_instance_valid(_light):
 		_light.queue_free()

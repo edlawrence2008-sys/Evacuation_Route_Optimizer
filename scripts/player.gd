@@ -1123,7 +1123,7 @@ func _setup_wind_streaks_overlay() -> void:
 		return
 	var mat := ShaderMaterial.new()
 	mat.shader = shader
-	mat.render_priority = 2
+	mat.render_priority = RenderOrder.WORLD_TRANSPARENT
 
 	# Segmented 3D thin ribbon strip (28 segments along X for smooth loop curls)
 	var pm := PlaneMesh.new()
@@ -1159,7 +1159,7 @@ func _setup_wind_streaks_overlay() -> void:
 	mi.top_level = true
 	mi.multimesh = mm
 	mi.material_override = mat
-	mi.extra_cull_margin = 16384.0
+	mi.custom_aabb = AABB(Vector3(-32.0, -2.0, -32.0), Vector3(64.0, 16.0, 64.0))
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
 	_wind_ribbons = mi

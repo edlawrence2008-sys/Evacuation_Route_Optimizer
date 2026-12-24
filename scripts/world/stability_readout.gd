@@ -18,7 +18,7 @@ func _ready() -> void:
 	pixel_size = 0.0032
 	billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	no_depth_test = true
-	render_priority = 12
+	render_priority = RenderOrder.XRAY_LABEL
 	outline_size = 10
 	outline_modulate = Color(0.0, 0.0, 0.0, 0.9)
 	visible = false

@@ -14,6 +14,7 @@ uniform float depth_fade_distance = 4.0;
 // Shoreline foam from the water-surface / ground-depth comparison.
 uniform float foam_depth = 0.1;
 uniform float foam_texel_size = 0.0625;
+uniform bool camera_underwater = false;
 
 varying vec3 world_pos;
 
@@ -31,6 +32,9 @@ void vertex() {
 
 
 void fragment() {
+	if (!FRONT_FACING && !camera_underwater) {
+		discard;
+	}
 	float raw_depth = texture(depth_texture, SCREEN_UV).r;
 	vec3 ndc = vec3(SCREEN_UV * 2.0 - 1.0, raw_depth);
 	vec4 scene_view = INV_PROJECTION_MATRIX * vec4(ndc, 1.0);

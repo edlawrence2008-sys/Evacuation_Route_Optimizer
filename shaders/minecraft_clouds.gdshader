@@ -3,7 +3,7 @@ shader_type spatial;
 // Minecraft-style cloud faces: flat, unshaded, with per-direction brightness.
 // The geometry is a MultiMesh of boxes, so NORMAL selects the top, bottom, or
 // side shade without needing a texture.
-render_mode unshaded, cull_back, depth_draw_opaque, blend_mix,
+render_mode unshaded, cull_back, depth_draw_never, blend_mix,
 	shadows_disabled, fog_disabled;
 
 uniform vec4 cloud_color : source_color = vec4(1.0, 1.0, 1.0, 0.8);
@@ -36,6 +36,9 @@ void fragment() {
 		max(distance_fade_end, distance_fade_start + 0.01),
 		view_distance
 	);
+	if (fade < 0.05) {
+		discard;
+	}
 
 	ALBEDO = cloud_color.rgb * brightness;
 	ALPHA = cloud_color.a * fade;

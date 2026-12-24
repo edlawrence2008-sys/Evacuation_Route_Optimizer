@@ -145,6 +145,7 @@ func _show_preview(actor: Node, grid: NavGridMap, anchor: Vector3i) -> void:
 		_preview_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var mat := StandardMaterial3D.new()
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.render_priority = RenderOrder.BUILD_GHOST
 		mat.albedo_color = Color(0.30, 0.85, 1.0, 0.42)
 		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		_preview_mm.material_override = mat

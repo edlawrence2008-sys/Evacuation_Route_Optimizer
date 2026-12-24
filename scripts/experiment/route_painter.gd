@@ -404,6 +404,7 @@ func _make_layer(layer_name: String, color: Color) -> MeshInstance3D:
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	material.albedo_color = color
 	material.no_depth_test = true
+	material.render_priority = RenderOrder.XRAY_FILL
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	node.material_override = material
 	_overlay.add_child(node)

@@ -70,6 +70,7 @@ func _ensure_mesh() -> void:
 	_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_material.vertex_color_use_as_albedo = true
 	_material.no_depth_test = true
+	_material.render_priority = RenderOrder.XRAY_WIRE
 	_material.disable_receive_shadows = true
 	add_child(_mesh_instance)
 
@@ -208,6 +209,7 @@ func _draw_exit_labels(exits: Dictionary) -> void:
 			label = Label3D.new()
 			label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 			label.no_depth_test = true
+			label.render_priority = RenderOrder.XRAY_LABEL
 			label.font_size = 48
 			label.pixel_size = 0.0035
 			label.outline_size = 10

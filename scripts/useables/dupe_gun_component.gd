@@ -169,7 +169,7 @@ func tool_preview(
 	var props := _count_placeables(sublevel)
 	var count := sublevel.cell_count()
 	_show_preview(
-		sublevel.global_transform,
+		sublevel.get_global_transform_interpolated(),
 		sublevel.get_store(),
 		sublevel.block_size,
 		_label_text("PICK UP", count, props, -1.0, ""),
@@ -399,7 +399,7 @@ func _build_preview_root(host: Node, block_size: Vector3) -> void:
 	_preview_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_preview_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_preview_material.no_depth_test = true
-	_preview_material.render_priority = 4
+	_preview_material.render_priority = RenderOrder.XRAY_FILL
 	_preview_material.albedo_color = PICK_COLOR
 	_preview_instance.material_override = _preview_material
 
@@ -415,7 +415,7 @@ func _build_preview_root(host: Node, block_size: Vector3) -> void:
 	_preview_label.outline_size = 14
 	_preview_label.outline_modulate = Color(0.02, 0.06, 0.03, 0.92)
 	_preview_label.modulate = Color(0.72, 1.0, 0.82, 1.0)
-	_preview_label.render_priority = 8
+	_preview_label.render_priority = RenderOrder.XRAY_LABEL
 	_preview_label.alpha_cut = Label3D.ALPHA_CUT_DISCARD
 
 	_preview_root.add_child(_preview_instance)

@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode unshaded, blend_mix, cull_disabled, depth_draw_never;
+render_mode unshaded, blend_mix, cull_back, depth_draw_never;
 
 uniform sampler2D foam_texture : repeat_enable, filter_nearest;
 uniform float texture_width = 64.0;

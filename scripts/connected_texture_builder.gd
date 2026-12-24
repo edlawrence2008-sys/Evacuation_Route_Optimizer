@@ -33,6 +33,7 @@ const BIT_NW := 128
 const ALPHA_OPAQUE := 0
 const ALPHA_CUTOUT := 1
 const ALPHA_BLEND := 2
+const ALPHA_FRAMED_BLEND := 3
 
 
 static func build_material(
@@ -76,8 +77,12 @@ static func build_material(
 		ALPHA_CUTOUT:
 			material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 			material.alpha_scissor_threshold = 0.5
+		ALPHA_FRAMED_BLEND:
+			material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
+			material.render_priority = RenderOrder.WORLD_TRANSPARENT
 		ALPHA_BLEND:
 			material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			material.render_priority = RenderOrder.WORLD_TRANSPARENT
 		_:
 			material.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
 	material.roughness = clampf(roughness, 0.0, 1.0)
@@ -87,12 +92,24 @@ static func build_material(
 
 
 ## Classifies the generated atlas so an opaque CTM block does not pay for the
-## transparent pass (and does not lose depth writes). 0 = opaque, 1 = cutout
-## (only 0/255), 2 = partial alpha that needs blending.
+## transparent pass (and does not lose depth writes).
+## 0 = opaque, 1 = cutout (only 0/255), 2 = pure translucent blend,
+## 3 = framed blend (has both opaque 255 frame pixels and 1..254 glass pixels ->
+## uses TRANSPARENCY_ALPHA_DEPTH_PRE_PASS so frames write depth).
 static func _atlas_alpha_mode(atlas: Image) -> int:
 	match atlas.detect_alpha():
 		Image.ALPHA_BLEND:
-			return ALPHA_BLEND
+			var has_opaque: bool = false
+			var w: int = atlas.get_width()
+			var h: int = atlas.get_height()
+			for y in h:
+				for x in w:
+					if atlas.get_pixel(x, y).a >= 0.996:
+						has_opaque = true
+						break
+				if has_opaque:
+					break
+			return ALPHA_FRAMED_BLEND if has_opaque else ALPHA_BLEND
 		Image.ALPHA_BIT:
 			return ALPHA_CUTOUT
 		_:

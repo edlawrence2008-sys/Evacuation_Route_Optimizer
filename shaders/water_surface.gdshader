@@ -40,6 +40,9 @@ uniform float caustic_speed = 0.55;
 uniform float sparkle_threshold = 0.88;
 uniform float wave_height = 0.035;
 uniform float wave_speed = 1.6;
+// Set by WaterWorld only when the camera is actually submerged, so elevated
+// pools/waterfalls never show their underside backfaces from dry air below.
+uniform bool camera_underwater = false;
 
 // Two-color distance haze for large-scale oceans.
 uniform vec4 haze_color : source_color = vec4(0.55, 0.76, 0.92, 1.0);
@@ -121,6 +124,13 @@ void vertex() {
 
 
 void fragment() {
+	if (!FRONT_FACING) {
+		// Never draw interior backfaces of side/waterfall walls, and only allow
+		// the water surface underside when the camera is actually underwater.
+		if (!camera_underwater || (surface_mode > 0.5 && surface_mode < 1.5)) {
+			discard;
+		}
+	}
 	float raw_depth = texture(depth_texture, SCREEN_UV).r;
 	vec3 ndc = vec3(SCREEN_UV * 2.0 - 1.0, raw_depth);
 	vec4 scene_view = INV_PROJECTION_MATRIX * vec4(ndc, 1.0);

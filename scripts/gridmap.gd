@@ -242,6 +242,10 @@ const NO_CHUNK_FLOOR: int = -2147483647
 var astar: AStar3D = AStar3D.new()
 var cell_to_id_map: Dictionary = {}
 var _id_to_cell: Dictionary = {} # astar point id -> cell
+const SUBLEVEL_NAV_Y_BASE: int = -1000000
+var _sublevel_nav_records: Dictionary = {} # sublevel instance_id -> record dict
+var _sublevel_nav_portal_world_ids: Dictionary = {} # world point_id -> ref count
+var _sublevel_nav_next_slot: int = 1
 var free_ids: Array[int] = []
 var next_id: int = 1
 
@@ -581,6 +585,7 @@ func _make_debug_material(color: Color) -> StandardMaterial3D:
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.albedo_color = color
 	material.no_depth_test = true
+	material.render_priority = RenderOrder.XRAY_WIRE
 	material.disable_receive_shadows = true
 	return material
 
@@ -670,6 +675,8 @@ func initialize_navigation() -> void:
 	astar.clear()
 	cell_to_id_map.clear()
 	_id_to_cell.clear()
+	_sublevel_nav_records.clear()
+	_sublevel_nav_portal_world_ids.clear()
 	free_ids.clear()
 	next_id = 1
 	_sections.clear()
@@ -726,6 +733,11 @@ func initialize_navigation() -> void:
 
 	for chunk: Vector2i in _sections.get_column_chunks():
 		_nav_chunks[chunk] = true
+
+	if _sublevel_manager != null and is_instance_valid(_sublevel_manager):
+		for node: Variant in _sublevel_manager.sublevels:
+			if is_instance_valid(node) and node is SubLevel and (node as SubLevel).nav_baked:
+				register_sublevel_nav(node as SubLevel)
 
 
 ## Copies the scene's authored GridMap cells into the packed store. Only the
@@ -1582,41 +1594,69 @@ func _step_bake_job(job: FlowBakeJob, start_usec: int, budget_usec: int) -> bool
 
 		var current_id: int = cell_to_id_map.get(current, -1)
 
-		if current_id != -1:
+		if current_id != -1 and not astar.is_point_disabled(current_id):
 			var current_cost: float = job.costs[current]
+			var enter_weight: float = astar.get_point_weight_scale(current_id)
+			var is_sub_node: bool = current.y <= SUBLEVEL_NAV_Y_BASE
 
-			for i in NEIGHBOR_OFFSETS.size():
-				var step: Vector3i = NEIGHBOR_OFFSETS[i]
-				var neighbor: Vector3i = current + step
+			if not is_sub_node:
+				for i in NEIGHBOR_OFFSETS.size():
+					var step: Vector3i = NEIGHBOR_OFFSETS[i]
+					var neighbor: Vector3i = current + step
+					var nid: int = cell_to_id_map.get(neighbor, -1)
+					if nid == -1 or astar.is_point_disabled(nid):
+						continue
 
-				if not cell_to_id_map.has(neighbor):
-					continue
+					if not _can_move_between(current, step):
+						continue
 
-				if not _can_move_between(current, step):
-					continue
+					# The search runs backwards from the target. In the forward A* path,
+					# this edge enters `current`, not `neighbor`, so charge current's weight.
+					var neighbor_cost: float = current_cost + _step_lengths[i] * enter_weight
+					var known: bool = job.costs.has(neighbor)
 
-				# The search runs backwards from the target. In the forward A* path,
-				# this edge enters `current`, not `neighbor`, so charge current's weight.
-				var enter_weight: float = astar.get_point_weight_scale(current_id)
-				var neighbor_cost: float = current_cost + _step_lengths[i] * enter_weight
-				var known: bool = job.costs.has(neighbor)
+					if known and neighbor_cost >= float(job.costs[neighbor]):
+						continue
 
-				if known and neighbor_cost >= float(job.costs[neighbor]):
-					continue
+					# Cap the field size. Cells beyond it fall back to A* at request time.
+					if not known and job.costs.size() >= flow_field_max_cells:
+						continue
 
-				# Cap the field size. Cells beyond it fall back to A* at request time.
-				if not known and job.costs.size() >= flow_field_max_cells:
-					continue
+					job.costs[neighbor] = neighbor_cost
+					job.next_cell[neighbor] = current
+					job.queue.append(neighbor)
 
-				job.costs[neighbor] = neighbor_cost
-				job.next_cell[neighbor] = current
-				job.queue.append(neighbor)
+					processed += 1
 
-				processed += 1
+					if budget_usec >= 0 and processed % 32 == 0:
+						if Time.get_ticks_usec() - start_usec >= budget_usec:
+							return false
 
-				if budget_usec >= 0 and processed % 32 == 0:
-					if Time.get_ticks_usec() - start_usec >= budget_usec:
-						return false
+			if is_sub_node or _sublevel_nav_portal_world_ids.has(current_id):
+				var cur_pos: Vector3 = astar.get_point_position(current_id)
+				for conn_id_var: Variant in astar.get_point_connections(current_id):
+					var conn_id: int = int(conn_id_var)
+					if astar.is_point_disabled(conn_id):
+						continue
+					if not _id_to_cell.has(conn_id):
+						continue
+					var neighbor: Vector3i = _id_to_cell[conn_id]
+					if not is_sub_node and neighbor.y > SUBLEVEL_NAV_Y_BASE:
+						continue
+					var step_dist: float = cur_pos.distance_to(astar.get_point_position(conn_id))
+					var neighbor_cost: float = current_cost + step_dist * enter_weight
+					var known: bool = job.costs.has(neighbor)
+					if known and neighbor_cost >= float(job.costs[neighbor]):
+						continue
+					if not known and job.costs.size() >= flow_field_max_cells:
+						continue
+					job.costs[neighbor] = neighbor_cost
+					job.next_cell[neighbor] = current
+					job.queue.append(neighbor)
+					processed += 1
+					if budget_usec >= 0 and processed % 32 == 0:
+						if Time.get_ticks_usec() - start_usec >= budget_usec:
+							return false
 
 	return true
 
@@ -1948,33 +1988,54 @@ func build_cost_field_to(target_world: Vector3, cell_limit: int = 0) -> Dictiona
 
 		var current_id: int = cell_to_id_map.get(current, -1)
 
-		if current_id == -1:
+		if current_id == -1 or astar.is_point_disabled(current_id):
 			continue
 
 		var current_cost: float = float(costs[current])
 		var enter_weight: float = astar.get_point_weight_scale(current_id)
+		var is_sub_node: bool = current.y <= SUBLEVEL_NAV_Y_BASE
 
-		for index: int in range(NEIGHBOR_OFFSETS.size()):
-			var step: Vector3i = NEIGHBOR_OFFSETS[index]
-			var neighbor: Vector3i = current + step
+		if not is_sub_node:
+			for index: int in range(NEIGHBOR_OFFSETS.size()):
+				var step: Vector3i = NEIGHBOR_OFFSETS[index]
+				var neighbor: Vector3i = current + step
+				var nid: int = cell_to_id_map.get(neighbor, -1)
+				if nid == -1 or astar.is_point_disabled(nid):
+					continue
 
-			if not cell_to_id_map.has(neighbor):
-				continue
+				if not _can_move_between(current, step):
+					continue
 
-			if not _can_move_between(current, step):
-				continue
+				var neighbor_cost: float = current_cost + _step_lengths[index] * enter_weight
+				var known: bool = costs.has(neighbor)
 
-			var neighbor_cost: float = current_cost + _step_lengths[index] * enter_weight
-			var known: bool = costs.has(neighbor)
+				if known and neighbor_cost >= float(costs[neighbor]):
+					continue
 
-			if known and neighbor_cost >= float(costs[neighbor]):
-				continue
+				if not known and cell_limit > 0 and costs.size() >= cell_limit:
+					continue
 
-			if not known and cell_limit > 0 and costs.size() >= cell_limit:
-				continue
+				costs[neighbor] = neighbor_cost
+				queue.append(neighbor)
 
-			costs[neighbor] = neighbor_cost
-			queue.append(neighbor)
+		if is_sub_node or _sublevel_nav_portal_world_ids.has(current_id):
+			var cur_pos: Vector3 = astar.get_point_position(current_id)
+			for conn_id_var: Variant in astar.get_point_connections(current_id):
+				var conn_id: int = int(conn_id_var)
+				if astar.is_point_disabled(conn_id) or not _id_to_cell.has(conn_id):
+					continue
+				var neighbor: Vector3i = _id_to_cell[conn_id]
+				if not is_sub_node and neighbor.y > SUBLEVEL_NAV_Y_BASE:
+					continue
+				var step_dist: float = cur_pos.distance_to(astar.get_point_position(conn_id))
+				var neighbor_cost: float = current_cost + step_dist * enter_weight
+				var known: bool = costs.has(neighbor)
+				if known and neighbor_cost >= float(costs[neighbor]):
+					continue
+				if not known and cell_limit > 0 and costs.size() >= cell_limit:
+					continue
+				costs[neighbor] = neighbor_cost
+				queue.append(neighbor)
 
 	return costs
 
@@ -2312,7 +2373,7 @@ func _has_ground_near(
 		var cell: Vector3i = base_cell + Vector3i(0, dy, 0)
 		var id: int = cell_to_id_map.get(cell, -1)
 
-		if id == -1:
+		if id == -1 or astar.is_point_disabled(id):
 			continue
 
 		if absf(astar.get_point_position(id).y - local_pos.y) <= (
@@ -4216,7 +4277,7 @@ func _find_nav_id(local_pos: Vector3) -> int:
 		var cell: Vector3i = base_cell + Vector3i(0, dy, 0)
 		var id: int = cell_to_id_map.get(cell, -1)
 
-		if id == -1:
+		if id == -1 or astar.is_point_disabled(id):
 			continue
 
 		var point_position: Vector3 = astar.get_point_position(id)
@@ -4631,6 +4692,223 @@ func is_nav_marker_item(item: int) -> bool:
 
 func is_nav_marker_cell(cell: Vector3i) -> bool:
 	return is_nav_marker_item(get_block_item(cell))
+
+
+func is_sublevel_nav_cell(cell: Vector3i) -> bool:
+	return cell.y <= SUBLEVEL_NAV_Y_BASE
+
+
+## Registers a SubLevel's walkable local cells directly into `NavGridMap.astar`
+## as a local-space sub-graph with automatic portal edges to world terrain and
+## occlusion of overlapped world nodes. Avoids writing NavMarker world blocks.
+func register_sublevel_nav(sublevel: SubLevel) -> int:
+	if sublevel == null or not is_instance_valid(sublevel):
+		return 0
+	unregister_sublevel_nav(sublevel)
+	if sublevel.cells.is_empty():
+		return 0
+
+	var sub_id: int = sublevel.get_instance_id()
+	var slot: int = _sublevel_nav_next_slot
+	_sublevel_nav_next_slot += 1
+	var vy: int = SUBLEVEL_NAV_Y_BASE - slot
+
+	var point_ids := PackedInt64Array()
+	var virtual_cells: Array[Vector3i] = []
+	var local_to_pid: Dictionary = {}
+	var local_to_wpos: Dictionary = {}
+	var half_y: float = sublevel.block_size.y * 0.5
+	var idx: int = 0
+
+	for cell: Vector3i in sublevel.cells:
+		if sublevel.cells.has(cell + Vector3i.UP):
+			continue
+		var entry: Dictionary = sublevel.cells[cell]
+		var item: int = int(entry.get("item", -1))
+		if item < 0:
+			continue
+		var y_off: float = half_y
+		if mesh_library != null:
+			var lower := String(mesh_library.get_item_name(item)).to_lower()
+			if "slab" in lower or "stair" in lower:
+				y_off = 0.0
+		var world_pos: Vector3 = sublevel.to_global(
+			sublevel.cell_center_local(cell) + Vector3(0.0, y_off, 0.0)
+		)
+		var local_pos: Vector3 = to_local(world_pos)
+		var pid: int = _get_next_id()
+		var vcell := Vector3i(idx, vy, 0)
+		idx += 1
+
+		cell_to_id_map[vcell] = pid
+		_id_to_cell[pid] = vcell
+		astar.add_point(pid, local_pos, 1.0)
+		point_ids.append(pid)
+		virtual_cells.append(vcell)
+		local_to_pid[cell] = pid
+		local_to_wpos[cell] = world_pos
+
+	if point_ids.is_empty():
+		return 0
+
+	# 1. Connect internal walkable neighbors in the SubLevel's local grid.
+	var cardinal_dirs: Array[Vector3i] = [
+		Vector3i(1, 0, 0),
+		Vector3i(-1, 0, 0),
+		Vector3i(0, 0, 1),
+		Vector3i(0, 0, -1),
+	]
+	var diag_dirs: Array[Vector3i] = [
+		Vector3i(1, 0, 1),
+		Vector3i(1, 0, -1),
+		Vector3i(-1, 0, 1),
+		Vector3i(-1, 0, -1),
+	]
+	for cell: Vector3i in local_to_pid:
+		var pid: int = int(local_to_pid[cell])
+		for d: Vector3i in cardinal_dirs:
+			for dy: int in [-1, 0, 1]:
+				var nb: Vector3i = cell + Vector3i(d.x, dy, d.z)
+				if not local_to_pid.has(nb):
+					continue
+				if dy == 1 and sublevel.cells.has(cell + Vector3i(0, 2, 0)):
+					continue
+				if dy == -1 and sublevel.cells.has(nb + Vector3i(0, 2, 0)):
+					continue
+				var nb_pid: int = int(local_to_pid[nb])
+				if pid < nb_pid:
+					astar.connect_points(pid, nb_pid, true)
+		for dd: Vector3i in diag_dirs:
+			var nb: Vector3i = cell + dd
+			if not local_to_pid.has(nb):
+				continue
+			# Prevent corner-cutting through solid diagonal walls.
+			if (
+				sublevel.cells.has(cell + Vector3i(dd.x, 1, 0))
+				or sublevel.cells.has(cell + Vector3i(0, 1, dd.z))
+			):
+				continue
+			var nb_pid: int = int(local_to_pid[nb])
+			if pid < nb_pid:
+				astar.connect_points(pid, nb_pid, true)
+
+	# 2. Occlude world AStar3D points covered by solid cells of this SubLevel.
+	var occluded_world_ids := PackedInt64Array()
+	var aabb: AABB = sublevel.world_aabb()
+	var min_wc: Vector3i = world_to_cell(aabb.position) - Vector3i.ONE
+	var max_wc: Vector3i = world_to_cell(aabb.end) + Vector3i.ONE
+	var cell_step_xz: float = maxf(cell_size.x, cell_size.z)
+	var portal_max_xz_sq: float = pow(cell_step_xz * 1.45, 2.0)
+	var portal_max_y: float = cell_size.y * 1.15
+
+	for wx in range(min_wc.x, max_wc.x + 1):
+		for wy in range(min_wc.y, max_wc.y + 1):
+			for wz in range(min_wc.z, max_wc.z + 1):
+				var wcell := Vector3i(wx, wy, wz)
+				var wid: int = cell_to_id_map.get(wcell, -1)
+				if wid == -1 or astar.is_point_disabled(wid):
+					continue
+				var wpos: Vector3 = to_global(astar.get_point_position(wid))
+				var c_below: Vector3i = sublevel.local_cell_at_world(wpos - Vector3.UP * 0.15)
+				var c_foot: Vector3i = sublevel.local_cell_at_world(wpos + Vector3.UP * 0.15)
+				var c_chest: Vector3i = sublevel.local_cell_at_world(wpos + Vector3.UP * 0.65)
+				if sublevel.has_block(c_below) or sublevel.has_block(c_foot) or sublevel.has_block(c_chest):
+					astar.set_point_disabled(wid, true)
+					occluded_world_ids.append(wid)
+
+	# 3. Connect portal edges from SubLevel walkable nodes to nearby non-disabled world nodes.
+	var portal_world_set: Dictionary = {}
+	for cell: Vector3i in local_to_pid:
+		var pid: int = int(local_to_pid[cell])
+		var p_local: Vector3 = astar.get_point_position(pid)
+		var p_world: Vector3 = local_to_wpos[cell]
+		var base_wc: Vector3i = world_to_cell(p_world)
+		for dx in range(-1, 2):
+			for dy in range(-1, 2):
+				for dz in range(-1, 2):
+					var wcell := Vector3i(base_wc.x + dx, base_wc.y + dy, base_wc.z + dz)
+					var wid: int = cell_to_id_map.get(wcell, -1)
+					if wid == -1 or astar.is_point_disabled(wid):
+						continue
+					var w_local: Vector3 = astar.get_point_position(wid)
+					var d_xz_sq: float = (
+						pow(w_local.x - p_local.x, 2.0)
+						+ pow(w_local.z - p_local.z, 2.0)
+					)
+					if d_xz_sq > portal_max_xz_sq or absf(w_local.y - p_local.y) > portal_max_y:
+						continue
+					# Ensure the portal does not pass through a solid SubLevel wall.
+					var mid_world: Vector3 = (p_world + to_global(w_local)) * 0.5
+					if sublevel.has_block(sublevel.local_cell_at_world(mid_world + Vector3.UP * 0.55)):
+						continue
+					astar.connect_points(pid, wid, true)
+					portal_world_set[wid] = true
+
+	var portal_world_ids := PackedInt64Array()
+	for wid_var: Variant in portal_world_set:
+		var wid: int = int(wid_var)
+		portal_world_ids.append(wid)
+		_sublevel_nav_portal_world_ids[wid] = int(_sublevel_nav_portal_world_ids.get(wid, 0)) + 1
+
+	_sublevel_nav_records[sub_id] = {
+		"slot": slot,
+		"point_ids": point_ids,
+		"virtual_cells": virtual_cells,
+		"occluded_world_ids": occluded_world_ids,
+		"portal_world_ids": portal_world_ids,
+	}
+	_flow_fields.clear()
+	_flow_costs.clear()
+	return point_ids.size()
+
+
+func unregister_sublevel_nav(sublevel: SubLevel) -> int:
+	if sublevel == null:
+		return 0
+	var sub_id: int = sublevel.get_instance_id()
+	if not _sublevel_nav_records.has(sub_id):
+		return 0
+	var rec: Dictionary = _sublevel_nav_records[sub_id]
+	_sublevel_nav_records.erase(sub_id)
+
+	var point_ids: PackedInt64Array = rec["point_ids"]
+	var virtual_cells: Array = rec["virtual_cells"]
+	for i in point_ids.size():
+		var pid: int = int(point_ids[i])
+		if astar.has_point(pid):
+			astar.remove_point(pid)
+		_id_to_cell.erase(pid)
+		free_ids.append(pid)
+	for vcell_var: Variant in virtual_cells:
+		cell_to_id_map.erase(vcell_var)
+
+	var portal_world_ids: PackedInt64Array = rec["portal_world_ids"]
+	for wid_var: Variant in portal_world_ids:
+		var wid: int = int(wid_var)
+		var rem: int = int(_sublevel_nav_portal_world_ids.get(wid, 0)) - 1
+		if rem <= 0:
+			_sublevel_nav_portal_world_ids.erase(wid)
+		else:
+			_sublevel_nav_portal_world_ids[wid] = rem
+
+	var occluded_world_ids: PackedInt64Array = rec["occluded_world_ids"]
+	for wid_var: Variant in occluded_world_ids:
+		var wid: int = int(wid_var)
+		if astar.has_point(wid):
+			astar.set_point_disabled(wid, false)
+
+	_flow_fields.clear()
+	_flow_costs.clear()
+	return point_ids.size()
+
+
+func get_sublevel_nav_point_count(sublevel: SubLevel) -> int:
+	if sublevel == null:
+		return 0
+	var rec: Variant = _sublevel_nav_records.get(sublevel.get_instance_id(), null)
+	if rec is Dictionary:
+		return ((rec as Dictionary)["point_ids"] as PackedInt64Array).size()
+	return 0
 
 
 func get_block_orientation(cell: Vector3i) -> int:

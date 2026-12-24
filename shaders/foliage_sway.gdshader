@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, depth_prepass_alpha, cull_disabled, diffuse_burley, specular_disabled;
+render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_burley, specular_disabled;
 
 // HL2-style foliage sway. The phase is derived from the plant's world origin,
 // so every card in one plant shares the same motion and all plants using the

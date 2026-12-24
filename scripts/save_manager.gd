@@ -1329,7 +1329,8 @@ func _apply_manifest(manifest: Dictionary) -> void:
 	if grid != null and grid.has_method("get_sublevel_manager"):
 		sublevel_manager = grid.get_sublevel_manager()
 		if sublevel_manager != null and manifest.has("sublevels"):
-			sublevel_manager.restore_all(manifest.get("sublevels", []))
+			var use_amortized: bool = not DisplayServer.get_name().to_lower().begins_with("headless")
+			sublevel_manager.restore_all(manifest.get("sublevels", []), use_amortized)
 
 	if sublevel_manager != null:
 		for record: Dictionary in restored_placeables:

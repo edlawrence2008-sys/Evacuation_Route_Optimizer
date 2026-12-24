@@ -537,6 +537,7 @@ func _build_world() -> void:
 	_route_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_route_material.albedo_color = GOLD
 	_route_material.no_depth_test = true
+	_route_material.render_priority = RenderOrder.XRAY_WIRE
 	_route_mesh = MeshInstance3D.new()
 	_route_mesh.name = "SelectedRoute"
 	_route_mesh.material_override = _route_material
@@ -1078,6 +1079,7 @@ func _rebuild_route_markers(points: Array) -> void:
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.albedo_color = GOLD
 	material.no_depth_test = true
+	material.render_priority = RenderOrder.XRAY_WIRE
 
 	var count: int = 0
 	var previous: Vector3 = points[0]

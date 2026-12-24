@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode blend_mix, cull_disabled, depth_draw_opaque;
+render_mode blend_mix, cull_disabled, depth_draw_never;
 
 // Fully procedural semi-3D pixel-art splash shader (Particular-inspired + dynamic physics).
 // Shaded with directional/environment lighting and outward-morphed normals.

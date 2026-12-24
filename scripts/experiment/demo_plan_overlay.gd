@@ -75,6 +75,7 @@ func _ensure_nodes() -> void:
 	_material = StandardMaterial3D.new()
 	_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_material.no_depth_test = true
+	_material.render_priority = RenderOrder.XRAY_WIRE
 	_material.albedo_color = Color.WHITE
 	_material.vertex_color_use_as_albedo = true
 	_line_mesh = MeshInstance3D.new()
@@ -230,6 +231,7 @@ func _build_labels(cohorts: Array, _time: float) -> void:
 		label.text = "%s  assigned %d" % [exit_id, int(assigned[exit_id])]
 		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		label.no_depth_test = true
+		label.render_priority = RenderOrder.XRAY_LABEL
 		label.fixed_size = true
 		label.pixel_size = 0.0025
 		label.font_size = 28

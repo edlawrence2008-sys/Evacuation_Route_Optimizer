@@ -404,7 +404,12 @@ func _test_texture_array_batching() -> void:
 	var job2: ChunkMesher.ChunkBuildJob = mesher._prepare_chunk_job(Vector2i.ZERO, 2)
 	ChunkMesher._execute_job(job2)
 	mesher._commit_job_result(job2, true)
-	_expect("phase2: 5 eligible + 3 outliers emit exactly 4 surfaces", node != null and node.mesh.get_surface_count() == 4, str(node.mesh.get_surface_count() if node != null else -1))
+	var tnode: MeshInstance3D = mesher._transparent_chunk_nodes.get(Vector2i.ZERO)
+	var total_surfs: int = (
+		(node.mesh.get_surface_count() if node != null and node.mesh != null else 0)
+		+ (tnode.mesh.get_surface_count() if tnode != null and tnode.mesh != null else 0)
+	)
+	_expect("phase2: 5 eligible + 3 outliers emit exactly 4 surfaces", total_surfs == 4, str(total_surfs))
 
 	_cleanup_grid(grid)
 	await process_frame
