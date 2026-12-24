@@ -37,6 +37,7 @@ func _ready() -> void:
 	_rtl.fit_content = true
 	_rtl.scroll_active = false
 	OVERLAY_THEME.apply_to_rich_text(_rtl, ACCENT_BORDER)
+	_rtl.visible = _shown
 	add_child(_rtl)
 
 	_update_text()

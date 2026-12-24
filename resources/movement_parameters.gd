@@ -93,5 +93,5 @@ class_name MovementParameters extends Resource
 @export_group("Debug")
 ## Enables the noclip toggle and its wheel-speed adjustment.
 @export var debug_mode: bool = true
-## Adds the F9 movement overlay (debug builds only).
-@export var show_movement_debug: bool = true
+## Starts the F9 movement overlay open on launch (debug builds only).
+@export var show_movement_debug: bool = false
