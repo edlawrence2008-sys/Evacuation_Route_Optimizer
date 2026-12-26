@@ -23,6 +23,20 @@ static func _hash2(seed_val: int, x: int, z: int, salt: int) -> int:
 	return h & 0x7FFFFFFF
 
 
+static func _patch_noise(seed_val: int, x: float, z: float) -> float:
+	var ix: int = floori(x)
+	var iz: int = floori(z)
+	var fx: float = x - float(ix)
+	var fz: float = z - float(iz)
+	var ux: float = fx * fx * (3.0 - 2.0 * fx)
+	var uz: float = fz * fz * (3.0 - 2.0 * fz)
+	var a: float = float(_hash2(seed_val, ix, iz, 9101) & 0xFFFF) / 65535.0
+	var b: float = float(_hash2(seed_val, ix + 1, iz, 9101) & 0xFFFF) / 65535.0
+	var c: float = float(_hash2(seed_val, ix, iz + 1, 9101) & 0xFFFF) / 65535.0
+	var d: float = float(_hash2(seed_val, ix + 1, iz + 1, 9101) & 0xFFFF) / 65535.0
+	return lerpf(lerpf(a, b, ux), lerpf(c, d, ux), uz)
+
+
 static func _is_vetoed(wx: int, wz: int, veto_rects: Array) -> bool:
 	for rv in veto_rects:
 		if rv is Rect2i and (rv as Rect2i).has_point(Vector2i(wx, wz)):
@@ -121,6 +135,65 @@ static func scatter_chunk(
 					"riparian": r_active,
 					"variant": _hash2(seed_val, wx, wz, 9004),
 				})
+
+	# 4. Patchy meadow grass scatter pass (2-block stride modulated by smooth
+	#    world-space patch noise so grass clusters organically with clearings).
+	const GRASS_STRIDES: Array[int] = [1, 3, 5, 7, 9, 11, 13, 15]
+	for gsz in GRASS_STRIDES:
+		for gsx in GRASS_STRIDES:
+			var gwx: int = origin.x + gsx
+			var gwz: int = origin.y + gsz
+			if _is_vetoed(gwx, gwz, veto_rects):
+				continue
+
+			var patch: float = _patch_noise(seed_val, float(gwx) * 0.065, float(gwz) * 0.065)
+			if patch < 0.42:
+				continue
+
+			var gsy: int = min_y - 1
+			var gslope: int = 0
+			var gbiome: String = ""
+			if has_precomputed:
+				var gci: int = gsx + gsz * 16
+				gsy = pre_surf[gci]
+				gslope = pre_slope[gci]
+				var gbi: int = pre_bidx[gci]
+				if gbi >= 0 and gbi < pre_bnames.size():
+					gbiome = String(pre_bnames[gbi])
+			else:
+				var ginfo: Dictionary = gen.sample_column_info(gwx, gwz)
+				if ginfo.is_empty():
+					continue
+				gsy = int(ginfo.get("surface_y", min_y - 1))
+				gslope = int(ginfo.get("slope_delta", 0))
+				gbiome = String(ginfo.get("biome_name", ""))
+			if gsy <= min_y + 1 or gsy >= max_y - 6 or gslope >= 3:
+				continue
+
+			var griver: Dictionary = gen.sample_river_at(gwx, gwz)
+			var gr_active: bool = bool(griver.get("active", false))
+			var gr_in: bool = bool(griver.get("in_channel", false)) or bool(griver.get("is_lake", false))
+			if gr_in:
+				continue
+			if not (gbiome in ["plains", "forest"] or (gr_active and gbiome != "ocean")):
+				continue
+
+			var density_cap: float = 42.0 if (gbiome == "plains" or gr_active) else 26.0
+			var patch_t: float = clampf((patch - 0.42) / 0.58, 0.0, 1.0)
+			var chance: int = int(roundf(patch_t * density_cap))
+			if (_hash2(seed_val, gwx, gwz, 9006) % 100) >= chance:
+				continue
+
+			if store.get_value(Vector3i(gwx, gsy, gwz)) < 0 or store.get_value(Vector3i(gwx, gsy + 1, gwz)) >= 0:
+				continue
+
+			foliage_spawns.append({
+				"position": Vector3(float(gwx) + 0.5, float(gsy + 1), float(gwz) + 0.5),
+				"biome": gbiome,
+				"riparian": gr_active,
+				"variant": _hash2(seed_val, gwx, gwz, 9007),
+				"grass_only": true,
+			})
 
 	if not foliage_spawns.is_empty():
 		context["foliage_spawns"] = foliage_spawns

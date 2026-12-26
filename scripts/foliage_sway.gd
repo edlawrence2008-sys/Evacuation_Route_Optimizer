@@ -21,6 +21,23 @@ static var _material_cache: Dictionary = {}
 static func clear_cache() -> void:
 	_material_cache.clear()
 
+
+## Updates shader distance-fade uniforms on all cached foliage materials so
+## batched MultiMeshes smoothly fade out before chunk-level culling kicks in.
+static func update_shader_fade_distances(
+	far_distance: float,
+	_mid_distance: float = 0.0
+) -> void:
+	var fade_end := maxf(far_distance, 0.0)
+	var fade_margin := minf(fade_distance, maxf(8.0, fade_end * 0.2))
+	var fade_start := maxf(0.0, fade_end - fade_margin)
+	for key: Variant in _material_cache:
+		var mat := _material_cache[key] as ShaderMaterial
+		if mat == null:
+			continue
+		mat.set_shader_parameter("distance_fade_start", fade_start)
+		mat.set_shader_parameter("distance_fade_end", fade_end)
+
 var _lod_accum: float = 0.0
 var _lod_band: int = -1
 var _primary: Sprite3D = null
@@ -227,13 +244,12 @@ static func _shared_material(sprite: Sprite3D) -> ShaderMaterial:
 		maxf(sprite.texture.get_height() * sprite.pixel_size, 0.1)
 	)
 	material.set_shader_parameter("sway_strength", SWAY_FRACTION)
-	material.set_shader_parameter(
-		"flip_backface_normals",
-		sprite.texture.resource_path.to_lower().contains("grass")
-	)
-	material.set_shader_parameter(
-		"stable_grass_shading",
-		sprite.texture.resource_path.to_lower().contains("grass")
-	)
+	var is_grass := sprite.texture.resource_path.to_lower().contains("grass")
+	material.set_shader_parameter("flip_backface_normals", is_grass)
+	material.set_shader_parameter("stable_grass_shading", is_grass)
+	var fade_end := maxf(max_view_distance, 0.0)
+	var fade_margin := minf(fade_distance, maxf(8.0, fade_end * 0.2))
+	material.set_shader_parameter("distance_fade_start", maxf(0.0, fade_end - fade_margin))
+	material.set_shader_parameter("distance_fade_end", fade_end)
 	_material_cache[key] = material
 	return material

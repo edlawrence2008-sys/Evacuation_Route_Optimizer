@@ -18,8 +18,8 @@ monitoring = false
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.5625, 0)
 shape = SubResource("BoxShape3D_bipu6")
 
-[node name="Sprite3D_A" type="Sprite3D" parent="." unique_id=765089726]
-transform = Transform3D(-0.9985269, 0, 0.05425997, 0, 1, 0, -0.05425997, 0, -0.9985269, 0, 0.5625, 0)
+[node name="Sprite3D_A" type="Sprite3D" parent="." unique_id=750799503]
+transform = Transform3D(-0.6944053, 0.12193058, 0.735492, 0, 1.0472692, -0.1545188, -0.77421004, -0.1093621, -0.6596783, 0.06699895, 0.5790889, -0.06009277)
 cast_shadow = 2
 pixel_size = 0.0625
 shaded = true
@@ -27,8 +27,17 @@ alpha_cut = 1
 texture_filter = 0
 texture = ExtResource("1_x3lju")
 
-[node name="Sprite3D_B" type="Sprite3D" parent="." unique_id=1040708055]
-transform = Transform3D(0.054260015, 0, 0.9985268, 0, 1, 0, -0.9985268, 0, 0.054260015, 0, 0.5625, 0)
+[node name="Sprite3D_B" type="Sprite3D" parent="." unique_id=1002079677]
+transform = Transform3D(-0.29219818, -0.16185117, -0.93403596, 0, 0.90410304, -0.18509492, 0.89343166, -0.052933667, -0.30547786, -0.09504593, 0.49855796, -0.031084895)
+cast_shadow = 2
+pixel_size = 0.0625
+shaded = true
+alpha_cut = 1
+texture_filter = 0
+texture = ExtResource("1_x3lju")
+
+[node name="Sprite3D_C" type="Sprite3D" parent="." unique_id=1780121683]
+transform = Transform3D(0.97854644, 0.025504822, 0.2044417, 0, 0.99230796, -0.12379391, -0.20602646, 0.12113809, 0.97101945, 0.016482126, 0.54817325, 0.07828371)
 cast_shadow = 2
 pixel_size = 0.0625
 shaded = true

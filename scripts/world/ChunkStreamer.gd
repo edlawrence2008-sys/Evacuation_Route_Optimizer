@@ -1364,8 +1364,32 @@ func _pump_unloads() -> void:
 		count += 1
 
 
-func _pick_foliage_scene_path(biome: String, riparian: bool, variant: int) -> String:
+func _pick_foliage_scene_path(
+	biome: String,
+	riparian: bool,
+	variant: int,
+	grass_only: bool = false
+) -> String:
 	var v: int = absi(variant)
+	if grass_only:
+		var gr: int = v % 100
+		if riparian:
+			return (
+				"res://scenes/placeables/foilage/foliage_tall_grass.tscn"
+				if gr < 55
+				else "res://scenes/placeables/foilage/foliage_small_grass.tscn"
+			)
+		if biome == "forest":
+			if gr < 50:
+				return "res://scenes/placeables/foilage/foliage_short_grass.tscn"
+			if gr < 80:
+				return "res://scenes/placeables/foilage/foliage_small_grass.tscn"
+			return "res://scenes/placeables/foilage/foliage_tall_grass.tscn"
+		if gr < 45:
+			return "res://scenes/placeables/foilage/foliage_short_grass.tscn"
+		if gr < 80:
+			return "res://scenes/placeables/foilage/foliage_small_grass.tscn"
+		return "res://scenes/placeables/foilage/foliage_tall_grass.tscn"
 	if biome == "beach":
 		if (v % 5) == 0:
 			return "res://scenes/placeables/foilage/foliage_manila_palm_tree_short_1.tscn"
@@ -1434,7 +1458,8 @@ func _spawn_chunk_foliage(chunk: Vector2i, spawns: Array) -> void:
 		var biome: String = String(entry.get("biome", "plains"))
 		var riparian: bool = bool(entry.get("riparian", false))
 		var variant: int = int(entry.get("variant", 0))
-		var path: String = _pick_foliage_scene_path(biome, riparian, variant)
+		var grass_only: bool = bool(entry.get("grass_only", false))
+		var path: String = _pick_foliage_scene_path(biome, riparian, variant, grass_only)
 		if path.is_empty():
 			continue
 		var packed: PackedScene = _foliage_scene_cache.get(path, null) as PackedScene
@@ -1448,8 +1473,17 @@ func _spawn_chunk_foliage(chunk: Vector2i, spawns: Array) -> void:
 		var inst := packed.instantiate() as Node3D
 		if inst == null:
 			continue
+		var v_abs: int = absi(variant)
+		if path.contains("grass"):
+			var jx: float = (float((v_abs >> 8) & 255) / 255.0 - 0.5) * 0.64
+			var jz: float = (float((v_abs >> 16) & 255) / 255.0 - 0.5) * 0.64
+			pos.x += jx
+			pos.z += jz
+			var scale_xz: float = lerpf(0.88, 1.14, float((v_abs >> 4) & 63) / 63.0)
+			var scale_y: float = lerpf(0.82, 1.22, float((v_abs >> 10) & 63) / 63.0)
+			inst.scale = Vector3(scale_xz, scale_y, scale_xz)
 		inst.position = _grid.to_global(pos) if _grid != null else pos
-		inst.rotation.y = float(absi(variant) % 360) * (TAU / 360.0)
+		inst.rotation.y = float(v_abs % 360) * (TAU / 360.0)
 		chunk_node.add_child(inst)
 
 

@@ -2558,15 +2558,17 @@ func _update_underwater_overlay() -> void:
 func _create_splash_pool() -> void:
 	var splash_tex := ResourceLoader.load(SPLASH_TEXTURE_PATH) as Texture2D
 	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_VERTEX
+	mat.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 	mat.alpha_scissor_threshold = 0.25
+	mat.render_priority = RenderOrder.WORLD_TRANSPARENT
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	mat.vertex_color_use_as_albedo = true
 	if splash_tex != null:
 		mat.albedo_texture = splash_tex
-	mat.albedo_color = Color(0.84, 0.96, 1.0, 1.0)
+	mat.albedo_color = Color(0.76, 0.89, 0.96, 1.0)
 
 	var quad := QuadMesh.new()
 	quad.size = Vector2(0.16, 0.16)
@@ -2910,7 +2912,8 @@ func _update_splash_3d(delta: float) -> void:
 func _create_mist_pool() -> void:
 	var mist_tex := ResourceLoader.load(MIST_TEXTURE_PATH) as Texture2D
 	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_VERTEX
+	mat.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.render_priority = RenderOrder.WORLD_TRANSPARENT
@@ -2918,7 +2921,7 @@ func _create_mist_pool() -> void:
 	mat.vertex_color_use_as_albedo = true
 	if mist_tex != null:
 		mat.albedo_texture = mist_tex
-	mat.albedo_color = Color(0.86, 0.95, 1.0, 0.42)
+	mat.albedo_color = Color(0.80, 0.90, 0.96, 0.36)
 
 	var quad := QuadMesh.new()
 	# Lock particle texels to exact 1/16 m block texel size

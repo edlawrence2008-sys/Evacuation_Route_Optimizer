@@ -52,6 +52,11 @@ func use(actor: Node, origin: Vector3, direction: Vector3) -> void:
 			fire.ignite()
 			return
 
+		var explosive := _find_explosive(collider as Node)
+		if explosive != null:
+			explosive.arm()
+			return
+
 		# Ordinary world blocks use the grid's WorldFire manager.
 		var world_fire := actor.get_tree().get_first_node_in_group("world_fire")
 		if world_fire != null:
@@ -70,5 +75,17 @@ func _find_fire(node: Node) -> FireComponent:
 		var fire := current.get_node_or_null("FireComponent") as FireComponent
 		if fire != null:
 			return fire
+		current = current.get_parent()
+	return null
+
+
+func _find_explosive(node: Node) -> ExplosiveComponent:
+	var current := node
+	while current != null:
+		if current is ExplosiveComponent:
+			return current as ExplosiveComponent
+		var exp_comp := ComponentLookup.find_explosive(current)
+		if exp_comp != null:
+			return exp_comp
 		current = current.get_parent()
 	return null

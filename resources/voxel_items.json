@@ -60,6 +60,12 @@
 			"scene": "res://scenes/placeables/device/device_switch.tscn",
 			"viewmodel": "scene"
 		},
+		"res://scenes/placeables/device/device_tnt.tscn": {
+			"icon": "res://resources/voxel_items/device_tnt.tres",
+			"mesh": "",
+			"scene": "res://scenes/placeables/device/device_tnt.tscn",
+			"viewmodel": "scene"
+		},
 		"res://scenes/placeables/env/env_animal.tscn": {
 			"icon": "res://resources/voxel_items/env_animal.tres",
 			"mesh": "",
@@ -276,6 +282,12 @@
 			"scene": "res://scenes/useables/sublevel_highlighter.tscn",
 			"viewmodel": "scene"
 		},
+		"res://scenes/useables/throwable_bomb.tscn": {
+			"icon": "res://resources/voxel_items/throwable_bomb.tres",
+			"mesh": "",
+			"scene": "res://scenes/useables/throwable_bomb.tscn",
+			"viewmodel": "scene"
+		},
 		"res://scenes/useables/water_flattener.tscn": {
 			"icon": "res://resources/voxel_items/water_flattener.tres",
 			"mesh": "",
@@ -301,5 +313,5 @@
 			"viewmodel": "scene"
 		}
 	},
-	"version": 1.0
+	"version": 1
 }

@@ -99,6 +99,7 @@ func mark_dirty() -> void:
 ## Updates the distance bands of existing batches in place. Distance changes do
 ## not need a 16k-instance rebuild.
 func apply_distance(far_distance: float, mid_distance: float) -> void:
+	SWAY.update_shader_fade_distances(far_distance, mid_distance)
 	for batch: Variant in _batches:
 		if not is_instance_valid(batch):
 			continue
@@ -219,6 +220,7 @@ func _rebuild(scan: Dictionary) -> void:
 
 		var multimesh := MultiMesh.new()
 		multimesh.transform_format = MultiMesh.TRANSFORM_3D
+		multimesh.use_custom_data = true
 		multimesh.mesh = quad
 		multimesh.instance_count = sprites.size()
 
@@ -227,6 +229,16 @@ func _rebuild(scan: Dictionary) -> void:
 			multimesh.set_instance_transform(
 				index,
 				sprite.global_transform
+			)
+			var plant_parent := sprite.get_parent() as Node3D
+			var plant_origin: Vector3 = (
+				plant_parent.global_position
+				if plant_parent != null
+				else sprite.global_position
+			)
+			multimesh.set_instance_custom_data(
+				index,
+				Color(plant_origin.x, plant_origin.y, plant_origin.z, 1.0)
 			)
 			_hide_sprite(sprite)
 

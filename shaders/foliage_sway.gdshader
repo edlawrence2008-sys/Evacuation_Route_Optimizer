@@ -14,12 +14,23 @@ uniform float sway_strength = 0.035;
 // Flip the view-space normal on back faces. Enabled only for grass materials;
 // other foliage keeps the default lighting.
 uniform bool flip_backface_normals = false;
-// Grass-only stable lighting: use a world-up normal and view direction so the
-// brightness depends on the sun, not on which crossed card faces the camera.
+// Grass-only stable lighting: use a world-up normal so brightness depends on
+// the sun rather than on which crossed card faces the camera.
 uniform bool stable_grass_shading = false;
 // Blend between the card normal and world-up. Fully up is stable but flat;
 // 0.75 keeps light from flipping between crossed cards while preserving shape.
 uniform float normal_up_bias : hint_range(0.0, 1.0, 0.01) = 0.75;
+// Grass grounding gradient (root AO -> sunlit tips) and gust highlight sheen.
+uniform float grass_root_ao : hint_range(0.0, 1.0, 0.01) = 0.42;
+uniform vec3 grass_tip_tint : source_color = vec3(1.10, 1.12, 0.94);
+uniform float gust_tint_strength : hint_range(0.0, 0.5, 0.01) = 0.16;
+// Steep top-down camera tilt so grass cards stay legible from overhead views.
+uniform float top_down_tilt_strength : hint_range(0.0, 0.5, 0.01) = 0.22;
+// Smooth distance fading (both styles can be toggled independently).
+uniform bool distance_shrink_fade = true;
+uniform bool distance_dither_fade = true;
+uniform float distance_fade_start = 120.0;
+uniform float distance_fade_end = 150.0;
 // World-space macro/micro tint variation for green foliage.
 uniform float tint_strength : hint_range(0.0, 1.0, 0.01) = 0.45;
 uniform float tint_scale : hint_range(0.005, 0.5, 0.005) = 0.06;
@@ -92,13 +103,43 @@ float foliage_value_noise(vec2 p) {
 varying vec2 v_world_xz;
 varying float v_gust_wave;
 varying float v_interact_rustle;
+varying float v_height_factor;
+varying float v_distance_fade;
 
 void vertex() {
-	v_world_xz = MODEL_MATRIX[3].xz;
-	float height_factor = clamp(1.0 - UV.y, 0.0, 1.0);
-	height_factor = height_factor * height_factor;
+	// Batched MultiMesh cards pass their parent clump origin in INSTANCE_CUSTOM
+	// (with alpha = 1.0) so offset cards within one clump share identical sway,
+	// tint noise, distance fade, and character push.
+	vec3 plant_origin = (INSTANCE_CUSTOM.a > 0.5) ? INSTANCE_CUSTOM.xyz : MODEL_MATRIX[3].xyz;
+	v_world_xz = plant_origin.xz;
+	float height_linear = clamp(1.0 - UV.y, 0.0, 1.0);
+	v_height_factor = height_linear;
+	float height_factor = height_linear * height_linear;
 
-	float phase = world_phase(MODEL_MATRIX[3].xyz);
+	// Smooth camera-distance fade factor: 1.0 near, 0.0 at/beyond distance_fade_end.
+	vec3 cam_pos = INV_VIEW_MATRIX[3].xyz;
+	float cam_dist = length(plant_origin - cam_pos);
+	float fade_range = max(distance_fade_end - distance_fade_start, 0.001);
+	v_distance_fade = (distance_fade_end > 0.0)
+		? clamp((distance_fade_end - cam_dist) / fade_range, 0.0, 1.0)
+		: 1.0;
+
+	if (distance_shrink_fade && v_distance_fade < 0.999) {
+		float shrink = smoothstep(0.0, 1.0, v_distance_fade);
+		VERTEX.y -= (1.0 - shrink) * height_linear * sway_height;
+	}
+
+	// Steep overhead camera perspective tilt: opens grass cards slightly along
+	// their local normal so tufts stay full from top-down planning angles.
+	// Clamp effective height so tall grass does not shear/splay excessively.
+	if (stable_grass_shading && top_down_tilt_strength > 0.0) {
+		vec3 cam_forward = -normalize(INV_VIEW_MATRIX[2].xyz);
+		float steepness = smoothstep(0.55, 0.95, abs(cam_forward.y));
+		float tilt_h = min(sway_height, 1.15);
+		VERTEX.z += steepness * top_down_tilt_strength * tilt_h * height_linear;
+	}
+
+	float phase = world_phase(plant_origin);
 	float speed = 0.85 + fract(phase * 0.15915494) * 0.4;
 	float t = TIME * speed + phase;
 
@@ -134,7 +175,7 @@ void vertex() {
 		npc_push_pos_2,
 		npc_push_pos_3
 	);
-	vec3 plant_pos = MODEL_MATRIX[3].xyz;
+	vec3 plant_pos = plant_origin;
 	v_interact_rustle = 0.0;
 	for (int i = 0; i < 5; i++) {
 		vec3 to_plant = plant_pos - pushers[i];
@@ -161,6 +202,19 @@ void vertex() {
 }
 
 void fragment() {
+	if (distance_dither_fade && v_distance_fade < 0.999) {
+		ivec2 px = ivec2(FRAGCOORD.xy) & ivec2(3);
+		float bayer4[16] = float[16](
+			0.0 / 16.0,  8.0 / 16.0,  2.0 / 16.0, 10.0 / 16.0,
+		   12.0 / 16.0,  4.0 / 16.0, 14.0 / 16.0,  6.0 / 16.0,
+			3.0 / 16.0, 11.0 / 16.0,  1.0 / 16.0,  9.0 / 16.0,
+		   15.0 / 16.0,  7.0 / 16.0, 13.0 / 16.0,  5.0 / 16.0
+		);
+		if (v_distance_fade <= bayer4[px.y * 4 + px.x]) {
+			discard;
+		}
+	}
+
 	vec4 tex = texture(albedo_tex, UV);
 	float g_mask = foliage_green_mask(tex.rgb);
 	if (g_mask > 0.01 && (sway_height > 1.2 || v_interact_rustle > 0.01)) {
@@ -179,6 +233,16 @@ void fragment() {
 		vec3 tint_mul = mix(tint_cool, tint_warm, t);
 		col *= mix(vec3(1.0), tint_mul, tint_strength * foliage_green_mask(col));
 	}
+	if (stable_grass_shading) {
+		// Measure root AO in world meters above the ground (~0.55m contact band)
+		// so tall grass (2.5m+) does not darken its entire lower half.
+		float height_meters = v_height_factor * sway_height;
+		float root_ao = mix(1.0 - grass_root_ao, 1.0, smoothstep(0.0, 0.55, height_meters));
+		float tip_start = mix(0.35, 0.55, smoothstep(1.2, 2.5, sway_height));
+		vec3 tip_mul = mix(vec3(1.0), grass_tip_tint, smoothstep(tip_start, 1.0, v_height_factor));
+		float gust_highlight = v_gust_wave * smoothstep(0.2, 1.0, v_height_factor) * gust_tint_strength;
+		col = col * root_ao * tip_mul + col * gust_highlight;
+	}
 	ALBEDO = col;
 	ALPHA = tex.a;
 	ALPHA_SCISSOR_THRESHOLD = 0.5;
@@ -190,18 +254,21 @@ void fragment() {
 		NORMAL_MAP_DEPTH = normal_strength;
 	}
 
+	// Flip backface normals BEFORE blending toward world-up so the remaining
+	// card-normal component never creates dark/bright seams between crossed cards.
+	if ((flip_backface_normals || stable_grass_shading) && !FRONT_FACING) {
+		NORMAL = -NORMAL;
+	}
 	if (stable_grass_shading) {
 		vec3 up_view = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
 		NORMAL = normalize(mix(NORMAL, up_view, normal_up_bias));
-	} else if (flip_backface_normals && !FRONT_FACING) {
-		NORMAL = -NORMAL;
 	}
 }
 
 void light() {
 	vec3 up_view = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
 	vec3 n = normalize(NORMAL);
-	vec3 v = stable_grass_shading ? up_view : normalize(VIEW);
+	vec3 v = normalize(VIEW);
 	vec3 l = normalize(LIGHT);
 	// Bias the card normal upward so thin, vertical foliage still catches light.
 	// NORMAL was already biased toward up for stable grass in fragment(); use it

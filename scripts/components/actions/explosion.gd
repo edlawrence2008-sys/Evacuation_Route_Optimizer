@@ -19,9 +19,77 @@ static func explode(
 	terrain_radius: float = 0.0
 ) -> void:
 	damage_area(source, center, radius, damage)
+	_apply_blast_impulse(source, center, radius, damage)
+	_trigger_chain_explosives(source, center, radius)
 
 	if terrain_radius > 0.0:
 		_remove_terrain(source, center, terrain_radius)
+
+
+static func _apply_blast_impulse(
+	source: Node,
+	center: Vector3,
+	radius: float,
+	damage: float
+) -> void:
+	var world := _world_of(source)
+	if world == null or radius <= 0.0:
+		return
+
+	if _damage_sphere == null:
+		_damage_sphere = SphereShape3D.new()
+	_damage_sphere.radius = maxf(radius, 0.1)
+
+	if _damage_query == null:
+		_damage_query = PhysicsShapeQueryParameters3D.new()
+		_damage_query.shape = _damage_sphere
+		_damage_query.collide_with_areas = false
+		_damage_query.collide_with_bodies = true
+		_damage_query.collision_mask = 0x7FFFFFFE
+	_damage_query.transform = Transform3D(Basis.IDENTITY, center)
+
+	var base_impulse := clampf(damage * 0.12, 4.0, 28.0)
+	var seen: Dictionary = {}
+	for hit in world.direct_space_state.intersect_shape(_damage_query, 64):
+		var collider: Object = hit.get("collider")
+		if collider is RigidBody3D:
+			var rb := collider as RigidBody3D
+			var id := rb.get_instance_id()
+			if seen.has(id):
+				continue
+			seen[id] = true
+			var offset := rb.global_position - center
+			var dist := offset.length()
+			var falloff := clampf(1.0 - (dist / maxf(radius, 0.1)), 0.15, 1.0)
+			var dir := (offset.normalized() if dist > 0.01 else Vector3.UP)
+			dir = (dir + Vector3.UP * 0.35).normalized()
+			rb.apply_central_impulse(dir * base_impulse * falloff)
+
+
+static func _trigger_chain_explosives(
+	source: Node,
+	center: Vector3,
+	radius: float
+) -> void:
+	if source == null or not source.is_inside_tree() or radius <= 0.0:
+		return
+	var tree := source.get_tree()
+	if tree == null:
+		return
+	var source_parent := source.get_parent()
+	for node in tree.get_nodes_in_group("explosives"):
+		if not (node is ExplosiveComponent):
+			continue
+		var exp_comp := node as ExplosiveComponent
+		if exp_comp == source or exp_comp.get_parent() == source_parent:
+			continue
+		var owner_3d := exp_comp.get_parent() as Node3D
+		if owner_3d == null:
+			continue
+		var dist := owner_3d.global_position.distance_to(center)
+		if dist <= radius:
+			var delay := lerpf(0.18, 0.45, clampf(dist / maxf(radius, 0.1), 0.0, 1.0))
+			exp_comp.arm_with_delay(delay)
 
 
 ## Applies damage to every HealthComponent/`take_damage` target in range.

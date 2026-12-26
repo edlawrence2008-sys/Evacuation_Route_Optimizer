@@ -1,0 +1,184 @@
+[gd_scene load_steps=19 format=3]
+
+[ext_resource type="Script" path="res://scripts/placeables/device_tnt.gd" id="1_root"]
+[ext_resource type="Script" path="res://scripts/components/interactable_component.gd" id="2_interact"]
+[ext_resource type="Script" path="res://scripts/components/actions/explosive_component.gd" id="3_explosive"]
+[ext_resource type="Script" path="res://scripts/components/logic/logic_explosive_component.gd" id="4_logic"]
+[ext_resource type="Script" path="res://scripts/components/logic/wire_port.gd" id="5_port"]
+
+[sub_resource type="StandardMaterial3D" id="Mat_body"]
+albedo_color = Color(0.8, 0.15, 0.13, 1)
+roughness = 0.65
+
+[sub_resource type="StandardMaterial3D" id="Mat_cap"]
+albedo_color = Color(0.22, 0.18, 0.16, 1)
+roughness = 0.8
+
+[sub_resource type="StandardMaterial3D" id="Mat_band"]
+albedo_color = Color(0.95, 0.92, 0.85, 1)
+roughness = 0.7
+
+[sub_resource type="StandardMaterial3D" id="Mat_fuse"]
+albedo_color = Color(0.74, 0.62, 0.44, 1)
+roughness = 0.9
+
+[sub_resource type="StandardMaterial3D" id="Mat_spark"]
+albedo_color = Color(1, 0.82, 0.25, 1)
+emission_enabled = true
+emission = Color(1, 0.6, 0.1, 1)
+emission_energy_multiplier = 4.0
+
+[sub_resource type="StandardMaterial3D" id="Mat_in"]
+albedo_color = Color(0.2, 0.65, 1, 1)
+emission_enabled = true
+emission = Color(0.15, 0.5, 0.9, 1)
+emission_energy_multiplier = 0.5
+
+[sub_resource type="BoxMesh" id="Mesh_body"]
+size = Vector3(0.92, 0.92, 0.92)
+material = SubResource("Mat_body")
+
+[sub_resource type="BoxMesh" id="Mesh_cap"]
+size = Vector3(0.94, 0.12, 0.94)
+material = SubResource("Mat_cap")
+
+[sub_resource type="BoxMesh" id="Mesh_band"]
+size = Vector3(0.935, 0.28, 0.935)
+material = SubResource("Mat_band")
+
+[sub_resource type="CylinderMesh" id="Mesh_fuse"]
+top_radius = 0.03
+bottom_radius = 0.035
+height = 0.22
+material = SubResource("Mat_fuse")
+
+[sub_resource type="SphereMesh" id="Mesh_spark"]
+radius = 0.07
+height = 0.14
+material = SubResource("Mat_spark")
+
+[sub_resource type="BoxMesh" id="Mesh_peg_in"]
+size = Vector3(0.1, 0.07, 0.1)
+material = SubResource("Mat_in")
+
+[sub_resource type="BoxShape3D" id="Shape_solid"]
+size = Vector3(0.92, 0.92, 0.92)
+
+[sub_resource type="BoxShape3D" id="Shape_select"]
+size = Vector3(0.96, 1.0, 0.96)
+
+[node name="DeviceTNT" type="Node3D" groups=["device", "placeables"]]
+script = ExtResource("1_root")
+
+[node name="Visuals" type="Node3D" parent="."]
+
+[node name="Body" type="MeshInstance3D" parent="Visuals"]
+position = Vector3(0, 0.46, 0)
+mesh = SubResource("Mesh_body")
+
+[node name="BottomCap" type="MeshInstance3D" parent="Visuals"]
+position = Vector3(0, 0.06, 0)
+mesh = SubResource("Mesh_cap")
+
+[node name="TopCap" type="MeshInstance3D" parent="Visuals"]
+position = Vector3(0, 0.86, 0)
+mesh = SubResource("Mesh_cap")
+
+[node name="Band" type="MeshInstance3D" parent="Visuals"]
+position = Vector3(0, 0.46, 0)
+mesh = SubResource("Mesh_band")
+
+[node name="LabelFront" type="Label3D" parent="Visuals"]
+position = Vector3(0, 0.46, 0.472)
+pixel_size = 0.0055
+text = "TNT"
+font_size = 44
+outline_size = 0
+modulate = Color(0.1, 0.08, 0.08, 1)
+
+[node name="LabelBack" type="Label3D" parent="Visuals"]
+position = Vector3(0, 0.46, -0.472)
+rotation = Vector3(0, 3.14159, 0)
+pixel_size = 0.0055
+text = "TNT"
+font_size = 44
+outline_size = 0
+modulate = Color(0.1, 0.08, 0.08, 1)
+
+[node name="LabelRight" type="Label3D" parent="Visuals"]
+position = Vector3(0.472, 0.46, 0)
+rotation = Vector3(0, 1.5708, 0)
+pixel_size = 0.0055
+text = "TNT"
+font_size = 44
+outline_size = 0
+modulate = Color(0.1, 0.08, 0.08, 1)
+
+[node name="LabelLeft" type="Label3D" parent="Visuals"]
+position = Vector3(-0.472, 0.46, 0)
+rotation = Vector3(0, -1.5708, 0)
+pixel_size = 0.0055
+text = "TNT"
+font_size = 44
+outline_size = 0
+modulate = Color(0.1, 0.08, 0.08, 1)
+
+[node name="Fuse" type="MeshInstance3D" parent="Visuals"]
+position = Vector3(0, 0.99, 0)
+rotation = Vector3(0, 0, -0.22)
+mesh = SubResource("Mesh_fuse")
+
+[node name="FuseSpark" type="MeshInstance3D" parent="Visuals"]
+visible = false
+position = Vector3(0.03, 1.1, 0)
+mesh = SubResource("Mesh_spark")
+
+[node name="SparkLight" type="OmniLight3D" parent="Visuals"]
+visible = false
+position = Vector3(0.03, 1.12, 0)
+light_color = Color(1, 0.72, 0.25, 1)
+light_energy = 2.0
+omni_range = 4.0
+
+[node name="PortIn" type="Marker3D" parent="."]
+position = Vector3(-0.49, 0.16, 0)
+script = ExtResource("5_port")
+role = 0
+input_index = 0
+target_component_path = NodePath("../LogicExplosive")
+coupling_radius = 0.22
+
+[node name="PegIn" type="MeshInstance3D" parent="PortIn"]
+mesh = SubResource("Mesh_peg_in")
+
+[node name="StaticBody3D" type="StaticBody3D" parent="."]
+collision_layer = 1
+collision_mask = 0
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="StaticBody3D"]
+position = Vector3(0, 0.46, 0)
+shape = SubResource("Shape_solid")
+
+[node name="SelectionArea" type="Area3D" parent="."]
+collision_layer = 7
+collision_mask = 3
+monitoring = false
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="SelectionArea"]
+position = Vector3(0, 0.5, 0)
+shape = SubResource("Shape_select")
+
+[node name="Interactable" type="Node" parent="."]
+script = ExtResource("2_interact")
+interact_prompt = "Light TNT"
+
+[node name="Explosive" type="Node" parent="."]
+script = ExtResource("3_explosive")
+fuse_time = 2.5
+radius = 5.0
+terrain_radius = 2.5
+damage = 120.0
+
+[node name="LogicExplosive" type="Node" parent="."]
+script = ExtResource("4_logic")
+explosive_path = NodePath("../Explosive")

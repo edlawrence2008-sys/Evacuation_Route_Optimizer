@@ -11,9 +11,9 @@ extends Node
 ## spreading or consuming the block.
 
 const BLOCK_MATERIALS = preload("res://scripts/block_materials.gd")
-const FIRE_TEXTURE: Texture2D = preload("res://textures/specialblocks/fire.png")
-const FIRE_SHADER = preload("res://shaders/fire_billboard.gdshader")
-const FIRE_FRAME_SIZE: int = 16
+const FIRE_SHADER = preload("res://shaders/fire_procedural.gdshader")
+const MAX_FIRE_LIGHTS: int = 3
+const LIGHT_CLUSTER_DIST_SQ: float = 36.0 # 6.0 m cluster separation
 const NEIGHBOURS_6: Array[Vector3i] = [
 	Vector3i(0, 1, 0),
 	Vector3i(0, -1, 0),
@@ -66,8 +66,10 @@ var _multimesh: MultiMesh = null
 ## so each chunk's flames have a tight AABB and sort accurately against glass/water.
 var _chunk_visuals: Dictionary = {}
 var _material: ShaderMaterial = null
-var _quad_mesh: QuadMesh = null
+var _fire_mesh: ArrayMesh = null
 var _light: OmniLight3D = null
+var _lights: Array[OmniLight3D] = []
+var _light_base_energies: PackedFloat32Array = PackedFloat32Array()
 var _base_light_energy: float = 1.5
 
 ## item id -> flammability; avoids re-parsing material names every spread roll.
@@ -220,12 +222,6 @@ func refresh_visual() -> void:
 	_refresh_visual()
 
 
-## Frame count follows the actual strip height, so replacing fire.png with a
-## different-length animation needs no code change (one column of 16 px frames).
-static func fire_frame_count() -> int:
-	return maxi(1, int(float(FIRE_TEXTURE.get_height()) / float(FIRE_FRAME_SIZE)))
-
-
 func _physics_process(delta: float) -> void:
 	step_fire(delta)
 
@@ -303,7 +299,8 @@ func step_fire(delta: float) -> void:
 	)
 	if topology_changed:
 		_notify_hazard_fire_changed()
-		_refresh_visual()
+	# Refresh on every 0.5 s fire tick so fuel-driven intensity visibly cools down.
+	_refresh_visual()
 
 
 func _try_spread(cell: Vector3i) -> void:
@@ -482,13 +479,20 @@ func _cell_visual_pos(cell: Vector3i) -> Vector3:
 
 
 func _process(_delta: float) -> void:
-	if not is_instance_valid(_light) or not _light.visible:
-		set_process(false)
-		return
+	var any_visible := false
 	var t := Time.get_ticks_msec() * 0.008
-	_light.light_energy = _base_light_energy * (
-		0.88 + 0.12 * sin(t) + 0.06 * sin(t * 2.7 + 1.4)
-	)
+	for i in _lights.size():
+		var l := _lights[i]
+		if not is_instance_valid(l) or not l.visible:
+			continue
+		any_visible = true
+		var base_e := _light_base_energies[i] if i < _light_base_energies.size() else _base_light_energy
+		var ph := float(i) * 1.9
+		l.light_energy = base_e * (
+			0.88 + 0.12 * sin(t + ph) + 0.06 * sin(t * 2.7 + 1.4 + ph)
+		)
+	if not any_visible:
+		set_process(false)
 
 
 func _refresh_visual() -> void:
@@ -500,16 +504,16 @@ func _refresh_visual() -> void:
 			var node: MultiMeshInstance3D = entry.get("node") as MultiMeshInstance3D
 			if is_instance_valid(node):
 				node.visible = false
-		if is_instance_valid(_light):
-			_light.visible = false
+		for l in _lights:
+			if is_instance_valid(l):
+				l.visible = false
 		set_process(false)
 		return
 
 	var attached_local := visual_parent != null and is_instance_valid(visual_parent)
 	_ensure_fire_material_and_light()
 
-	var centroid := Vector3.ZERO
-	var count := 0
+	var all_positions: Array[Vector3] = []
 	var total_instances := 0
 
 	if attached_local:
@@ -523,8 +527,7 @@ func _refresh_visual() -> void:
 			var pos := _cell_visual_pos(cell)
 			minimum = minimum.min(pos)
 			maximum = maximum.max(pos)
-			centroid += pos
-			count += 1
+			all_positions.append(pos)
 			var phase := fposmod(
 				float(cell.x * 37 + cell.y * 61 + cell.z * 19) * 0.017,
 				1.0
@@ -575,8 +578,7 @@ func _refresh_visual() -> void:
 				var pos := _cell_visual_pos(cell)
 				bmin = bmin.min(pos)
 				bmax = bmax.max(pos)
-				centroid += pos
-				count += 1
+				all_positions.append(pos)
 				var phase := fposmod(
 					float(cell.x * 37 + cell.y * 61 + cell.z * 19) * 0.017,
 					1.0
@@ -595,19 +597,7 @@ func _refresh_visual() -> void:
 				)
 			total_instances += bidx
 
-	if is_instance_valid(_light):
-		_light.visible = total_instances > 0
-		if _light.visible and count > 0:
-			var center_avg := centroid / float(count)
-			if attached_local:
-				_light.position = center_avg + Vector3.UP * (host.cell_size().y * 0.5 + 0.4)
-			else:
-				_light.global_position = center_avg + Vector3.UP * 0.85
-			_base_light_energy = clampf(1.35 + sqrt(float(count)) * 0.25, 1.35, 2.8)
-			_light.omni_range = clampf(4.5 + sqrt(float(count)) * 0.85, 4.5, 11.0)
-			set_process(true)
-		else:
-			set_process(false)
+	_update_cluster_lights(all_positions, total_instances, attached_local)
 
 
 ## Places an upright flame on the top face when exposed upward, or on exposed
@@ -623,13 +613,26 @@ func _append_flame_instances_into(
 	if not _host_valid() or not host.has_cell(cell) or start_idx >= max_instances:
 		return start_idx
 	var size: Vector3 = host.cell_size()
+	var fuel_val := float(burning_cells.get(cell, SURFACE_FUEL))
+	var intensity := clampf(fuel_val / maxf(burn_fuel, 0.01), 0.14, 1.0)
+	var flammability := clampf(_cell_flammability(cell), 0.05, 1.0)
+	var burning_neighbors := 0
+	for dir: Vector3i in SIDE_DIRS:
+		if burning_cells.has(cell + dir):
+			burning_neighbors += 1
+	var neighbor_heat := float(burning_neighbors) * 0.25
+
 	if not host.has_cell(cell + Vector3i(0, 1, 0)):
 		var top_pos := center + Vector3.UP * (size.y * 0.48)
+		var yaw := phase * TAU
 		target_mm.set_instance_transform(
 			start_idx,
-			Transform3D(Basis.IDENTITY, top_pos)
+			Transform3D(Basis(Vector3.UP, yaw), top_pos)
 		)
-		target_mm.set_instance_custom_data(start_idx, Color(phase, 0.0, 0.0, 0.0))
+		target_mm.set_instance_custom_data(
+			start_idx,
+			Color(phase, intensity, neighbor_heat, flammability)
+		)
 		return start_idx + 1
 
 	var idx := start_idx
@@ -647,31 +650,184 @@ func _append_flame_instances_into(
 		target_mm.set_instance_transform(idx, Transform3D(side_basis, side_pos))
 		target_mm.set_instance_custom_data(
 			idx,
-			Color(fposmod(phase + float(idx) * 0.13, 1.0), 0.0, 0.0, 0.0)
+			Color(fposmod(phase + float(idx) * 0.13, 1.0), intensity, neighbor_heat, -flammability)
 		)
 		idx += 1
 	return idx
 
 
+## Builds a 4-plane volumetric VFire-style flame cluster (8 triangles, 16 vertices):
+##   - 2 crossed inner planes (1.0 m x 1.5 m -> exact 16x24 1/16 m square texels)
+##   - 2 outer offset planes leaning slightly inward (1.0 m x 1.5 m -> exact 1/16 m texels)
+## All growth/shrinkage happens procedurally in the fragment shader without scaling vertices.
+static func _build_fire_mesh() -> ArrayMesh:
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var uv2s := PackedVector2Array()
+	var indices := PackedInt32Array()
+
+	# Inner crossed planes (45° and 135°): exact 1.0 m wide x 1.5 m tall
+	var inner_half_w := 0.50
+	var mesh_h := 1.50
+	for i in 2:
+		var ang := (PI * 0.25) + float(i) * (PI * 0.5)
+		var ca := cos(ang)
+		var sa := sin(ang)
+		var right := Vector3(ca * inner_half_w, 0.0, sa * inner_half_w)
+		var nrm := Vector3(-sa, 0.0, ca)
+		var pid := float(i) * 0.25
+		var base_v := verts.size()
+
+		verts.append(-right)
+		verts.append(right)
+		verts.append(right + Vector3(0.0, mesh_h, 0.0))
+		verts.append(-right + Vector3(0.0, mesh_h, 0.0))
+		for _k in 4:
+			normals.append(nrm)
+			uv2s.append(Vector2(pid, 0.0))
+		uvs.append(Vector2(0.0, 0.0))
+		uvs.append(Vector2(1.0, 0.0))
+		uvs.append(Vector2(1.0, 1.0))
+		uvs.append(Vector2(0.0, 1.0))
+		indices.append_array([
+			base_v, base_v + 1, base_v + 2,
+			base_v, base_v + 2, base_v + 3,
+		])
+
+	# Outer offset planes hugging the block perimeter and leaning slightly inward
+	var outer_half_w := 0.50
+	var offset_dist := 0.22
+	var lean_in := 0.14
+	for i in 2:
+		var ang := float(i) * (PI * 0.5)
+		var ca := cos(ang)
+		var sa := sin(ang)
+		var right := Vector3(ca * outer_half_w, 0.0, sa * outer_half_w)
+		var out_dir := Vector3(-sa, 0.0, ca)
+		var sign_dir := 1.0 if i == 0 else -1.0
+		var base_off := out_dir * (offset_dist * sign_dir)
+		var top_off := out_dir * ((offset_dist - lean_in) * sign_dir)
+		var pid := 0.5 + float(i) * 0.25
+		var base_v := verts.size()
+
+		verts.append(-right + base_off)
+		verts.append(right + base_off)
+		verts.append(right + top_off + Vector3(0.0, mesh_h, 0.0))
+		verts.append(-right + top_off + Vector3(0.0, mesh_h, 0.0))
+		for _k in 4:
+			normals.append(out_dir * sign_dir)
+			uv2s.append(Vector2(pid, 0.0))
+		uvs.append(Vector2(0.0, 0.0))
+		uvs.append(Vector2(1.0, 0.0))
+		uvs.append(Vector2(1.0, 1.0))
+		uvs.append(Vector2(0.0, 1.0))
+		indices.append_array([
+			base_v, base_v + 1, base_v + 2,
+			base_v, base_v + 2, base_v + 3,
+		])
+
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_TEX_UV2] = uv2s
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+
+func _update_cluster_lights(
+	positions: Array[Vector3],
+	total_instances: int,
+	attached_local: bool
+) -> void:
+	if _lights.is_empty():
+		set_process(false)
+		return
+	if total_instances <= 0 or positions.is_empty():
+		for l in _lights:
+			if is_instance_valid(l):
+				l.visible = false
+		set_process(false)
+		return
+
+	# Greedy spatial clustering into up to MAX_FIRE_LIGHTS pools (6 m separation).
+	var seeds: Array[Vector3] = []
+	var sums: Array[Vector3] = []
+	var counts: PackedInt32Array = PackedInt32Array()
+	for pos: Vector3 in positions:
+		var best_ci := -1
+		var best_d := LIGHT_CLUSTER_DIST_SQ
+		for ci in seeds.size():
+			var d := pos.distance_squared_to(seeds[ci])
+			if d < best_d:
+				best_d = d
+				best_ci = ci
+		if best_ci >= 0:
+			sums[best_ci] += pos
+			counts[best_ci] += 1
+		elif seeds.size() < MAX_FIRE_LIGHTS:
+			seeds.append(pos)
+			sums.append(pos)
+			counts.append(1)
+		else:
+			# Assign to nearest existing cluster
+			var near_ci := 0
+			var near_d := pos.distance_squared_to(seeds[0])
+			for ci in range(1, seeds.size()):
+				var d := pos.distance_squared_to(seeds[ci])
+				if d < near_d:
+					near_d = d
+					near_ci = ci
+			sums[near_ci] += pos
+			counts[near_ci] += 1
+
+	var y_off := (host.cell_size().y * 0.5 + 0.4) if attached_local else 0.85
+	for i in _lights.size():
+		var l := _lights[i]
+		if not is_instance_valid(l):
+			continue
+		if i < seeds.size() and counts[i] > 0:
+			var c_avg := sums[i] / float(counts[i])
+			if attached_local:
+				l.position = c_avg + Vector3.UP * y_off
+			else:
+				l.global_position = c_avg + Vector3.UP * y_off
+			var energy := clampf(1.30 + sqrt(float(counts[i])) * 0.25, 1.30, 2.75)
+			_light_base_energies[i] = energy
+			l.light_energy = energy
+			l.omni_range = clampf(4.5 + sqrt(float(counts[i])) * 0.85, 4.5, 10.5)
+			l.visible = true
+		else:
+			l.visible = false
+	_base_light_energy = _light_base_energies[0] if _light_base_energies.size() > 0 else 1.5
+	set_process(true)
+
+
 func _ensure_fire_material_and_light() -> void:
-	if _quad_mesh == null:
-		_quad_mesh = QuadMesh.new()
-		_quad_mesh.size = Vector2(0.92, 1.05)
-		_quad_mesh.center_offset = Vector3(0.0, 0.48, 0.0)
+	if _fire_mesh == null:
+		_fire_mesh = _build_fire_mesh()
 	if _material == null:
 		_material = ShaderMaterial.new()
 		_material.shader = FIRE_SHADER
 		_material.render_priority = RenderOrder.WORLD_TRANSPARENT
-		_material.set_shader_parameter("fire_texture", FIRE_TEXTURE)
-		_material.set_shader_parameter("frame_count", fire_frame_count())
-		_material.set_shader_parameter("frames_per_second", 14.0)
-	if _light == null or not is_instance_valid(_light):
-		_light = OmniLight3D.new()
-		_light.light_color = Color(1.0, 0.46, 0.12, 1.0)
-		_light.light_energy = _base_light_energy
-		_light.omni_range = 4.5
-		_light.shadow_enabled = false
-		_attach_visual(_light)
+	if _lights.is_empty():
+		_light_base_energies.resize(MAX_FIRE_LIGHTS)
+		for i in MAX_FIRE_LIGHTS:
+			var l := OmniLight3D.new()
+			l.name = "FireClusterLight_%d" % i
+			l.light_color = Color(1.0, 0.46, 0.12, 1.0)
+			l.light_energy = _base_light_energy
+			l.omni_range = 4.5
+			l.shadow_enabled = false
+			l.visible = false
+			_attach_visual(l)
+			_lights.append(l)
+			_light_base_energies[i] = _base_light_energy
+		_light = _lights[0]
 
 
 func _ensure_chunk_fire_visual(ck: Vector2i, min_capacity: int) -> Dictionary:
@@ -691,7 +847,7 @@ func _ensure_chunk_fire_visual(ck: Vector2i, min_capacity: int) -> Dictionary:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_custom_data = true
-	mm.mesh = _quad_mesh
+	mm.mesh = _fire_mesh
 	mm.instance_count = maxi(min_capacity, 64)
 	mm.visible_instance_count = 0
 	node.multimesh = mm
@@ -715,7 +871,7 @@ func _ensure_fire_visual() -> void:
 	_multimesh = MultiMesh.new()
 	_multimesh.transform_format = MultiMesh.TRANSFORM_3D
 	_multimesh.use_custom_data = true
-	_multimesh.mesh = _quad_mesh
+	_multimesh.mesh = _fire_mesh
 	_multimesh.instance_count = max_burning_cells * 4
 	_multimesh.visible_instance_count = 0
 	_visual.multimesh = _multimesh
@@ -748,5 +904,8 @@ func _exit_tree() -> void:
 	if not freed_visual and is_instance_valid(_visual):
 		_visual.queue_free()
 	_visual = null
-	if is_instance_valid(_light):
-		_light.queue_free()
+	for l in _lights:
+		if is_instance_valid(l):
+			l.queue_free()
+	_lights.clear()
+	_light = null

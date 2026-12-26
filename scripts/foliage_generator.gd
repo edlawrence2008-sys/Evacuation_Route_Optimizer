@@ -104,7 +104,8 @@ static func _build_scene(
 	root.add_to_group("foliage")
 
 	var is_billboard := scene_stem.to_lower().ends_with("_billboard")
-	_ensure_sprites(root, texture, is_billboard)
+	var is_grass := scene_stem.to_lower().contains("grass")
+	_ensure_sprites(root, texture, is_billboard, is_grass)
 	_ensure_selection_area(root, texture)
 	_ensure_leaf_emitter(root, texture, scene_stem)
 	_set_scene_owner(root, root)
@@ -195,7 +196,8 @@ static func _write_root_groups(output_path: String, scene_stem: String) -> void:
 static func _ensure_sprites(
 	root: Node3D,
 	texture: Texture2D,
-	billboard: bool
+	billboard: bool,
+	is_grass: bool = false
 ) -> void:
 	var old_sprites: Array[Node] = []
 
@@ -212,6 +214,36 @@ static func _ensure_sprites(
 		return
 
 	var random_yaw := _stable_yaw(String(texture.resource_path))
+	if is_grass:
+		# Kammerbild-style 3-card clump: 120-degree radial spread, slight XZ
+		# offset from center, per-card scale variation, and subtle outward tilt
+		# so tufts look full from both low and steep top-down camera angles.
+		var card_specs: Array[Dictionary] = [
+			{"name": "Sprite3D_A", "yaw": 0.0, "offset": 0.09, "scale": Vector3(1.04, 1.06, 1.0), "tilt_deg": 10.0},
+			{"name": "Sprite3D_B", "yaw": TAU / 3.0, "offset": 0.10, "scale": Vector3(0.94, 0.92, 1.0), "tilt_deg": 12.0},
+			{"name": "Sprite3D_C", "yaw": 2.0 * TAU / 3.0, "offset": 0.08, "scale": Vector3(1.00, 1.00, 1.0), "tilt_deg": 8.0},
+		]
+		var base_height: float = maxf(float(texture.get_height()) * PIXEL_SIZE, 0.5)
+		# Keep outward splay proportional to 1m grass so tall grass (2.5m+) does
+		# not flare out like a wide funnel at the top.
+		var tilt_height_scale: float = minf(1.0, 1.0 / base_height)
+		for spec in card_specs:
+			var yaw: float = random_yaw + float(spec["yaw"])
+			var sprite := _make_sprite(String(spec["name"]), texture, yaw, false)
+			var card_scale: Vector3 = spec["scale"]
+			var tilt_rad: float = deg_to_rad(float(spec["tilt_deg"]) * tilt_height_scale)
+			var offset_r: float = float(spec["offset"])
+			var world_height: float = base_height * card_scale.y
+			sprite.scale = card_scale
+			sprite.rotation.x = tilt_rad
+			sprite.position = Vector3(
+				sin(yaw) * offset_r,
+				maxf(world_height * 0.5 * cos(tilt_rad) - 0.01, 0.01),
+				cos(yaw) * offset_r
+			)
+			root.add_child(sprite)
+		return
+
 	root.add_child(
 		_make_sprite("Sprite3D_A", texture, random_yaw + PI * 0.25, false)
 	)

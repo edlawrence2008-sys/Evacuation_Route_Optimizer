@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/components/actions/explosion_effect.gd" id="1_effect"]
+
+[node name="ExplosionEffect" type="Node3D"]
+script = ExtResource("1_effect")

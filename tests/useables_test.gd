@@ -187,7 +187,155 @@ func _run() -> void:
 			icon != null
 		)
 
+	_test_throwable_bomb()
+	_test_placeable_tnt()
+
 	_finish()
+
+
+func _test_throwable_bomb() -> void:
+	var bomb_path := "res://scenes/useables/throwable_bomb.tscn"
+	_expect(
+		"catalog lists the throwable bomb",
+		HUD_SCRIPT.USEABLE_SCENE_PATHS.has(bomb_path)
+	)
+	var bomb_packed := load(bomb_path) as PackedScene
+	_expect("throwable bomb scene loads", bomb_packed != null)
+	if bomb_packed == null:
+		return
+
+	var bomb_root: Node = bomb_packed.instantiate()
+	var bomb_comp: UseComponent = null
+	for child in bomb_root.get_children():
+		if child is UseComponent:
+			bomb_comp = child
+			break
+	_expect("throwable bomb owns a UseComponent", bomb_comp != null)
+	if bomb_comp != null:
+		_expect(
+			"bomb component script is throwable_bomb_component.gd",
+			bomb_comp.get_script().resource_path.ends_with(
+				"throwable_bomb_component.gd"
+			)
+		)
+		_expect(
+			"bomb has a description",
+			not String(bomb_comp.get("description")).is_empty()
+		)
+		for prop_name in [
+			"throw_speed", "blast_radius", "terrain_radius",
+			"damage", "fuse_time", "detonate_on_impact", "projectile_scene"
+		]:
+			_expect("bomb exposes %s" % prop_name, prop_name in bomb_comp)
+
+		# Verify throwing spawns a configured projectile in the scene tree.
+		var world_root := Node3D.new()
+		root.add_child(world_root)
+		current_scene = world_root
+
+		var actor := Node3D.new()
+		world_root.add_child(actor)
+		bomb_comp.get_parent().remove_child(bomb_comp)
+		bomb_comp.owner = null
+		world_root.add_child(bomb_comp)
+
+		bomb_comp.use(actor, Vector3(0, 2, 0), Vector3.FORWARD)
+		var spawned: ProjectileComponent = null
+		for child in world_root.get_children():
+			if child is ProjectileComponent:
+				spawned = child as ProjectileComponent
+				break
+		_expect("primary use spawns a bomb projectile", spawned != null)
+		if spawned != null:
+			_expect("primary bomb defaults to impact detonation", spawned.detonate_on_impact)
+			var exp_comp := ComponentLookup.find_explosive(spawned)
+			_expect("bomb projectile owns an ExplosiveComponent", exp_comp != null)
+			spawned.queue_free()
+
+		# Alt use lobs a bouncing fuse bomb.
+		bomb_comp.set("_next_use_msec", 0)
+		bomb_comp.alt_use(actor, Vector3(0, 2, 0), Vector3.FORWARD)
+		var alt_proj: ProjectileComponent = null
+		for child in world_root.get_children():
+			if child is ProjectileComponent and not child.is_queued_for_deletion():
+				alt_proj = child as ProjectileComponent
+				break
+		_expect("alt use spawns a bouncing fuse bomb", alt_proj != null)
+		if alt_proj != null:
+			_expect("alt bomb disables impact detonation", not alt_proj.detonate_on_impact)
+			var alt_exp := ComponentLookup.find_explosive(alt_proj)
+			_expect("alt bomb arms its fuse on ready", alt_exp != null and alt_exp.is_armed())
+			alt_proj.queue_free()
+
+		current_scene = null
+		world_root.free()
+	bomb_root.free()
+
+
+func _test_placeable_tnt() -> void:
+	var tnt_path := "res://scenes/placeables/device/device_tnt.tscn"
+	var tnt_packed := load(tnt_path) as PackedScene
+	_expect("TNT placeable scene loads", tnt_packed != null)
+	if tnt_packed == null:
+		return
+
+	var icon: Texture2D = VOXEL_ITEMS.icon_for_scene(tnt_packed)
+	_expect("TNT placeable has an icon", icon != null)
+
+	var world_root := Node3D.new()
+	root.add_child(world_root)
+	current_scene = world_root
+
+	var tnt_a := tnt_packed.instantiate() as Node3D
+	world_root.add_child(tnt_a)
+	_expect("TNT is in placeables group", tnt_a.is_in_group("placeables"))
+	_expect("TNT is in device group", tnt_a.is_in_group("device"))
+	_expect(
+		"TNT has a description",
+		not String(tnt_a.get("description")).is_empty()
+	)
+
+	var exp_a := ComponentLookup.find_explosive(tnt_a)
+	var inter_a := ComponentLookup.find_interactable(tnt_a)
+	_expect("TNT owns ExplosiveComponent", exp_a != null)
+	_expect("TNT owns InteractableComponent", inter_a != null)
+	_expect("TNT has logic PortIn", tnt_a.get_node_or_null("PortIn") != null)
+
+	# Save/restore round-trip.
+	tnt_a.set("fuse_time", 4.0)
+	tnt_a.set("blast_radius", 7.5)
+	var saved: Dictionary = tnt_a.call("collect_save_state")
+	_expect("TNT save state stores blast_radius", is_equal_approx(float(saved.get("blast_radius", 0.0)), 7.5))
+
+	# Interact arms TNT.
+	if inter_a != null and exp_a != null:
+		inter_a.interact(world_root)
+		_expect("interacting with TNT arms its fuse", exp_a.is_armed())
+
+	# Second TNT nearby should be armed by chain reaction when first detonates.
+	var tnt_b := tnt_packed.instantiate() as Node3D
+	world_root.add_child(tnt_b)
+	tnt_b.global_position = Vector3(2.0, 0.0, 0.0)
+	var exp_b := ComponentLookup.find_explosive(tnt_b)
+	_expect("second TNT starts unarmed", exp_b != null and not exp_b.is_armed())
+
+	if exp_a != null:
+		exp_a.terrain_radius = 0.0
+		exp_a.detonate()
+		_expect("chain reaction arms nearby TNT", exp_b != null and exp_b.is_armed())
+
+	# Third TNT far away can be armed via logic input.
+	var tnt_c := tnt_packed.instantiate() as Node3D
+	world_root.add_child(tnt_c)
+	tnt_c.global_position = Vector3(50.0, 0.0, 0.0)
+	var exp_c := ComponentLookup.find_explosive(tnt_c)
+	var logic_c := tnt_c.get_node_or_null("LogicExplosive")
+	if logic_c != null and exp_c != null:
+		logic_c.call("receive_input", 0, true)
+		_expect("logic input arms TNT", exp_c.is_armed())
+
+	current_scene = null
+	world_root.free()
 
 
 func _expect(label: String, condition: bool, detail: String = "") -> void:

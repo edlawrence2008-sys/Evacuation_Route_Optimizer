@@ -24,15 +24,26 @@ func use(actor: Node, origin: Vector3, direction: Vector3) -> void:
 		ammo -= 1
 
 	var launch_direction := (direction.normalized() + Vector3.UP * upward_bias).normalized()
-	var spawn := origin + direction.normalized() * 0.4
+	var spawn := origin + direction.normalized() * 0.55
 
 	var projectile := projectile_scene.instantiate()
+	_configure_projectile(actor, projectile, false)
 	actor.get_tree().current_scene.add_child(projectile)
 
 	if projectile is Node3D:
 		(projectile as Node3D).global_position = spawn
 
 	if projectile.has_method("launch"):
-		projectile.call("launch", spawn, launch_direction, throw_speed)
+		projectile.call("launch", spawn, launch_direction, throw_speed, actor)
 
 	thrown.emit(actor, projectile)
+
+
+## Override in subclasses to forward tunable properties onto the projectile
+## before it enters the scene tree.
+func _configure_projectile(
+	_actor: Node,
+	_projectile: Node,
+	_is_alt: bool
+) -> void:
+	pass

@@ -52,6 +52,7 @@ const USEABLE_SCENE_PATHS := [
 	"res://scenes/useables/route_paint_tool.tscn",
 	"res://scenes/useables/physics_gun.tscn",
 	"res://scenes/useables/fire_tool.tscn",
+	"res://scenes/useables/throwable_bomb.tscn",
 	"res://scenes/useables/static_bodifier.tscn",
 	"res://scenes/useables/nav_bodifier.tscn",
 	"res://scenes/useables/dupe_gun.tscn",

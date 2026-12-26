@@ -25,9 +25,10 @@ uniform vec2 entry_lean = vec2(0.0, 0.0);
 // 0.0 = very shallow puddle (wide/flat spray, minimal rebound), 1.0 = deep water (tall crown + jet)
 uniform float depth_factor : hint_range(0.0, 1.0) = 1.0;
 
-uniform vec4 base_water_color : source_color = vec4(0.18, 0.58, 0.90, 0.84);
-uniform vec4 mid_foam_color : source_color = vec4(0.68, 0.90, 1.00, 0.92);
-uniform vec4 tip_foam_color : source_color = vec4(1.00, 1.00, 1.00, 0.98);
+uniform vec4 shallow_water_color : source_color = vec4(0.11, 0.46, 0.74, 0.66);
+uniform vec4 deep_water_color : source_color = vec4(0.03, 0.20, 0.48, 0.78);
+uniform vec4 mid_foam_color : source_color = vec4(0.46, 0.74, 0.88, 0.82);
+uniform vec4 tip_foam_color : source_color = vec4(0.88, 0.95, 0.99, 0.94);
 
 varying float part_id;
 varying float stage_p;
@@ -38,6 +39,28 @@ float hash12(vec2 p) {
 	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
 	p3 += dot(p3, p3.yzx + 33.33);
 	return fract((p3.x + p3.y) * p3.z);
+}
+
+
+float bayer4x4(vec2 cell) {
+	ivec2 bp = ivec2(mod(cell, 4.0));
+	int bidx = (bp.y & 3) * 4 + (bp.x & 3);
+	if (bidx == 0) return 0.0 / 16.0;
+	if (bidx == 1) return 8.0 / 16.0;
+	if (bidx == 2) return 2.0 / 16.0;
+	if (bidx == 3) return 10.0 / 16.0;
+	if (bidx == 4) return 12.0 / 16.0;
+	if (bidx == 5) return 4.0 / 16.0;
+	if (bidx == 6) return 14.0 / 16.0;
+	if (bidx == 7) return 6.0 / 16.0;
+	if (bidx == 8) return 3.0 / 16.0;
+	if (bidx == 9) return 11.0 / 16.0;
+	if (bidx == 10) return 1.0 / 16.0;
+	if (bidx == 11) return 9.0 / 16.0;
+	if (bidx == 12) return 15.0 / 16.0;
+	if (bidx == 13) return 7.0 / 16.0;
+	if (bidx == 14) return 13.0 / 16.0;
+	return 5.0 / 16.0;
 }
 
 
@@ -141,17 +164,20 @@ void fragment() {
 		if (dist > ring_w) {
 			discard;
 		}
-		float n = hash12(floor(centered * res) + vec2(seed, floor(sp * 7.0)));
+		vec2 ring_cell = floor(centered * res);
+		float n = hash12(ring_cell + vec2(seed, floor(sp * 7.0)));
 		if (sp > 0.42 && n < (sp - 0.42) * 1.6) {
 			discard;
 		}
-		vec3 col = mix(mid_foam_color.rgb, tip_foam_color.rgb, 1.0 - dist / max(ring_w, 0.001));
+		float ring_core = clamp(1.0 - dist / max(ring_w, 0.001), 0.0, 1.0);
+		float ring_bayer = bayer4x4(ring_cell);
+		vec3 col = (ring_core > mix(0.45, 0.85, ring_bayer)) ? tip_foam_color.rgb : mid_foam_color.rgb;
 		ALBEDO = col;
-		EMISSION = col * 0.08;
-		ROUGHNESS = 0.20;
+		EMISSION = col * 0.02;
+		ROUGHNESS = 0.18;
 		METALLIC = 0.0;
 		SPECULAR = 0.55;
-		ALPHA = mix(0.86, 0.0, smoothstep(0.52, 1.0, sp));
+		ALPHA = mix(0.76, 0.0, smoothstep(0.52, 1.0, sp));
 	} else {
 		// Pixel-snapped 3D water crown / rebound plume silhouette
 		float perim = max(footprint.x + footprint.y, 0.5);
@@ -185,15 +211,25 @@ void fragment() {
 		}
 
 		float rim = clamp((puv.y - bottom_lift) / max(top_cut - bottom_lift, 0.05), 0.0, 1.0);
-		vec3 col = mix(base_water_color.rgb, mid_foam_color.rgb, smoothstep(0.14, 0.62, rim));
-		if (rim > 0.70 || is_droplet) {
+		vec4 water_col = mix(shallow_water_color, deep_water_color, clamp(depth_factor, 0.0, 1.0));
+		float streak = 0.5 + 0.5 * sin(angle * (spire_freq * 1.5) + seed * 4.1);
+		float foam_t = clamp(rim * 0.86 + streak * 0.16 - 0.06, 0.0, 1.0);
+		float bayer = bayer4x4(cell);
+
+		vec3 col = water_col.rgb;
+		float band_alpha = water_col.a;
+		if (is_droplet || foam_t > mix(0.70, 0.88, bayer)) {
 			col = tip_foam_color.rgb;
+			band_alpha = tip_foam_color.a;
+		} else if (foam_t > mix(0.34, 0.62, bayer)) {
+			col = mid_foam_color.rgb;
+			band_alpha = mid_foam_color.a;
 		}
-		float alpha = mix(base_water_color.a, tip_foam_color.a, rim) * (1.0 - smoothstep(0.65, 1.0, sp));
+		float alpha = band_alpha * (1.0 - smoothstep(0.65, 1.0, sp));
 
 		ALBEDO = col;
-		EMISSION = col * 0.10;
-		ROUGHNESS = 0.18;
+		EMISSION = col * 0.02;
+		ROUGHNESS = 0.16;
 		METALLIC = 0.0;
 		SPECULAR = 0.65;
 		ALPHA = clamp(alpha, 0.0, 1.0);

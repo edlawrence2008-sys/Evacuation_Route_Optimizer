@@ -1,0 +1,76 @@
+[gd_scene load_steps=11 format=3]
+
+[ext_resource type="Script" path="res://scripts/useables/throwable_bomb_component.gd" id="1_tool"]
+[ext_resource type="PackedScene" path="res://scenes/projectiles/bomb_projectile.tscn" id="2_proj"]
+
+[sub_resource type="StandardMaterial3D" id="Mat_iron"]
+albedo_color = Color(0.14, 0.15, 0.18, 1)
+metallic = 0.55
+roughness = 0.35
+
+[sub_resource type="StandardMaterial3D" id="Mat_collar"]
+albedo_color = Color(0.28, 0.29, 0.33, 1)
+metallic = 0.65
+roughness = 0.3
+
+[sub_resource type="StandardMaterial3D" id="Mat_fuse"]
+albedo_color = Color(0.76, 0.64, 0.44, 1)
+roughness = 0.9
+
+[sub_resource type="StandardMaterial3D" id="Mat_spark"]
+albedo_color = Color(1, 0.8, 0.25, 1)
+emission_enabled = true
+emission = Color(1, 0.55, 0.1, 1)
+emission_energy_multiplier = 4.0
+
+[sub_resource type="SphereMesh" id="Mesh_body"]
+radius = 0.22
+height = 0.44
+radial_segments = 18
+rings = 12
+material = SubResource("Mat_iron")
+
+[sub_resource type="CylinderMesh" id="Mesh_collar"]
+top_radius = 0.08
+bottom_radius = 0.1
+height = 0.08
+radial_segments = 12
+material = SubResource("Mat_collar")
+
+[sub_resource type="CylinderMesh" id="Mesh_fuse"]
+top_radius = 0.022
+bottom_radius = 0.026
+height = 0.16
+radial_segments = 8
+material = SubResource("Mat_fuse")
+
+[sub_resource type="SphereMesh" id="Mesh_spark"]
+radius = 0.048
+height = 0.096
+radial_segments = 10
+rings = 6
+material = SubResource("Mat_spark")
+
+[node name="ThrowableBomb" type="Node3D"]
+metadata/hand_size = 0.24
+
+[node name="ThrowableBombComponent" type="Node" parent="."]
+script = ExtResource("1_tool")
+projectile_scene = ExtResource("2_proj")
+
+[node name="Body" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.22, 0)
+mesh = SubResource("Mesh_body")
+
+[node name="Collar" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.44, 0)
+mesh = SubResource("Mesh_collar")
+
+[node name="Fuse" type="MeshInstance3D" parent="."]
+position = Vector3(0.03, 0.53, 0)
+rotation = Vector3(0, 0, -0.35)
+mesh = SubResource("Mesh_fuse")
+
+[node name="Spark" type="MeshInstance3D" parent="."]
+position = Vector3(0.065, 0.605, 0)
+mesh = SubResource("Mesh_spark")

@@ -402,6 +402,10 @@ func apply_all() -> void:
 	)
 	FOLIAGE_SWAY_SCRIPT.max_view_distance = foliage_distance
 	FOLIAGE_SWAY_SCRIPT.mid_view_distance = foliage_distance * 0.5
+	FOLIAGE_SWAY_SCRIPT.update_shader_fade_distances(
+		foliage_distance,
+		foliage_distance * 0.5
+	)
 	for plant in tree.get_nodes_in_group("foliage"):
 		FOLIAGE_SWAY_SCRIPT.apply_distance_settings(
 			plant,

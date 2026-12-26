@@ -1,0 +1,89 @@
+[gd_scene load_steps=11 format=3]
+
+[ext_resource type="Script" path="res://scripts/components/actions/projectile_component.gd" id="1_proj"]
+[ext_resource type="Script" path="res://scripts/components/actions/explosive_component.gd" id="2_explosive"]
+
+[sub_resource type="StandardMaterial3D" id="Mat_iron"]
+albedo_color = Color(0.14, 0.15, 0.18, 1)
+metallic = 0.55
+roughness = 0.35
+
+[sub_resource type="StandardMaterial3D" id="Mat_collar"]
+albedo_color = Color(0.28, 0.29, 0.33, 1)
+metallic = 0.65
+roughness = 0.3
+
+[sub_resource type="StandardMaterial3D" id="Mat_fuse"]
+albedo_color = Color(0.76, 0.64, 0.44, 1)
+roughness = 0.9
+
+[sub_resource type="StandardMaterial3D" id="Mat_spark"]
+albedo_color = Color(1, 0.8, 0.25, 1)
+emission_enabled = true
+emission = Color(1, 0.55, 0.1, 1)
+emission_energy_multiplier = 4.5
+
+[sub_resource type="SphereMesh" id="Mesh_body"]
+radius = 0.16
+height = 0.32
+radial_segments = 16
+rings = 10
+material = SubResource("Mat_iron")
+
+[sub_resource type="CylinderMesh" id="Mesh_collar"]
+top_radius = 0.06
+bottom_radius = 0.075
+height = 0.06
+radial_segments = 12
+material = SubResource("Mat_collar")
+
+[sub_resource type="CylinderMesh" id="Mesh_fuse"]
+top_radius = 0.016
+bottom_radius = 0.02
+height = 0.12
+radial_segments = 8
+material = SubResource("Mat_fuse")
+
+[sub_resource type="SphereMesh" id="Mesh_spark"]
+radius = 0.036
+height = 0.072
+radial_segments = 10
+rings = 6
+material = SubResource("Mat_spark")
+
+[node name="BombProjectile" type="Node3D"]
+script = ExtResource("1_proj")
+speed = 16.0
+gravity = 14.0
+lifetime = 8.0
+collide_with_areas = false
+
+[node name="Body" type="MeshInstance3D" parent="."]
+mesh = SubResource("Mesh_body")
+
+[node name="Collar" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.16, 0)
+mesh = SubResource("Mesh_collar")
+
+[node name="Fuse" type="MeshInstance3D" parent="."]
+position = Vector3(0.02, 0.23, 0)
+rotation = Vector3(0, 0, -0.35)
+mesh = SubResource("Mesh_fuse")
+
+[node name="Spark" type="MeshInstance3D" parent="."]
+position = Vector3(0.045, 0.285, 0)
+mesh = SubResource("Mesh_spark")
+
+[node name="SparkLight" type="OmniLight3D" parent="."]
+position = Vector3(0.045, 0.29, 0)
+light_color = Color(1, 0.68, 0.2, 1)
+light_energy = 1.6
+omni_range = 3.0
+
+[node name="Explosive" type="Node" parent="."]
+script = ExtResource("2_explosive")
+fuse_time = 2.0
+radius = 4.0
+terrain_radius = 1.8
+damage = 100.0
+arm_on_interact = false
