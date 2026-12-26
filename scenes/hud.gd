@@ -14,8 +14,10 @@ extends Control
 @onready var useables_button: Button = $Inventory/ItemCategoryScroll/ItemCategoryHbox/Useables
 @onready var simulation_button: Button = $Inventory/ItemCategoryScroll/ItemCategoryHbox/Simulation
 @onready var agents_button: Button = $Inventory/ItemCategoryScroll/ItemCategoryHbox/Agents
+@onready var scenarios_button: Button = $Inventory/ItemCategoryScroll/ItemCategoryHbox/Scenarios
 @onready var simulation_panel: Control = $Inventory/SimulationPanel
 @onready var agent_panel: Control = $Inventory/AgentPanel
+@onready var scenarios_panel: Control = $Inventory/ScenariosPanel
 
 # --- FILTER CONTAINER & SCENE ---
 @onready var category_filters_container: Container = $Inventory/ItemFilters/GridContainer
@@ -135,7 +137,7 @@ var _property_spin_t: float = 0.0
 ## label text (used as the data key), value Label, and scene-authored default.
 var _property_block_rows: Array[Dictionary] = []
 
-enum Category { BLOCKS, PLACEABLES, USEABLES, SIMULATION, AGENTS }
+enum Category { BLOCKS, PLACEABLES, USEABLES, SIMULATION, AGENTS, SCENARIOS }
 var _current_category: Category = Category.BLOCKS
 
 # Active filter tracking
@@ -219,6 +221,8 @@ func _ready() -> void:
 		simulation_button.pressed.connect(func(): _on_category_pressed(Category.SIMULATION))
 	if agents_button:
 		agents_button.pressed.connect(func(): _on_category_pressed(Category.AGENTS))
+	if scenarios_button:
+		scenarios_button.pressed.connect(func(): _on_category_pressed(Category.SCENARIOS))
 	if search_bar:
 		search_bar.text_changed.connect(_on_search_changed)
 	if hotbar:
@@ -627,6 +631,7 @@ func _refresh_filters() -> void:
 		_current_category == Category.USEABLES
 		or _current_category == Category.SIMULATION
 		or _current_category == Category.AGENTS
+		or _current_category == Category.SCENARIOS
 	):
 		_active_filters.clear()
 		return
@@ -850,7 +855,7 @@ func _refresh_inventory_display() -> void:
 			_add_placeable_group()
 		Category.USEABLES:
 			_add_useables_group()
-		Category.SIMULATION, Category.AGENTS:
+		Category.SIMULATION, Category.AGENTS, Category.SCENARIOS:
 			pass
 
 	_refresh_property_tab()
@@ -2388,6 +2393,8 @@ func _on_category_pressed(category: Category) -> void:
 		simulation_button.button_pressed = (_current_category == Category.SIMULATION)
 	if agents_button:
 		agents_button.button_pressed = (_current_category == Category.AGENTS)
+	if scenarios_button:
+		scenarios_button.button_pressed = (_current_category == Category.SCENARIOS)
 
 	# Export rows belong to the Property tab and follow the pinned/hovered item,
 	# not the inventory category.
@@ -2403,6 +2410,7 @@ func _update_category_buttons() -> void:
 		useables_button,
 		simulation_button,
 		agents_button,
+		scenarios_button,
 	]
 	var active_index := int(_current_category)
 	var selected_color := Color(1.0, 0.85, 0.35, 1.0)
@@ -2432,6 +2440,9 @@ func _update_category_panel() -> void:
 	var agents_selected: bool = (
 		_current_category == Category.AGENTS and not searching
 	)
+	var scenarios_selected: bool = (
+		_current_category == Category.SCENARIOS and not searching
+	)
 
 	if simulation_panel:
 		simulation_panel.visible = simulation_selected
@@ -2443,15 +2454,21 @@ func _update_category_panel() -> void:
 		if agents_selected:
 			agent_panel.call("_sync_from_state")
 
+	if scenarios_panel:
+		scenarios_panel.visible = scenarios_selected
+		if scenarios_selected:
+			scenarios_panel.call("_sync_from_state")
+
 	var content := get_node_or_null("Inventory/ContentScroll")
 	if content:
-		content.visible = not simulation_selected and not agents_selected
+		content.visible = not simulation_selected and not agents_selected and not scenarios_selected
 
 	var filters := get_node_or_null("Inventory/ItemFilters")
 	if filters:
 		filters.visible = (
 			not simulation_selected
 			and not agents_selected
+			and not scenarios_selected
 			and not searching
 		)
 

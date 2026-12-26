@@ -181,6 +181,18 @@ var _optimizer_configuration: Dictionary = {
 var _optimizer_last_usec: int = 0
 var _optimizer_executions: int = 0
 
+## Live hazard & earthquake telemetry (populated whenever hazard systems exist).
+var _hazard_events_triggered: int = 0
+var _peak_hazard_level: float = 0.0
+var _peak_hazard_cells: int = 0
+var _peak_seismic_pga_g: float = 0.0
+var _structural_collapses: int = 0
+var _casualties_by_cause: Dictionary = {}
+var _agent_fed_by_serial: Dictionary = {}
+var _agent_exposed_serials: Dictionary = {}
+var _last_hazard_level: float = 0.0
+var _hazard_signals_bound: bool = false
+
 
 func _ready() -> void:
 	process_priority = 50
@@ -446,6 +458,8 @@ func _on_run_started() -> void:
 			return
 		_finalize("restart")
 
+	_reset_hazard_telemetry()
+	_bind_hazard_signals()
 	_begin_run()
 	recording_state_changed.emit(_recording)
 
@@ -457,6 +471,7 @@ func _on_run_stopped() -> void:
 
 func _on_run_reset() -> void:
 	_finalize("reset")
+	_reset_hazard_telemetry()
 	recording_state_changed.emit(false)
 
 
@@ -1346,6 +1361,22 @@ func _on_npc_died(npc: Node) -> void:
 		return
 
 	var serial: int = int(npc.get("agent_serial"))
+	var cause := ""
+	if "death_cause" in npc:
+		cause = String(npc.get("death_cause"))
+	if cause.is_empty():
+		var hp := npc.get_node_or_null("HealthComponent")
+		if hp != null and "last_damage_cause" in hp:
+			cause = String(hp.get("last_damage_cause"))
+	if cause.is_empty():
+		cause = "unknown"
+	_casualties_by_cause[cause] = int(_casualties_by_cause.get(cause, 0)) + 1
+	if npc.has_method("get_hazard_metrics"):
+		var hm: Dictionary = npc.call("get_hazard_metrics")
+		var fed := float(hm.get("fed", 0.0))
+		_agent_fed_by_serial[serial] = fed
+		if fed > 0.0 or float(hm.get("time_in_hazard_s", 0.0)) > 0.0:
+			_agent_exposed_serials[serial] = true
 	_dead_serials[serial] = true
 	_agents.erase(npc.get_instance_id())
 	_last_routes.erase(serial)
@@ -1353,6 +1384,7 @@ func _on_npc_died(npc: Node) -> void:
 		"type": "agent_death",
 		"t": GlobalData.sim_now(),
 		"agent": serial,
+		"cause": cause,
 		"position": npc.global_position,
 	})
 	_maybe_auto_finalize()
@@ -1653,7 +1685,7 @@ func _sample_sim_stats(
 		"nav_last_usec": nav_last,
 		"optimizer_available": bool(_optimizer_configuration.get("available", false)),
 		"optimizer_usec": _optimizer_last_usec,
-		"hazard_level": null,
+		"hazard_level": _sample_hazard_level_now(),
 	}
 
 
@@ -1885,7 +1917,8 @@ func _on_structure_collapsed(cells: Array[Vector3i], style: int) -> void:
 	if not _recording:
 		return
 
-	var styles: Array[String] = ["remove", "fall", "rigid"]
+	_structural_collapses += 1
+	var styles: Array[String] = ["remove", "fall", "rigid", "sublevel"]
 	_write({
 		"type": "structure_collapse",
 		"t": GlobalData.sim_now(),
@@ -2359,7 +2392,7 @@ func _build_summary(reason: String) -> Dictionary:
 		"navigation_computation_usec": nav_total + path_total,
 		"optimizer_available": bool(_optimizer_configuration.get("available", false)),
 		"optimizer_execution_usec": _optimizer_last_usec,
-		"hazard_level": null,
+		"hazard_level": _peak_hazard_level if _is_hazard_model_available() else null,
 		"optimizer": {
 			"available": bool(_optimizer_configuration.get("available", false)),
 			"execution_usec": _optimizer_last_usec,
@@ -2377,11 +2410,7 @@ func _build_summary(reason: String) -> Dictionary:
 			"configuration": _optimizer_configuration.duplicate(true),
 			"note": "Predicted costs are optimizer estimates; measured outcomes are in the summary fields. Solver time is result.computation_time_ms; pipeline time is capture + solve + apply.",
 		},
-		"hazard": {
-			"available": false,
-			"level": null,
-			"note": "No hazard/smoke model exists.",
-		},
+		"hazard": _build_hazard_summary(),
 		"exits": exits,
 		"active_exits": statuses.size(),
 		"available_exits": available_exits,
@@ -2733,11 +2762,146 @@ func _write_layout() -> void:
 func _capabilities() -> Dictionary:
 	return {
 		"optimizer": bool(_optimizer_configuration.get("available", false)),
-		"hazard_model": false,
+		"hazard_model": _is_hazard_model_available(),
 		"replay": true, # DemoPlayer plays recordings in the map
 		"comparison": true, # DemoComparer compares recordings in sync
 		"jsonl_recording": true,
 		"per_save_library": true,
+	}
+
+
+func _is_hazard_model_available() -> bool:
+	var tree := get_tree()
+	if tree == null:
+		return false
+	return (
+		tree.get_first_node_in_group("hazard_world") != null
+		or tree.get_first_node_in_group("earthquake_system") != null
+		or tree.get_first_node_in_group("hazard_scheduler") != null
+	)
+
+
+func _reset_hazard_telemetry() -> void:
+	_hazard_events_triggered = 0
+	_peak_hazard_level = 0.0
+	_peak_hazard_cells = 0
+	_peak_seismic_pga_g = 0.0
+	_structural_collapses = 0
+	_casualties_by_cause.clear()
+	_agent_fed_by_serial.clear()
+	_agent_exposed_serials.clear()
+	_last_hazard_level = 0.0
+	_hazard_signals_bound = false
+
+
+func _bind_hazard_signals() -> void:
+	if _hazard_signals_bound:
+		return
+	var tree := get_tree()
+	if tree == null:
+		return
+	var sched := tree.get_first_node_in_group("hazard_scheduler")
+	if sched != null and sched.has_signal("event_triggered"):
+		if not sched.is_connected("event_triggered", _on_hazard_event_triggered):
+			sched.connect("event_triggered", _on_hazard_event_triggered)
+	var eq := tree.get_first_node_in_group("earthquake_system")
+	if eq != null:
+		if eq.has_signal("quake_started") and not eq.is_connected("quake_started", _on_quake_started):
+			eq.connect("quake_started", _on_quake_started)
+		if eq.has_signal("quake_ended") and not eq.is_connected("quake_ended", _on_quake_ended):
+			eq.connect("quake_ended", _on_quake_ended)
+	_hazard_signals_bound = (sched != null or eq != null)
+
+
+func _on_hazard_event_triggered(event: Dictionary, sim_time: float) -> void:
+	_hazard_events_triggered += 1
+	if _recording:
+		_write({
+			"type": "hazard_event",
+			"t": sim_time,
+			"event": event,
+		})
+
+
+func _on_quake_started(profile: Dictionary) -> void:
+	if _recording:
+		_write({
+			"type": "earthquake_started",
+			"t": GlobalData.sim_now(),
+			"profile": profile,
+		})
+
+
+func _on_quake_ended(stats: Dictionary) -> void:
+	_peak_seismic_pga_g = maxf(_peak_seismic_pga_g, float(stats.get("peak_pga_g", 0.0)))
+	if _recording:
+		_write({
+			"type": "earthquake_ended",
+			"t": GlobalData.sim_now(),
+			"stats": stats,
+		})
+
+
+func _sample_hazard_level_now() -> Variant:
+	_bind_hazard_signals()
+	if not _is_hazard_model_available():
+		return null
+	var tree := get_tree()
+	var hw := tree.get_first_node_in_group("hazard_world")
+	var level := 0.0
+	if hw != null and hw.has_method("get_peak_nav_hazard_level"):
+		level = float(hw.call("get_peak_nav_hazard_level"))
+		_peak_hazard_level = maxf(_peak_hazard_level, level)
+	if hw != null and hw.has_method("get_active_nav_hazard_count"):
+		_peak_hazard_cells = maxi(_peak_hazard_cells, int(hw.call("get_active_nav_hazard_count")))
+	var eq := tree.get_first_node_in_group("earthquake_system")
+	if eq != null and eq.has_method("get_intensity_g"):
+		_peak_seismic_pga_g = maxf(_peak_seismic_pga_g, float(eq.call("get_intensity_g")))
+	for npc in tree.get_nodes_in_group("npc"):
+		if is_instance_valid(npc) and npc.has_method("get_hazard_metrics"):
+			var serial := int(npc.get("agent_serial"))
+			var hm: Dictionary = npc.call("get_hazard_metrics")
+			var fed := float(hm.get("fed", 0.0))
+			_agent_fed_by_serial[serial] = maxf(float(_agent_fed_by_serial.get(serial, 0.0)), fed)
+			if fed > 0.0 or float(hm.get("time_in_hazard_s", 0.0)) > 0.0:
+				_agent_exposed_serials[serial] = true
+	_last_hazard_level = level
+	return level
+
+
+func _build_hazard_summary() -> Dictionary:
+	if not _is_hazard_model_available():
+		return {
+			"available": false,
+			"level": null,
+			"note": "Hazard systems disabled for this run.",
+		}
+	var fed_sum := 0.0
+	var max_fed := 0.0
+	for k: Variant in _agent_fed_by_serial.keys():
+		var v := float(_agent_fed_by_serial[k])
+		fed_sum += v
+		max_fed = maxf(max_fed, v)
+	var mean_fed := fed_sum / float(maxi(1, _agent_fed_by_serial.size())) if not _agent_fed_by_serial.is_empty() else 0.0
+	var exits_compromised := 0
+	var tree := get_tree()
+	if tree != null:
+		for exit_node in tree.get_nodes_in_group("EvacPoint"):
+			if is_instance_valid(exit_node) and exit_node.has_method("was_ever_compromised") and bool(exit_node.call("was_ever_compromised")):
+				exits_compromised += 1
+	return {
+		"available": true,
+		"level": _peak_hazard_level,
+		"events_triggered": _hazard_events_triggered,
+		"peak_hazard_level": _peak_hazard_level,
+		"peak_hazard_cells": _peak_hazard_cells,
+		"peak_seismic_pga_g": _peak_seismic_pga_g,
+		"structural_collapses": _structural_collapses,
+		"exits_compromised": exits_compromised,
+		"mean_agent_fed": mean_fed,
+		"max_agent_fed": max_fed,
+		"agents_exposed": _agent_exposed_serials.size(),
+		"casualties_by_cause": _casualties_by_cause.duplicate(true),
 	}
 
 

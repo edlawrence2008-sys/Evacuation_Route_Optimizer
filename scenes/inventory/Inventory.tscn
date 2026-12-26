@@ -3,6 +3,7 @@
 [ext_resource type="Texture2D" uid="uid://3g5uv2p8cpro" path="res://textures/inventory/inventory_bg_main.png" id="2_bg"]
 [ext_resource type="PackedScene" uid="uid://crrnl504kgocm" path="res://scenes/inventory/SimulationPanel.tscn" id="3_simulation"]
 [ext_resource type="PackedScene" uid="uid://bdv73usdpdgrg" path="res://scenes/inventory/AgentPanel.tscn" id="4_agents"]
+[ext_resource type="PackedScene" path="res://scenes/inventory/ScenariosPanel.tscn" id="8_scenarios"]
 [ext_resource type="PackedScene" uid="uid://bwtqhe6oj7lyp" path="res://scenes/inventory/property_tab.tscn" id="5_mmgv4"]
 [ext_resource type="PackedScene" uid="uid://hxlpnvkw8ipb" path="res://scenes/inventory/OptimizerPanel.tscn" id="6_optimizer"]
 [ext_resource type="PackedScene" uid="uid://4inig44jfunw" path="res://scenes/inventory/BuildTab.tscn" id="7_build"]
@@ -104,6 +105,13 @@ theme_type_variation = &"FlatButton"
 toggle_mode = true
 text = "Agents"
 
+[node name="Scenarios" type="Button" parent="ItemCategoryScroll/ItemCategoryHbox" unique_id=1442000003]
+layout_mode = 2
+theme = SubResource("Theme_oqp05")
+theme_type_variation = &"FlatButton"
+toggle_mode = true
+text = "Scenarios"
+
 [node name="SearchBar" type="LineEdit" parent="." unique_id=479352117]
 layout_mode = 0
 offset_left = 408.0
@@ -122,6 +130,13 @@ offset_right = 480.0
 offset_bottom = 330.0
 
 [node name="AgentPanel" parent="." unique_id=1442000002 instance=ExtResource("4_agents")]
+layout_mode = 0
+offset_left = 21.0
+offset_top = 12.0
+offset_right = 480.0
+offset_bottom = 330.0
+
+[node name="ScenariosPanel" parent="." unique_id=1442000004 instance=ExtResource("8_scenarios")]
 layout_mode = 0
 offset_left = 21.0
 offset_top = 12.0

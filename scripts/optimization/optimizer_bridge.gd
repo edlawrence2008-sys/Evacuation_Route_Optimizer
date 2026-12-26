@@ -1407,10 +1407,14 @@ func _capture_snapshot() -> SimulationSnapshot:
 			if raw_entries is Array:
 				hazard_entries = raw_entries
 
-	if not hazard_map.is_empty():
-		grid.set_hazard_cells(hazard_map)
-	elif not grid.get_hazard_map().is_empty():
-		grid.clear_hazard_cells()
+	var auto_sync := false
+	if hazard_world != null and is_instance_valid(hazard_world) and "auto_sync_nav_grid" in hazard_world:
+		auto_sync = bool(hazard_world.get("auto_sync_nav_grid"))
+	if not auto_sync:
+		if not hazard_map.is_empty():
+			grid.set_hazard_cells(hazard_map)
+		elif not grid.get_hazard_map().is_empty():
+			grid.clear_hazard_cells()
 
 	var cost_fields: Dictionary = {}
 

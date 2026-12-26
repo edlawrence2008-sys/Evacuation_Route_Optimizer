@@ -25,6 +25,9 @@ const EVAC_SCENE := preload("res://scenes/placeables/sim/sim_evac_point.tscn")
 const SPAWNER_SCENE := preload("res://scenes/placeables/sim/sim_spawner.tscn")
 const HAZARD_WORLD = preload("res://scripts/world/hazard_world.gd")
 const WATER_WORLD = preload("res://scripts/world/water_world.gd")
+const EARTHQUAKE_SYSTEM = preload("res://scripts/world/earthquake_system.gd")
+const HAZARD_SCHEDULER = preload("res://scripts/world/hazard_event_scheduler.gd")
+const WORLD_FIRE = preload("res://scripts/world/world_fire.gd")
 
 var _root: Node3D = null
 var _exits: Array = []
@@ -492,6 +495,45 @@ func ensure_hazard_systems(host: Node = null) -> void:
 		var water: Node3D = WATER_WORLD.new()
 		water.name = "WaterWorld"
 		target.add_child(water)
+	if tree.get_first_node_in_group("earthquake_system") == null:
+		var quake: Node = EARTHQUAKE_SYSTEM.new()
+		quake.name = "EarthquakeSystem"
+		target.add_child(quake)
+	if tree.get_first_node_in_group("hazard_scheduler") == null:
+		var sched: Node = HAZARD_SCHEDULER.new()
+		sched.name = "HazardEventScheduler"
+		target.add_child(sched)
+	if tree.get_first_node_in_group("world_fire") == null:
+		var grid := tree.get_first_node_in_group("grid_map") as NavGridMap
+		if grid != null:
+			var wf: Node = WORLD_FIRE.new()
+			wf.name = "WorldFire"
+			target.add_child(wf)
+			wf.call("setup", grid)
+
+
+func reset_hazard_systems(seed_value: int = -1) -> void:
+	var tree := get_tree()
+	if tree == null:
+		return
+	var hw := tree.get_first_node_in_group("hazard_world")
+	if hw != null and hw.has_method("reset_for_run"):
+		hw.call("reset_for_run", seed_value)
+	var ww := tree.get_first_node_in_group("water_world")
+	if ww != null and ww.has_method("clear_all"):
+		ww.call("clear_all")
+	var eq := tree.get_first_node_in_group("earthquake_system")
+	if eq != null and eq.has_method("reset_for_run"):
+		eq.call("reset_for_run", seed_value)
+	var sched := tree.get_first_node_in_group("hazard_scheduler")
+	if sched != null and sched.has_method("stop_schedule"):
+		sched.call("stop_schedule")
+	for wf in tree.get_nodes_in_group("voxel_fire"):
+		if is_instance_valid(wf):
+			if wf.has_method("extinguish_all"):
+				wf.call("extinguish_all")
+			if seed_value >= 0 and wf.has_method("reset_determinism"):
+				wf.call("reset_determinism", seed_value)
 
 
 func _add_spawner(config: Dictionary) -> void:

@@ -254,6 +254,8 @@ func clear_all() -> void:
 		if is_instance_valid(node):
 			node.queue_free()
 	sublevels.clear()
+	if grid != null and is_instance_valid(grid) and grid.has_method("clear_rubble_blocked_cells"):
+		grid.clear_rubble_blocked_cells()
 
 
 func _process(delta: float) -> void:
@@ -315,12 +317,42 @@ func _process(delta: float) -> void:
 			sl.settled_for = 0.0
 			sl.stability_checked = false
 
+	_sync_rubble_nav_blocks()
+
 	# One connection decision per tick keeps the loop simple and spread out.
 	if _weld_one():
 		return
 
 	if auto_dock:
 		_dock_one()
+
+
+## Stamps settled non-nav_baked SubLevel cell footprints onto NavGridMap so
+## collapsed walls/floors genuinely block corridors even before docking.
+func _sync_rubble_nav_blocks() -> void:
+	if grid == null or not is_instance_valid(grid) or not grid.has_method("set_rubble_blocked_cells"):
+		return
+	var blocked: Dictionary = {}
+	for node: Variant in sublevels:
+		if not is_instance_valid(node):
+			continue
+		var sl := node as SubLevel
+		if sl == null or sl.freeze or sl.nav_baked or sl.cells.is_empty():
+			continue
+		if not sl.is_settled():
+			continue
+		for local_key: Variant in sl.cells.keys():
+			if not (local_key is Vector3i):
+				continue
+			var world_pos: Vector3 = sl.cell_center_world(local_key as Vector3i)
+			var nav_cell := grid.resolve_nav_cell(world_pos)
+			if nav_cell != grid.NO_CELL:
+				blocked[nav_cell] = true
+			else:
+				var raw_cell := grid.world_to_cell(world_pos)
+				blocked[raw_cell] = true
+				blocked[raw_cell - Vector3i.UP] = true
+	grid.set_rubble_blocked_cells(blocked)
 
 
 func _prune() -> void:

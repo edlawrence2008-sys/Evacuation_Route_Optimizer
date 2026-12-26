@@ -16,11 +16,19 @@ static func explode(
 	center: Vector3,
 	radius: float,
 	damage: float,
-	terrain_radius: float = 0.0
+	terrain_radius: float = 0.0,
+	cause: String = "explosion"
 ) -> void:
-	damage_area(source, center, radius, damage)
+	damage_area(source, center, radius, damage, cause)
 	_apply_blast_impulse(source, center, radius, damage)
 	_trigger_chain_explosives(source, center, radius)
+
+	if source != null and source.is_inside_tree():
+		var tree := source.get_tree()
+		if tree != null:
+			var hazard_world := tree.get_first_node_in_group("hazard_world")
+			if hazard_world != null and hazard_world.has_method("add_smoke"):
+				hazard_world.call("add_smoke", center, 0.9, maxf(radius * 0.75, 1.5))
 
 	if terrain_radius > 0.0:
 		_remove_terrain(source, center, terrain_radius)
@@ -97,7 +105,8 @@ static func damage_area(
 	source: Node,
 	center: Vector3,
 	radius: float,
-	damage: float
+	damage: float,
+	cause: String = "explosion"
 ) -> void:
 	var world := _world_of(source)
 	if world == null or radius <= 0.0 or damage <= 0.0:
@@ -119,7 +128,7 @@ static func damage_area(
 	for hit in world.direct_space_state.intersect_shape(_damage_query, 64):
 		var collider: Object = hit.get("collider")
 		if collider is Node:
-			_damage_node(collider as Node, damage)
+			_damage_node(collider as Node, damage, cause)
 
 
 ## Fire-friendly damage: one physics query per spatial cluster instead of one
@@ -130,7 +139,8 @@ static func damage_area_clustered(
 	centers: Array,
 	radius: float,
 	damage: float,
-	cluster_size: float = 3.0
+	cluster_size: float = 3.0,
+	cause: String = "fire"
 ) -> void:
 	if centers.is_empty():
 		return
@@ -162,20 +172,26 @@ static func damage_area_clustered(
 		# A dense blaze hurts more than a single flame, but caps out so a
 		# large fire cannot one-shot everything in a huge sphere.
 		var scale := clampf(sqrt(float(bucket.size())), 1.0, 3.0)
-		damage_area(source, center, reach, damage * scale)
+		damage_area(source, center, reach, damage * scale, cause)
 
 
-static func _damage_node(node: Node, damage: float) -> void:
+static func _damage_node(node: Node, damage: float, cause: String = "explosion") -> void:
 	var current := node
 
 	while current != null:
 		if current.has_method("take_damage"):
-			current.call("take_damage", damage)
+			if current is HealthComponent:
+				(current as HealthComponent).take_damage(damage, cause)
+			else:
+				current.call("take_damage", damage)
 			return
 
 		var health := current.get_node_or_null("HealthComponent")
 		if health != null and health.has_method("take_damage"):
-			health.call("take_damage", damage)
+			if health is HealthComponent:
+				(health as HealthComponent).take_damage(damage, cause)
+			else:
+				health.call("take_damage", damage)
 			return
 
 		current = current.get_parent()

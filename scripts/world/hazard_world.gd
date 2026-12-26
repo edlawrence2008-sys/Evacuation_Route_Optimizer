@@ -33,6 +33,11 @@ const NAV_SMOKE_WEIGHT := 0.7
 const NAV_GAS_WEIGHT := 1.0
 const NAV_HEAT_WEIGHT := 1.0
 const NAV_WATER_WEIGHT := 0.85
+const NAV_RUBBLE_WEIGHT := 1.0
+const IGNITION_GAS_THRESHOLD := 0.25
+const IGNITION_BLAST_RADIUS := 4.0
+const IGNITION_TERRAIN_RADIUS := 1.2
+const IGNITION_DAMAGE := 95.0
 
 @export var gas_cell_size: float = DEFAULT_CELL
 @export var field_step_interval: float = DEFAULT_STEP
@@ -47,6 +52,11 @@ const NAV_WATER_WEIGHT := 0.85
 @export var max_active_cells: int = DEFAULT_MAX_CELLS
 @export var max_visual_cells: int = DEFAULT_MAX_VISUAL
 @export var visual_interval: float = 0.2
+## Automatically pushes the nav hazard map to NavGridMap whenever hazards change,
+## keeping baseline (non-optimizer) and optimizer runs fairly informed.
+@export var auto_sync_nav_grid: bool = true
+## Enables vapor-cloud ignition when flammable gas contacts burning fire.
+@export var gas_ignition_enabled: bool = true
 
 var _gas: Dictionary = {}
 var _smoke: Dictionary = {}
@@ -114,10 +124,42 @@ func get_hazard_version() -> int:
 
 func _bump_hazard_version() -> void:
 	_hazard_version += 1
+	_sync_nav_grid()
 	hazard_changed.emit(_hazard_version)
 
 
-func _process(delta: float) -> void:
+func _sync_nav_grid() -> void:
+	if not auto_sync_nav_grid:
+		return
+	if _grid == null or not is_instance_valid(_grid):
+		_resolve_grid()
+	if _grid == null or not is_instance_valid(_grid):
+		return
+	if _grid.has_method("set_hazard_cells"):
+		_grid.set_hazard_cells(get_nav_hazard_map(_grid))
+
+
+func reset_for_run(_seed_value: int = -1) -> void:
+	_gas.clear()
+	_smoke.clear()
+	_air_cache.clear()
+	_field_accum = 0.0
+	_visual_accum = 0.0
+	_diffusion_version_accum = 0.0
+	_last_fire_signature = ""
+	_fire_cache_dirty = true
+	_fire_cache_frame = -1
+	_fire_sources_cache.clear()
+	_fire_spatial_hash.clear()
+	_breakdown_cache.clear()
+	_breakdown_cache_version = -1
+	_hazard_version = 0
+	if _grid != null and is_instance_valid(_grid) and _grid.has_method("clear_hazard_cells"):
+		_grid.clear_hazard_cells()
+	_refresh_visuals()
+
+
+func _physics_process(delta: float) -> void:
 	_field_accum += delta
 	while _field_accum >= field_step_interval:
 		_field_accum -= field_step_interval
@@ -125,6 +167,8 @@ func _process(delta: float) -> void:
 		_inject_fire_smoke()
 		_step_gas(field_step_interval)
 		_step_smoke(field_step_interval)
+		if gas_ignition_enabled and not _gas.is_empty():
+			_check_gas_ignition()
 		var has_fields := not _gas.is_empty() or not _smoke.is_empty()
 		var fire_sig := _fire_signature()
 		_diffusion_version_accum += field_step_interval
@@ -136,6 +180,9 @@ func _process(delta: float) -> void:
 			_last_fire_signature = fire_sig
 			_diffusion_version_accum = 0.0
 			_bump_hazard_version()
+
+
+func _process(delta: float) -> void:
 	_visual_accum += delta
 	if _visual_accum >= visual_interval:
 		_visual_accum = 0.0
@@ -155,6 +202,59 @@ func add_smoke(world_pos: Vector3, amount: float, radius: float = 2.0) -> void:
 	if _add_field(_smoke, world_pos, amount, radius):
 		_trim_cells(_smoke)
 		_bump_hazard_version()
+
+
+## Adds structural-collapse or explosion dust (routed into the smoke visibility
+## channel so agents slow down and lose exit visibility without toxic gas damage).
+func add_dust(world_pos: Vector3, amount: float = 0.85, radius: float = 2.5) -> void:
+	add_smoke(world_pos, amount, radius)
+
+
+## Checks whether burning fire sources overlap flammable gas above the ignition
+## threshold; consumes nearby gas and triggers a vapor-cloud blast.
+func _check_gas_ignition() -> void:
+	_ensure_fire_cache()
+	if _fire_sources_cache.is_empty():
+		return
+	var ignition_pos := Vector3.ZERO
+	var ignited := false
+	for source: Dictionary in _fire_sources_cache:
+		var pos: Vector3 = source["position"]
+		var gas_here := maxf(sample_gas(pos), sample_gas(pos + Vector3.UP * 0.5))
+		if gas_here >= IGNITION_GAS_THRESHOLD:
+			ignition_pos = pos
+			ignited = true
+			break
+	if not ignited:
+		return
+
+	# Consume gas cells within blast radius to prevent infinite chain loops.
+	var r_sq := IGNITION_BLAST_RADIUS * IGNITION_BLAST_RADIUS
+	var size := maxf(gas_cell_size, 0.01)
+	for cell_key: Variant in _gas.keys():
+		var c := cell_key as Vector3i
+		var c_pos := (Vector3(c) + Vector3.ONE * 0.5) * size
+		if c_pos.distance_squared_to(ignition_pos) <= r_sq:
+			_gas.erase(c)
+
+	if is_inside_tree() and get_tree().current_scene != null:
+		var fx_script := load("res://scripts/components/actions/explosion_effect.gd")
+		if fx_script != null:
+			var fx := Node3D.new()
+			fx.set_script(fx_script)
+			fx.set("blast_radius", IGNITION_BLAST_RADIUS)
+			get_tree().current_scene.add_child(fx)
+			fx.global_position = ignition_pos
+
+	Explosion.explode(
+		self,
+		ignition_pos,
+		IGNITION_BLAST_RADIUS,
+		IGNITION_DAMAGE,
+		IGNITION_TERRAIN_RADIUS,
+		"explosion"
+	)
+	_bump_hazard_version()
 
 
 ## Batched smoke injection so multiple fire cells only trim and emit once.
@@ -343,13 +443,35 @@ func clear_all() -> void:
 	var had := not _gas.is_empty() or not _smoke.is_empty()
 	_gas.clear()
 	_smoke.clear()
+	_breakdown_cache.clear()
 	_refresh_visuals()
-	if had:
+	if had or auto_sync_nav_grid:
 		_bump_hazard_version()
 
 
 func get_stats() -> Dictionary:
 	return {"gas_cells": _gas.size(), "smoke_cells": _smoke.size()}
+
+
+func get_peak_nav_hazard_level() -> float:
+	if _grid == null or not is_instance_valid(_grid):
+		_resolve_grid()
+	if _grid == null or not is_instance_valid(_grid):
+		return 0.0
+	var breakdown := _collect_hazard_breakdown(_grid)
+	var peak := 0.0
+	for cell_key: Variant in breakdown.keys():
+		var entry: Dictionary = breakdown[cell_key]
+		peak = maxf(peak, float(entry.get("level", 0.0)))
+	return peak
+
+
+func get_active_nav_hazard_count() -> int:
+	if _grid == null or not is_instance_valid(_grid):
+		_resolve_grid()
+	if _grid == null or not is_instance_valid(_grid):
+		return 0
+	return _collect_hazard_breakdown(_grid).size()
 
 
 # ---------------------------------------------------------------------------
@@ -463,7 +585,13 @@ func _collect_hazard_breakdown(grid: NavGridMap) -> Dictionary:
 					if item is Dictionary:
 						water_cells.append(item)
 
-	if _gas.is_empty() and _smoke.is_empty() and fire_sources.is_empty() and water_cells.is_empty():
+	var rubble_cells: Dictionary = {}
+	if grid.has_method("get_rubble_blocked_cells"):
+		var raw_rubble: Variant = grid.call("get_rubble_blocked_cells")
+		if raw_rubble is Dictionary:
+			rubble_cells = raw_rubble
+
+	if _gas.is_empty() and _smoke.is_empty() and fire_sources.is_empty() and water_cells.is_empty() and rubble_cells.is_empty():
 		return {}
 
 	var breakdown: Dictionary = {}
@@ -533,11 +661,18 @@ func _collect_hazard_breakdown(grid: NavGridMap) -> Dictionary:
 				if nav_cell != grid.NO_CELL:
 					_accumulate_nav_hazard(breakdown, nav_cell, "water", level)
 
+	for rubble_key: Variant in rubble_cells.keys():
+		if rubble_key is Vector3i:
+			_accumulate_nav_hazard(breakdown, rubble_key as Vector3i, "rubble", 1.0)
+
 	for cell: Vector3i in breakdown.keys():
 		var entry: Dictionary = breakdown[cell]
 		var combined := maxf(
 			maxf(float(entry["heat"]) * NAV_HEAT_WEIGHT, float(entry["gas"]) * NAV_GAS_WEIGHT),
-			maxf(float(entry["smoke"]) * NAV_SMOKE_WEIGHT, float(entry["water"]) * NAV_WATER_WEIGHT)
+			maxf(
+				maxf(float(entry["smoke"]) * NAV_SMOKE_WEIGHT, float(entry["water"]) * NAV_WATER_WEIGHT),
+				float(entry.get("rubble", 0.0)) * NAV_RUBBLE_WEIGHT
+			)
 		)
 		combined = clampf(combined, 0.0, 1.0)
 		if combined <= HAZARD_THRESHOLD:
@@ -567,6 +702,7 @@ func _accumulate_nav_hazard(
 			"smoke": 0.0,
 			"gas": 0.0,
 			"water": 0.0,
+			"rubble": 0.0,
 		}
 		breakdown[nav_cell] = entry
 	entry[kind] = maxf(float(entry.get(kind, 0.0)), value)

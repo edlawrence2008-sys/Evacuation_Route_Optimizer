@@ -75,6 +75,12 @@ enum FullBehavior {
 ## Spacing (metres) between retained agents in the receiving area.
 @export var receiving_slot_spacing: float = 0.9
 
+@export_group("Hazard Compromise")
+## Automatically mark this exit unavailable when engulfed by fire, gas, deep
+## water, or settled rubble debris.
+@export var auto_compromise_from_hazards: bool = true
+@export_range(0.1, 1.0, 0.05) var compromise_threshold: float = 0.75
+
 var _occupancy: int = 0
 var _peak_occupancy: int = 0
 var _accepted: int = 0
@@ -88,6 +94,12 @@ var _wait_samples: int = 0
 var _max_wait: float = 0.0
 var _first_admit_time: float = -1.0
 var _last_admit_time: float = -1.0
+
+var _hazard_compromised: bool = false
+var _scenario_jammed: bool = false
+var _scenario_jam_until_sim: float = -1.0
+var _compromise_accum: float = 0.0
+var _ever_compromised: bool = false
 
 var _service_agent: Node = null
 var _service_wait: float = 0.0
@@ -106,8 +118,76 @@ func _ready() -> void:
 		GlobalData.spawning_reset.connect(_reset_state)
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	_service_tick()
+	_update_hazard_and_jam(delta)
+
+
+func apply_scenario_jam(duration_s: float = 0.0) -> void:
+	_scenario_jammed = true
+	_ever_compromised = true
+	if duration_s > 0.0:
+		_scenario_jam_until_sim = GlobalData.sim_now() + duration_s
+	else:
+		_scenario_jam_until_sim = -1.0
+	operational = false
+
+
+func is_hazard_compromised() -> bool:
+	return _hazard_compromised or _scenario_jammed
+
+
+func was_ever_compromised() -> bool:
+	return _ever_compromised
+
+
+func _update_hazard_and_jam(delta: float) -> void:
+	if _scenario_jammed and _scenario_jam_until_sim >= 0.0 and GlobalData.sim_now() >= _scenario_jam_until_sim:
+		_scenario_jammed = false
+		_scenario_jam_until_sim = -1.0
+		if not _hazard_compromised:
+			operational = true
+
+	if not auto_compromise_from_hazards:
+		return
+
+	_compromise_accum += delta
+	if _compromise_accum < 0.5:
+		return
+	_compromise_accum = 0.0
+
+	var tree := get_tree()
+	if tree == null:
+		return
+	var compromised := false
+	var hazard_world := tree.get_first_node_in_group("hazard_world")
+	if hazard_world != null and hazard_world.has_method("sample_hazard"):
+		var sample: Variant = hazard_world.call("sample_hazard", global_position + Vector3.UP * 0.9)
+		if sample is Dictionary:
+			var s := sample as Dictionary
+			var heat := float(s.get("heat", 0.0))
+			var gas := float(s.get("gas", 0.0))
+			var water_dict: Variant = s.get("water", {})
+			var water_level := 0.0
+			if water_dict is Dictionary and not (water_dict as Dictionary).is_empty():
+				water_level = clampf(float((water_dict as Dictionary).get("depth", 0.0)) / 1.5, 0.0, 1.0)
+			if maxf(heat, maxf(gas, water_level)) >= compromise_threshold:
+				compromised = true
+
+	if not compromised:
+		var grid := tree.get_first_node_in_group("grid_map")
+		if grid != null and grid.has_method("is_rubble_blocked") and grid.has_method("resolve_nav_cell"):
+			var nav_cell: Vector3i = grid.call("resolve_nav_cell", global_position)
+			if nav_cell != grid.NO_CELL and bool(grid.call("is_rubble_blocked", nav_cell)):
+				compromised = true
+
+	if compromised != _hazard_compromised:
+		_hazard_compromised = compromised
+		if compromised:
+			_ever_compromised = true
+			operational = false
+		elif not _scenario_jammed:
+			operational = true
 
 
 func _on_body_entered(body: Node3D) -> void:
@@ -600,6 +680,12 @@ func _reset_state() -> void:
 	_max_wait = 0.0
 	_first_admit_time = -1.0
 	_last_admit_time = -1.0
+	_hazard_compromised = false
+	_scenario_jammed = false
+	_scenario_jam_until_sim = -1.0
+	_ever_compromised = false
+	_compromise_accum = 0.0
+	operational = true
 
 
 func _exit_tree() -> void:

@@ -68,6 +68,12 @@ signal destination_changed(info: Dictionary)
 ## to zero; raise it only if HazardWorld is the sole fire-damage source.
 @export var gas_damage_per_sec: float = 8.0
 @export var heat_damage_per_sec: float = 0.0
+## Maximum fraction of walking speed lost in dense smoke (Jin 1978).
+@export_range(0.0, 0.85, 0.01) var smoke_speed_loss: float = 0.55
+## Enables Drop-Cover-Hold behavior during strong earthquake shaking.
+@export var drop_cover_hold_enabled: bool = true
+@export_range(0.0, 1.0, 0.05) var dch_compliance_ratio: float = 0.7
+@export_range(0.05, 1.0, 0.05) var dch_trigger_pga_g: float = 0.18
 
 @export_group("Collision")
 ## Only used on the engine-collision path. In the default kinematic mode NPCs
@@ -262,6 +268,7 @@ enum State {
 	SEEKING_FOOD,
 	SEEKING_REST,
 	SEEKING_EVAC,
+	TAKING_COVER,
 	ARRIVED,
 	DEAD,
 }
@@ -368,6 +375,19 @@ var _environment_sample: Dictionary = {}
 var _water_sample: Dictionary = {}
 var _environment_accum: float = 0.0
 var _was_in_water: bool = false
+var _dch_assigned: bool = false
+var _will_drop_cover: bool = false
+var _dch_calm_timer: float = 0.0
+var _pre_dch_state: State = State.SEEKING_EVAC
+var _hazard_repath_cooldown: float = 0.0
+var _seismic_pga_cached: float = 0.0
+var _seismic_accel_cached: Vector3 = Vector3.ZERO
+
+## Cumulative hazard exposure metrics (ISO 13571-inspired FED proxy).
+var hazard_exposure_fed: float = 0.0
+var time_in_hazard_s: float = 0.0
+var peak_hazard_level: float = 0.0
+var death_cause: String = ""
 
 const SPRITE_LIBRARY = preload(
 	"res://scripts/NPCstuff/RealisticSpriteLibrary.gd"
@@ -1030,11 +1050,18 @@ func _physics_process(delta: float) -> void:
 		maxf(hazard_query_interval, 0.02)
 	)
 	_environment_accum += delta
+	if _hazard_repath_cooldown > 0.0:
+		_hazard_repath_cooldown = maxf(0.0, _hazard_repath_cooldown - delta)
 
 	if _environment_accum + 0.0001 >= environment_interval:
 		var environment_elapsed := _environment_accum
 		_environment_accum = 0.0
 		_refresh_environment_sample(environment_elapsed)
+
+	_update_earthquake_state(delta)
+	if current_state == State.TAKING_COVER:
+		velocity = Vector3.ZERO
+		return
 
 	_movement_accum += delta
 	var interval: float = 1.0 / maxf(movement_rate, 1.0)
@@ -1129,7 +1156,12 @@ func _physics_process(delta: float) -> void:
 		var desired_velocity: Vector3 = (
 			_desired_direction * actual_movement_speed * speed_scale
 			* _water_speed_scale()
+			* _smoke_speed_scale()
+			* _seismic_speed_scale()
 		)
+		if _seismic_pga_cached > 0.12:
+			var sway := Vector3(-_seismic_accel_cached.x, 0.0, -_seismic_accel_cached.z) * 0.18
+			desired_velocity += sway.limit_length(1.2)
 
 		_update_wall_force(step)
 		_steer_with_social_forces(
@@ -3073,6 +3105,10 @@ func _on_damaged(_amount: float) -> void:
 
 
 func _on_health_depleted() -> void:
+	if health_component != null and "last_damage_cause" in health_component:
+		death_cause = String(health_component.last_damage_cause)
+	if death_cause.is_empty():
+		death_cause = "unknown"
 	current_state = State.DEAD
 	velocity = Vector3.ZERO
 	_exit_hold_active = false
@@ -3528,6 +3564,9 @@ func _choose_evacuation_point(
 			queue_density = crowd_manager.get_density_per_m2(point, 2.0)
 
 		var visibility_score: float = 1.0 if _has_line_of_sight(point) else 0.0
+		var smoke_val: float = clampf(float(_environment_sample.get("smoke", 0.0)), 0.0, 1.0)
+		if smoke_val > 0.02:
+			visibility_score *= maxf(0.15, 1.0 - smoke_val * 0.85)
 		var familiarity: float = _exit_familiarity(point)
 
 		var utility: float = (
@@ -4418,18 +4457,114 @@ func _refresh_environment_sample(elapsed: float) -> void:
 
 	_was_in_water = in_water
 
-	# Fire/LPG damage. This is intentionally separate from the water solver;
-	# it only reads the shared hazard sample.
-	if health_component != null and not sample.is_empty():
+	# Fire/LPG damage and cumulative FED exposure tracking.
+	if not sample.is_empty():
 		var gas := maxf(0.0, float(sample.get("gas", 0.0)))
 		var heat := maxf(0.0, float(sample.get("heat", 0.0)))
-		var damage := (
-			gas * gas_damage_per_sec
-			+ heat * heat_damage_per_sec
-		) * elapsed
+		var smoke := maxf(0.0, float(sample.get("smoke", 0.0)))
+		var local_level := maxf(maxf(gas, heat), smoke * 0.7)
+		if local_level > 0.02:
+			time_in_hazard_s += elapsed
+			peak_hazard_level = maxf(peak_hazard_level, clampf(local_level, 0.0, 1.0))
+			hazard_exposure_fed += (gas * 0.08 + heat * 0.12 + smoke * 0.025) * elapsed
+			if (
+				local_level >= 0.5
+				and _hazard_repath_cooldown <= 0.0
+				and current_state == State.SEEKING_EVAC
+				and not _exit_hold_active
+			):
+				_hazard_repath_cooldown = 1.5
+				if has_evacuation_target:
+					_repath()
 
-		if damage > 0.0:
-			health_component.take_damage(damage)
+		if health_component != null:
+			var gas_dmg := gas * gas_damage_per_sec * elapsed
+			var heat_dmg := heat * heat_damage_per_sec * elapsed
+			if gas_dmg > 0.0:
+				health_component.take_damage(gas_dmg, "gas")
+			if heat_dmg > 0.0:
+				health_component.take_damage(heat_dmg, "fire")
+
+
+func _update_earthquake_state(delta: float) -> void:
+	var tree := get_tree()
+	if tree == null:
+		_seismic_pga_cached = 0.0
+		_seismic_accel_cached = Vector3.ZERO
+		return
+
+	var quake := tree.get_first_node_in_group("earthquake_system")
+	if quake == null or not is_instance_valid(quake) or not quake.has_method("get_intensity_at"):
+		_seismic_pga_cached = 0.0
+		_seismic_accel_cached = Vector3.ZERO
+		if current_state == State.TAKING_COVER:
+			_exit_take_cover()
+		return
+
+	var pga := float(quake.call("get_intensity_at", global_position))
+	_seismic_pga_cached = pga
+	if quake.has_method("get_ground_acceleration"):
+		var accel: Variant = quake.call("get_ground_acceleration")
+		_seismic_accel_cached = accel if accel is Vector3 else Vector3.ZERO
+	else:
+		_seismic_accel_cached = Vector3.ZERO
+
+	if not _dch_assigned:
+		_dch_assigned = true
+		var h := hash(GlobalData.rng_seed * 73856093 ^ agent_serial * 19349663)
+		var u := float(abs(h) % 10000) / 10000.0
+		_will_drop_cover = u < dch_compliance_ratio
+
+	if not drop_cover_hold_enabled or not _will_drop_cover:
+		if current_state == State.TAKING_COVER:
+			_exit_take_cover()
+		return
+
+	if current_state == State.SEEKING_EVAC and pga >= dch_trigger_pga_g:
+		_pre_dch_state = current_state
+		current_state = State.TAKING_COVER
+		_dch_calm_timer = 0.0
+		velocity = Vector3.ZERO
+		scale.y = 0.65
+	elif current_state == State.TAKING_COVER:
+		if pga < dch_trigger_pga_g * 0.5:
+			_dch_calm_timer += delta
+			if _dch_calm_timer >= 1.5:
+				_exit_take_cover()
+		else:
+			_dch_calm_timer = 0.0
+
+
+func _exit_take_cover() -> void:
+	scale.y = 1.0
+	_dch_calm_timer = 0.0
+	current_state = _pre_dch_state if _pre_dch_state != State.TAKING_COVER else State.SEEKING_EVAC
+	if has_evacuation_target:
+		_repath()
+
+
+func _smoke_speed_scale() -> float:
+	var smoke := clampf(float(_environment_sample.get("smoke", 0.0)), 0.0, 1.0)
+	if smoke <= 0.05:
+		return 1.0
+	return clampf(1.0 - smoke_speed_loss * smoke, 0.45, 1.0)
+
+
+func _seismic_speed_scale() -> float:
+	if _seismic_pga_cached <= 0.10:
+		return 1.0
+	var t := clampf((_seismic_pga_cached - 0.10) / 0.45, 0.0, 1.0)
+	return lerpf(1.0, 0.25, t)
+
+
+func get_hazard_metrics() -> Dictionary:
+	return {
+		"fed": hazard_exposure_fed,
+		"time_in_hazard_s": time_in_hazard_s,
+		"peak_hazard_level": peak_hazard_level,
+		"death_cause": death_cause,
+		"taking_cover": current_state == State.TAKING_COVER,
+	}
 
 
 func _water_speed_scale() -> float:

@@ -76,6 +76,29 @@ var _base_light_energy: float = 1.5
 var _flammability_cache: Dictionary = {}
 var _ash_item: int = -2
 var _pending_spread: Dictionary = {}
+var _rng := RandomNumberGenerator.new()
+
+
+func _ready() -> void:
+	var gd := _get_global_data()
+	reset_determinism(int(gd.get("rng_seed")) if gd != null else 12345)
+	if gd != null and gd.has_signal("spawning_reset") and not gd.is_connected("spawning_reset", _on_spawning_reset):
+		gd.connect("spawning_reset", _on_spawning_reset)
+
+
+func _on_spawning_reset() -> void:
+	var gd := _get_global_data()
+	reset_determinism(int(gd.get("rng_seed")) if gd != null else 12345)
+
+
+func _get_global_data() -> Node:
+	if not is_inside_tree():
+		return null
+	return get_node_or_null("/root/GlobalData")
+
+
+func reset_determinism(seed_value: int) -> void:
+	_rng.seed = int(seed_value) ^ 0xF18E5EED
 
 
 func setup(grid_ref: NavGridMap) -> void:
@@ -84,6 +107,8 @@ func setup(grid_ref: NavGridMap) -> void:
 	visual_parent = null
 	max_burning_cells = MAX_BURNING_CELLS
 	damage_per_tick = DAMAGE_PER_TICK
+	var gd := _get_global_data()
+	reset_determinism(int(gd.get("rng_seed")) if gd != null else 12345)
 	add_to_group("world_fire")
 	add_to_group("voxel_fire")
 	set_physics_process(true)
@@ -240,16 +265,35 @@ func step_fire(delta: float) -> void:
 	_accum = 0.0
 
 	var burning: Array = burning_cells.keys()
+	burning.sort_custom(func(a: Vector3i, b: Vector3i) -> bool:
+		if a.y != b.y: return a.y < b.y
+		if a.z != b.z: return a.z < b.z
+		return a.x < b.x
+	)
 	var count_before := burning_cells.size()
 	var damage_centers: Array = []
 	var consumed: Array[Vector3i] = []
 	var expired: Array[Vector3i] = []
+	var water_world: Node = null
+	if is_inside_tree():
+		var tree := get_tree()
+		if tree != null:
+			water_world = tree.get_first_node_in_group("water_world")
 	_pending_spread.clear()
 
 	for cell_value: Variant in burning:
 		var cell: Vector3i = cell_value
+		var world_pos := _cell_world(cell)
+		# Water extinguishes submerged burning cells.
+		if water_world != null and water_world.has_method("sample_water"):
+			var w_sample: Variant = water_world.call("sample_water", world_pos)
+			if w_sample is Dictionary and not (w_sample as Dictionary).is_empty():
+				var depth := float((w_sample as Dictionary).get("depth", 0.0))
+				if depth >= 0.15:
+					expired.append(cell)
+					continue
 		burning_cells[cell] = float(burning_cells[cell]) - step
-		damage_centers.append(_cell_world(cell))
+		damage_centers.append(world_pos)
 
 		if burning_cells.size() + _pending_spread.size() < max_burning_cells:
 			_try_spread(cell)
@@ -317,7 +361,7 @@ func _try_spread(cell: Vector3i) -> void:
 		if flammability <= MIN_FLAMMABILITY:
 			continue
 		var chance := clampf(flammability * SPREAD_CHANCE_SCALE, 0.0, 0.85)
-		if randf() < chance:
+		if _rng.randf() < chance:
 			var child_fuel := clampf(heat * 0.55, 1.5, burn_fuel * 0.85)
 			_pending_spread[neighbour] = child_fuel
 			heat = maxf(0.2, heat - 0.35)

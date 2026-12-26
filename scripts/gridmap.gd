@@ -190,6 +190,11 @@ var save_editor_world_action: Callable = save_editor_world
 @export_group("Hazard Routing")
 ## Extra path weight multiplier applied to a cell at 1.0 hazard severity.
 @export var hazard_cost_penalty_max: float = 4.0
+## Hazard severity at or above which a cell is treated as near-impassable.
+@export_range(0.5, 1.0, 0.05) var hazard_impassable_threshold: float = 0.9
+## Steep weight multiplier for lethal/blocked hazard cells (>= threshold).
+## Keeps A* escaping if completely trapped while strongly preferring safe detours.
+@export var hazard_impassable_penalty: float = 60.0
 
 ## How a placed block's mesh is allowed to rotate.
 enum DirectionalKind {
@@ -356,6 +361,8 @@ var _nav_snapshot_items: Dictionary = {}
 var _congestion_heat: Dictionary = {}
 ## Hazard severity per nav cell (0..1), populated from HazardWorld.
 var _hazard_cells: Dictionary = {}
+## Settled SubLevel rubble cells blocking the nav graph (nav cell -> true).
+var _rubble_blocked_cells: Dictionary = {}
 ## Cells whose congestion weight changed since the last signal emission.
 var _congestion_dirty: Dictionary = {}
 var _congestion_accum: float = 0.0
@@ -688,6 +695,7 @@ func initialize_navigation() -> void:
 	_bake_jobs.clear()
 	_wall_force_cache.clear()
 	_hazard_cells.clear()
+	_rubble_blocked_cells.clear()
 	_congestion_weight_pending.clear()
 	_congestion_weight_accum = 0.0
 	_rebuild_surface_profiles()
@@ -892,9 +900,13 @@ func _point_weight_scale(cell: Vector3i) -> float:
 		authored_route_cost_scale if authored_route_cells.has(cell) else 1.0
 	)
 	var hazard_scale: float = 1.0
-	if not _hazard_cells.is_empty():
+	if not _rubble_blocked_cells.is_empty() and _rubble_blocked_cells.has(cell):
+		hazard_scale = hazard_impassable_penalty
+	elif not _hazard_cells.is_empty():
 		var hazard_level: float = clampf(float(_hazard_cells.get(cell, 0.0)), 0.0, 1.0)
-		if hazard_level > 0.0:
+		if hazard_level >= hazard_impassable_threshold:
+			hazard_scale = hazard_impassable_penalty
+		elif hazard_level > 0.0:
 			hazard_scale = 1.0 + hazard_level * hazard_cost_penalty_max
 
 	return maxf(wall_scale, gap_scale) * _surface_weight_scale(cell) * route_scale * hazard_scale
@@ -1135,6 +1147,50 @@ func get_hazard_at_cell(cell: Vector3i) -> float:
 
 func get_hazard_map() -> Dictionary:
 	return _hazard_cells
+
+
+## Replaces the settled-rubble obstacle map (nav cell -> true), updates A*
+## weights, invalidates cached flow fields, and notifies listeners of the change.
+func set_rubble_blocked_cells(cells: Dictionary) -> void:
+	var normalized: Dictionary = {}
+	for key: Variant in cells.keys():
+		if key is Vector3i and bool(cells[key]):
+			normalized[key] = true
+
+	if normalized == _rubble_blocked_cells:
+		return
+
+	var affected: Dictionary = {}
+	for key: Vector3i in _rubble_blocked_cells.keys():
+		affected[key] = true
+	for key: Vector3i in normalized.keys():
+		affected[key] = true
+
+	_rubble_blocked_cells = normalized
+	for cell: Vector3i in affected.keys():
+		_apply_nav_point_weight(cell)
+
+	_flow_fields.clear()
+	_flow_costs.clear()
+	_bake_jobs.clear()
+	if is_inside_tree():
+		var gd := get_node_or_null("/root/GlobalData")
+		if gd != null and gd.has_method("bump_environment_version"):
+			gd.call("bump_environment_version")
+
+
+func clear_rubble_blocked_cells() -> void:
+	if _rubble_blocked_cells.is_empty():
+		return
+	set_rubble_blocked_cells({})
+
+
+func get_rubble_blocked_cells() -> Dictionary:
+	return _rubble_blocked_cells
+
+
+func is_rubble_blocked(cell: Vector3i) -> bool:
+	return _rubble_blocked_cells.has(cell)
 
 
 ## Applies queued congestion weights in bounded batches. Keeping this separate

@@ -117,6 +117,10 @@ func _process_command(cmd_line: String) -> void:
 				out.print_to_console("  experiment_status       - Prints the runner state.")
 				out.print_to_console("  experiment_abort        - Stops after the current cell.")
 				out.print_to_console("  fixture_build <s1|s2|s3|s4|tutorial|clear> - Builds a deterministic test fixture.")
+				out.print_to_console("  quake [mmi_v..mmi_ix|stop] - Triggers or stops an earthquake.")
+				out.print_to_console("  hazard_clear            - Clears active fire, gas, smoke, water, and quake state.")
+				out.print_to_console("  scenario_run            - Starts the scheduled hazard timeline.")
+				out.print_to_console("  scenario_clear          - Clears all scheduled hazard events.")
 				out.print_to_console("  clear                   - Clears the console window.")
 
 				out.print_to_console("\n--- GlobalData Script Methods ---")
@@ -613,6 +617,60 @@ func _process_command(cmd_line: String) -> void:
 						)
 					else:
 						out.print_to_console("Fixture failed: %s" % String(result.get("error", "")))
+
+		"quake":
+			var eq_script := load("res://scripts/world/earthquake_system.gd")
+			var eq := get_tree().get_first_node_in_group("earthquake_system")
+			if args.size() > 0 and str(args[0]).to_lower() == "stop":
+				if eq != null:
+					eq.call("stop_quake", true)
+				if out:
+					out.print_to_console("Earthquake stopped.")
+			else:
+				if eq == null and eq_script != null:
+					eq = eq_script.new()
+					eq.name = "EarthquakeSystem"
+					(get_tree().current_scene if get_tree().current_scene != null else get_tree().root).add_child(eq)
+				var preset_name := str(args[0]).to_upper() if args.size() > 0 else "MMI_VII_VERY_STRONG"
+				if preset_name == "MMI_V": preset_name = "MMI_V_MODERATE"
+				elif preset_name == "MMI_VI": preset_name = "MMI_VI_STRONG"
+				elif preset_name == "MMI_VII": preset_name = "MMI_VII_VERY_STRONG"
+				elif preset_name == "MMI_VIII": preset_name = "MMI_VIII_SEVERE"
+				elif preset_name == "MMI_IX": preset_name = "MMI_IX_VIOLENT"
+				if eq != null:
+					eq.call("trigger_quake", preset_name)
+				if out:
+					out.print_to_console("Triggered earthquake: %s" % preset_name)
+
+		"hazard_clear":
+			var sched := get_tree().get_first_node_in_group("hazard_scheduler")
+			if sched != null and sched.has_method("clear_all_active_hazards"):
+				sched.call("clear_all_active_hazards")
+			else:
+				var hw := get_tree().get_first_node_in_group("hazard_world")
+				if hw != null and hw.has_method("clear_all"): hw.call("clear_all")
+				var ww := get_tree().get_first_node_in_group("water_world")
+				if ww != null and ww.has_method("clear_all"): ww.call("clear_all")
+				var eq := get_tree().get_first_node_in_group("earthquake_system")
+				if eq != null and eq.has_method("stop_quake"): eq.call("stop_quake", false)
+			if out:
+				out.print_to_console("Cleared active hazards.")
+
+		"scenario_run":
+			var sched := get_tree().get_first_node_in_group("hazard_scheduler")
+			if sched != null and sched.has_method("start_schedule"):
+				sched.call("start_schedule", GlobalData.sim_now())
+				if out:
+					out.print_to_console("Scenario timeline started.")
+			elif out:
+				out.print_to_console("No hazard scheduler present. Open the Scenarios tab first.")
+
+		"scenario_clear":
+			var sched := get_tree().get_first_node_in_group("hazard_scheduler")
+			if sched != null and sched.has_method("clear_schedule"):
+				sched.call("clear_schedule")
+			if out:
+				out.print_to_console("Scenario timeline cleared.")
 
 		"clear":
 			if out and out.has_method("clear_console"):

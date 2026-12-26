@@ -729,8 +729,13 @@ func _ensure_scenario(scenario: Dictionary) -> Dictionary:
 
 	# Hazard/water systems are outside the evacuation comparison. They are
 	# opt-in so the experiment does not depend on the in-progress hazard layer.
-	if bool(scenario.get("hazard_systems", false)):
+	var scenario_events: Variant = scenario.get("hazard_events", [])
+	var has_hazard_events := scenario_events is Array and not (scenario_events as Array).is_empty()
+	if bool(scenario.get("hazard_systems", false)) or has_hazard_events:
 		ExperimentFixture.ensure_hazard_systems(get_tree().current_scene)
+		var sched := get_tree().get_first_node_in_group("hazard_scheduler")
+		if sched != null and sched.has_method("set_schedule"):
+			sched.call("set_schedule", scenario_events if has_hazard_events else [])
 
 	var fixture_value: Variant = scenario.get("fixture", {})
 	var uses_fixture := scenario.has("fixture_preset") or scenario.has("fixture")
@@ -897,6 +902,12 @@ func _run_cell(
 	GlobalData.global_spawn_quota = quota
 	GlobalData.rng_seed = seed_value
 	GlobalData.reset_determinism(seed_value)
+	var cell_events: Variant = scenario.get("hazard_events", [])
+	if bool(scenario.get("hazard_systems", false)) or (cell_events is Array and not (cell_events as Array).is_empty()):
+		ExperimentFixture.reset_hazard_systems(seed_value)
+		var cell_sched := get_tree().get_first_node_in_group("hazard_scheduler")
+		if cell_sched != null and cell_sched.has_method("set_schedule"):
+			cell_sched.call("set_schedule", cell_events if cell_events is Array else [])
 	GlobalData.set_evacuation_mode(true)
 
 	# Reset the previous population and counters. Stop a leftover recording so

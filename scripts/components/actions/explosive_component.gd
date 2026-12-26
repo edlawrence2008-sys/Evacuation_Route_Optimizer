@@ -27,6 +27,7 @@ var _active_fuse: float = 2.5
 
 func _ready() -> void:
 	add_to_group("explosives")
+	set_physics_process(false)
 	set_process(false)
 	if arm_on_ready:
 		arm()
@@ -49,7 +50,7 @@ func arm() -> void:
 	_armed = true
 	_time = 0.0
 	_active_fuse = maxf(fuse_time, 0.01)
-	set_process(true)
+	set_physics_process(true)
 	armed.emit()
 
 
@@ -67,7 +68,7 @@ func arm_with_delay(delay: float) -> void:
 	_armed = true
 	_time = 0.0
 	_active_fuse = clamped_delay
-	set_process(true)
+	set_physics_process(true)
 	armed.emit()
 
 
@@ -81,7 +82,7 @@ func get_fuse_progress() -> float:
 	return clampf(_time / maxf(_active_fuse, 0.01), 0.0, 1.0)
 
 
-func _process(delta: float) -> void:
+func _physics_process(delta: float) -> void:
 	if not _armed:
 		return
 
@@ -95,7 +96,7 @@ func detonate() -> void:
 		return
 	_detonated = true
 	_armed = false
-	set_process(false)
+	set_physics_process(false)
 
 	var owner_node := get_parent()
 	var center := Vector3.ZERO

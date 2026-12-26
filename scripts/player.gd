@@ -212,9 +212,38 @@ func _setup_acoustic_buses() -> void:
 			sfx.bus = reverb_bus
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if Engine.is_editor_hint() and apply_start_view:
 		_apply_start_view()
+		return
+	_update_seismic_camera_shake(delta)
+
+
+func _update_seismic_camera_shake(delta: float) -> void:
+	if camera_smooth == null or not is_inside_tree():
+		return
+	var tree := get_tree()
+	if tree == null:
+		return
+	var quake := tree.get_first_node_in_group("earthquake_system")
+	if quake == null or not is_instance_valid(quake) or not quake.has_method("is_shaking") or not bool(quake.call("is_shaking")):
+		if camera_smooth.position.length_squared() > 0.00001:
+			camera_smooth.position = camera_smooth.position.lerp(Vector3.ZERO, minf(delta * 12.0, 1.0))
+		if absf(camera_smooth.rotation.z) > 0.0001:
+			camera_smooth.rotation.z = lerpf(camera_smooth.rotation.z, 0.0, minf(delta * 12.0, 1.0))
+		return
+
+	var accel: Vector3 = quake.call("get_ground_acceleration")
+	var intensity_g: float = float(quake.call("get_intensity_at", global_position))
+	var scale_pos := clampf(intensity_g * 0.22, 0.0, 0.16)
+	var target_offset := Vector3(
+		clampf(accel.x * 0.025, -scale_pos, scale_pos),
+		clampf(accel.y * 0.02, -scale_pos * 0.7, scale_pos * 0.7),
+		clampf(accel.z * 0.025, -scale_pos, scale_pos)
+	)
+	var target_roll := clampf(accel.x * 0.006, -0.045, 0.045)
+	camera_smooth.position = camera_smooth.position.lerp(target_offset, minf(delta * 18.0, 1.0))
+	camera_smooth.rotation.z = lerpf(camera_smooth.rotation.z, target_roll, minf(delta * 18.0, 1.0))
 
 
 ## Applies the optional spawn orientation, also used by the editor preview.
