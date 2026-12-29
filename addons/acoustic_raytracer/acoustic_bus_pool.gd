@@ -18,16 +18,19 @@ const REVERB_BUS_NAME: StringName = &"AcousticReverb"
 const AMBIENT_BUS_NAME: StringName = &"AcousticAmbient"
 const OCC_BUS_PREFIX: String = "AcousticOcc_"
 
-## Exponentially spaced cutoff frequencies from fully clear to heavily muffled.
+## Exponentially spaced cutoff frequencies from fully clear to heavily muffled
+## (down to 220 Hz for thick concrete/earth walls under the Acoustic Mass Law).
 const TIER_CUTOFFS_HZ: PackedFloat32Array = [
 	20500.0,
-	12000.0,
-	7200.0,
-	4300.0,
-	2600.0,
-	1600.0,
-	950.0,
-	550.0,
+	12500.0,
+	7600.0,
+	4600.0,
+	2800.0,
+	1700.0,
+	1050.0,
+	640.0,
+	380.0,
+	220.0,
 ]
 
 static var _initialized: bool = false
@@ -139,7 +142,20 @@ static func update_ambient(openness: float) -> void:
 	var vol_db: float = lerpf(-18.0, 0.0, clamped)
 	AudioServer.set_bus_volume_db(_ambient_bus_idx, vol_db)
 	if _ambient_lpf != null:
-		_ambient_lpf.cutoff_hz = lerpf(700.0, 20000.0, clamped * clamped)
+		_ambient_lpf.cutoff_hz = lerpf(600.0, 20000.0, clamped * clamped)
+
+
+## Enables or bypasses reverb/delay effects when Acoustic Raytracing is toggled off.
+static func set_acoustics_enabled(enabled: bool) -> void:
+	ensure_buses()
+	if _reverb_bus_idx >= 0:
+		var count: int = AudioServer.get_bus_effect_count(_reverb_bus_idx)
+		for i in range(count):
+			AudioServer.set_bus_effect_enabled(_reverb_bus_idx, i, enabled)
+	if not enabled and _ambient_bus_idx >= 0:
+		AudioServer.set_bus_volume_db(_ambient_bus_idx, 0.0)
+		if _ambient_lpf != null:
+			_ambient_lpf.cutoff_hz = 20000.0
 
 
 static func _get_or_create_bus(bus_name: StringName, send_to: StringName) -> int:

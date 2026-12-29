@@ -866,7 +866,14 @@ func _ensure_settings_ui() -> void:
 		"Sublevel Block Damage",
 		-0.70
 	)
-	_move_settings_button("GameplayBack", _gameplay_panel, -0.94)
+	_ensure_water_button(
+		gameplay_left,
+		"OverhangSupport",
+		"overhang_support",
+		"Overhang Support",
+		-0.93
+	)
+	_move_settings_button("GameplayBack", _gameplay_panel, -1.16)
 
 	_move_settings_button("Volume", audio_left, 0.10)
 	_ensure_water_button(audio_left, "Music", "music", "Music", 0.40)
@@ -2333,6 +2340,8 @@ func _dynamic_caption(action: String) -> String:
 			return "Agents: " + PerformanceSettings.agent_cap_name()
 		"stability":
 			return "Stability: " + PerformanceSettings.stability_name()
+		"overhang_support":
+			return "Overhang Support: " + PerformanceSettings.overhang_support_name()
 		"destruction":
 			return "Destruction: " + PerformanceSettings.destruction_name()
 		"physics_level":
@@ -2446,6 +2455,8 @@ func _dynamic_caption(action: String) -> String:
 			return "Volume: " + PerformanceSettings.volume_name()
 		"music":
 			return "Music: " + PerformanceSettings.music_volume_name()
+		"acoustic_quality":
+			return "Acoustics: " + PerformanceSettings.acoustic_quality_name()
 		"fps":
 			return "FPS Cap: " + PerformanceSettings.fps_name()
 		"view_roll":
@@ -2783,6 +2794,9 @@ func _click_at(screen_position: Vector2) -> void:
 		"stability":
 			PerformanceSettings.toggle_stability()
 			_refresh_labels()
+		"overhang_support":
+			PerformanceSettings.toggle_overhang_support()
+			_refresh_labels()
 		"destruction":
 			PerformanceSettings.toggle_destruction()
 			_refresh_labels()
@@ -2896,6 +2910,9 @@ func _click_at(screen_position: Vector2) -> void:
 			_refresh_labels()
 		"music":
 			PerformanceSettings.cycle_music_volume()
+			_refresh_labels()
+		"acoustic_quality":
+			PerformanceSettings.cycle_acoustic_quality()
 			_refresh_labels()
 		"fps":
 			PerformanceSettings.cycle_fps()

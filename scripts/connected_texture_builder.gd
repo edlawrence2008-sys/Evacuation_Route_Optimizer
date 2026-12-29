@@ -91,6 +91,42 @@ static func build_material(
 	return material
 
 
+## Builds a single tile image (default mask 0 = isolated block with full border)
+## from a CTM source file so previews and editor meshes show a finished block
+## instead of the raw 4-quadrant / 32x16 source layout.
+static func build_tile_image(source_path: String, mask: int = 0) -> Image:
+	var texture := _load_texture(source_path)
+	if texture == null:
+		return null
+	var source_image := texture.get_image()
+	if source_image == null:
+		return null
+	source_image = source_image.duplicate()
+	if source_image.is_compressed():
+		if source_image.decompress() != OK:
+			return null
+	source_image.convert(Image.FORMAT_RGBA8)
+
+	var atlas := build_atlas_image(source_image)
+	if atlas == null:
+		return null
+	var size := source_image.get_height()
+	var tile := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	tile.blit_rect(
+		atlas,
+		Rect2i((mask % ATLAS_GRID) * size, int(mask / float(ATLAS_GRID)) * size, size, size),
+		Vector2i.ZERO
+	)
+	return tile
+
+
+static func build_tile_texture(source_path: String, mask: int = 0) -> Texture2D:
+	var tile := build_tile_image(source_path, mask)
+	if tile == null:
+		return null
+	return ImageTexture.create_from_image(tile)
+
+
 ## Classifies the generated atlas so an opaque CTM block does not pay for the
 ## transparent pass (and does not lose depth writes).
 ## 0 = opaque, 1 = cutout (only 0/255), 2 = pure translucent blend,

@@ -1,0 +1,75 @@
+{
+	"cbm_connect_non_group": false,
+	"cbm_group": "",
+	"cbm_kind": "none",
+	"cbm_post_on_above": false,
+	"cbm_post_on_below": false,
+	"cbm_post_on_neighbor": false,
+	"cbm_post_spacing": 0,
+	"ctm_enabled": true,
+	"ctm_group": "metal_steel_bridge_support_bars",
+	"ctm_source_texture": "res://textures/auto_connecting_blocks/metal_steel_bridge_support_bars.png",
+	"directional_kind": -1,
+	"display_name": "metal_steel_bridge_support_bars",
+	"faces": {
+		"+x": {
+			"rot": 0,
+			"texture": "res://textures/auto_connecting_blocks/metal_steel_bridge_support_bars.png",
+			"tint": true
+		},
+		"+y": {
+			"rot": 0,
+			"texture": "res://textures/blocks/metal_seamless.png",
+			"tint": true
+		},
+		"+z": {
+			"rot": 0,
+			"texture": "res://textures/auto_connecting_blocks/metal_steel_bridge_support_bars.png",
+			"tint": true
+		},
+		"-x": {
+			"rot": 0,
+			"texture": "res://textures/auto_connecting_blocks/metal_steel_bridge_support_bars.png",
+			"tint": true
+		},
+		"-y": {
+			"rot": 0,
+			"texture": "res://textures/blocks/metal_seamless.png",
+			"tint": true
+		},
+		"-z": {
+			"rot": 0,
+			"texture": "res://textures/auto_connecting_blocks/metal_steel_bridge_support_bars.png",
+			"tint": true
+		}
+	},
+	"is_colorbase": false,
+	"material_id": "metal",
+	"metallic": 0.0,
+	"metallic_specular": 0.5,
+	"roughness": 0.15,
+	"slug": "metal_steel_bridge_support_bars",
+	"transparent": true,
+	"unshaded": false,
+	"variant_ids": {
+		"block": 10025,
+		"overlay_bottom": 10033,
+		"overlay_side": 10034,
+		"overlay_top": 10032,
+		"panel_bottom": 10030,
+		"panel_side": 10031,
+		"panel_top": 10029,
+		"slab_bottom": 10027,
+		"slab_side": 10028,
+		"slab_top": 10026,
+		"stairs": 10035,
+		"stairs_upsidedown": 10036
+	},
+	"variants": [
+		"block",
+		"slab",
+		"panel",
+		"overlay",
+		"stairs"
+	]
+}

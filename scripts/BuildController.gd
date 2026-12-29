@@ -599,12 +599,12 @@ func _get_grid_map() -> NavGridMap:
 			_update_build_ui()
 	if grid_map != null and not _stability_signals_connected:
 		_stability_signals_connected = true
-		grid_map.block_placed.connect(
-			func(_cell: Vector3i, _item: int) -> void:
+		grid_map.blocks_placed.connect(
+			func(_cells: Array[Vector3i], _item: int) -> void:
 				_stability_cache.clear()
 		)
-		grid_map.block_removed.connect(
-			func(_cell: Vector3i) -> void:
+		grid_map.blocks_removed.connect(
+			func(_cells: Array[Vector3i]) -> void:
 				_stability_cache.clear()
 		)
 	return grid_map

@@ -697,8 +697,8 @@ func _connect_layout_signals(grid: NavGridMap) -> void:
 	_connected_grid = grid
 
 	for signal_name: StringName in [
-		&"block_placed",
-		&"block_removed",
+		&"blocks_placed",
+		&"blocks_removed",
 		&"navigation_changed",
 	]:
 		if (

@@ -444,3 +444,60 @@ static func max_stability_reach() -> int:
 		best = maxi(best, int(base.get("stability_reach", FALLBACK_STABILITY_REACH)))
 
 	return best
+
+
+## Acoustic absorption coefficient (0 = perfectly reflective, 1 = fully absorptive).
+## Used by AcousticListener3D to weight ray-traced reverb damping and wet level.
+const FALLBACK_ACOUSTIC_ABSORPTION: float = 0.25
+## Fallback surface mass density (kg/m^2) for a full 1m block in Mass Law occlusion.
+const FALLBACK_ACOUSTIC_DENSITY: float = 160.0
+const FALLBACK_SOUND_GROUP: StringName = &"concrete"
+
+
+static func acoustic_absorption_for_item(item_name: String) -> float:
+	if item_name.is_empty() or item_name.begins_with("NavMarker"):
+		return 0.0
+	var definition := material_for(item_name)
+	if definition.is_empty():
+		return FALLBACK_ACOUSTIC_ABSORPTION
+	var base: Dictionary = definition.get("properties", {})
+	return clampf(float(base.get("acoustic_absorption", FALLBACK_ACOUSTIC_ABSORPTION)), 0.0, 0.98)
+
+
+## Effective surface mass density (kg/m^2) of a block or shape variant for
+## Acoustic Mass Law transmission loss: base material density scaled by shape
+## acoustic_thickness (block = 1.0, slab = 0.5, panel = 0.25, bar = 0.12, etc.).
+static func acoustic_surface_density_for_item(item_name: String) -> float:
+	if item_name.is_empty() or item_name.begins_with("NavMarker"):
+		return 0.0
+	var definition := material_for(item_name)
+	var base_density: float = FALLBACK_ACOUSTIC_DENSITY
+	if not definition.is_empty():
+		var base: Dictionary = definition.get("properties", {})
+		if base.has("acoustic_density"):
+			base_density = float(base.get("acoustic_density", FALLBACK_ACOUSTIC_DENSITY))
+		else:
+			base_density = maxf(10.0, float(base.get("base_weight", 0.7)) * 240.0)
+	var variant := variant_of(item_name)
+	var thickness := 1.0
+	var modifier_value: Variant = _variants.get(variant, {})
+	if modifier_value is Dictionary:
+		thickness = float((modifier_value as Dictionary).get(
+			"acoustic_thickness",
+			(modifier_value as Dictionary).get("base_weight", 1.0)
+		))
+	return maxf(0.0, base_density * thickness)
+
+
+## Surface sound category used by material-aware footsteps and impact SFX.
+static func sound_group_for_item(item_name: String) -> StringName:
+	if item_name.is_empty() or item_name.begins_with("NavMarker"):
+		return FALLBACK_SOUND_GROUP
+	var definition := material_for(item_name)
+	if definition.is_empty():
+		return FALLBACK_SOUND_GROUP
+	var base: Dictionary = definition.get("properties", {})
+	var group_str := String(base.get("sound_group", "")).strip_edges().to_lower()
+	if group_str.is_empty():
+		return FALLBACK_SOUND_GROUP
+	return StringName(group_str)

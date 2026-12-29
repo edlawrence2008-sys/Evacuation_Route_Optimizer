@@ -1804,11 +1804,11 @@ func _ensure_grid(tree: SceneTree) -> NavGridMap:
 
 	_connected_grid = grid
 
-	if not grid.block_placed.is_connected(_on_block_placed):
-		grid.block_placed.connect(_on_block_placed)
+	if not grid.blocks_placed.is_connected(_on_blocks_placed):
+		grid.blocks_placed.connect(_on_blocks_placed)
 
-	if not grid.block_removed.is_connected(_on_block_removed):
-		grid.block_removed.connect(_on_block_removed)
+	if not grid.blocks_removed.is_connected(_on_blocks_removed):
+		grid.blocks_removed.connect(_on_blocks_removed)
 
 	if not grid.structure_collapsed.is_connected(_on_structure_collapsed):
 		grid.structure_collapsed.connect(_on_structure_collapsed)
@@ -1821,11 +1821,11 @@ func _disconnect_grid() -> void:
 		_connected_grid = null
 		return
 
-	if _connected_grid.block_placed.is_connected(_on_block_placed):
-		_connected_grid.block_placed.disconnect(_on_block_placed)
+	if _connected_grid.blocks_placed.is_connected(_on_blocks_placed):
+		_connected_grid.blocks_placed.disconnect(_on_blocks_placed)
 
-	if _connected_grid.block_removed.is_connected(_on_block_removed):
-		_connected_grid.block_removed.disconnect(_on_block_removed)
+	if _connected_grid.blocks_removed.is_connected(_on_blocks_removed):
+		_connected_grid.blocks_removed.disconnect(_on_blocks_removed)
 
 	if _connected_grid.structure_collapsed.is_connected(_on_structure_collapsed):
 		_connected_grid.structure_collapsed.disconnect(_on_structure_collapsed)
@@ -1833,11 +1833,11 @@ func _disconnect_grid() -> void:
 	_connected_grid = null
 
 
-func _on_block_placed(_cell: Vector3i, _item: int) -> void:
+func _on_blocks_placed(_cells: Array[Vector3i], _item: int) -> void:
 	GlobalData.bump_environment_version()
 
 
-func _on_block_removed(_cell: Vector3i) -> void:
+func _on_blocks_removed(_cells: Array[Vector3i]) -> void:
 	GlobalData.bump_environment_version()
 
 

@@ -44,6 +44,25 @@ const ACOUSTIC_BUS_POOL = preload("res://addons/acoustic_raytracer/acoustic_bus_
 ## previous clip is still ringing out.
 var _step_voices: Array[AudioStreamPlayer3D] = []
 var _next_step_voice: int = 0
+var _step_base_volume_db: float = 0.0
+## Optional user-supplied per-material footstep clips loaded from
+## `res://sounds/footsteps/<group>/`.
+var _material_step_clips: Dictionary = {}
+var _material_step_indices: Dictionary = {}
+
+## Per-material pitch and volume tuning applied to default footstep clips when
+## dedicated material clips are not present in `res://sounds/footsteps/<group>/`.
+const MATERIAL_STEP_PROFILES := {
+	&"concrete": { "pitch_min": 0.94, "pitch_max": 1.06, "vol_db": 0.0 },
+	&"tile":     { "pitch_min": 1.10, "pitch_max": 1.24, "vol_db": 1.0 },
+	&"metal":    { "pitch_min": 1.18, "pitch_max": 1.34, "vol_db": 2.0 },
+	&"glass":    { "pitch_min": 1.25, "pitch_max": 1.42, "vol_db": 0.5 },
+	&"wood":     { "pitch_min": 0.84, "pitch_max": 0.96, "vol_db": -0.5 },
+	&"carpet":   { "pitch_min": 0.68, "pitch_max": 0.78, "vol_db": -6.0 },
+	&"grass":    { "pitch_min": 0.72, "pitch_max": 0.84, "vol_db": -4.5 },
+	&"dirt":     { "pitch_min": 0.76, "pitch_max": 0.88, "vol_db": -3.0 },
+	&"water":    { "pitch_min": 0.62, "pitch_max": 0.76, "vol_db": -2.0 },
+}
 
 # --- Camera Settings ---
 @export_group("Camera")
@@ -274,6 +293,9 @@ func _setup_movement_debug() -> void:
 func _setup_step_voices() -> void:
 	_step_voices.clear()
 	_next_step_voice = 0
+	if sfx_step != null:
+		_step_base_volume_db = sfx_step.volume_db
+	_load_material_step_clips()
 
 	if step_sounds.is_empty():
 		_step_voices.append(sfx_step)
@@ -295,6 +317,31 @@ func _setup_step_voices() -> void:
 		# voice is only reused after the whole set has cycled.
 		voice.stream = step_sounds[i % step_sounds.size()]
 		_step_voices.append(voice)
+
+
+func _load_material_step_clips() -> void:
+	_material_step_clips.clear()
+	_material_step_indices.clear()
+	for group_name: StringName in MATERIAL_STEP_PROFILES:
+		var dir_path := "res://sounds/footsteps/%s" % String(group_name)
+		var dir := DirAccess.open(dir_path)
+		if dir == null:
+			continue
+		var clips: Array[AudioStream] = []
+		dir.list_dir_begin()
+		var fname := dir.get_next()
+		while not fname.is_empty():
+			if not dir.current_is_dir():
+				var lower := fname.to_lower()
+				if lower.ends_with(".ogg") or lower.ends_with(".wav") or lower.ends_with(".mp3"):
+					var stream := ResourceLoader.load(dir_path + "/" + fname) as AudioStream
+					if stream != null:
+						clips.append(stream)
+			fname = dir.get_next()
+		dir.list_dir_end()
+		if not clips.is_empty():
+			_material_step_clips[group_name] = clips
+			_material_step_indices[group_name] = 0
 
 
 ## Release active audio playbacks so shutdown does not report leaked MP3
@@ -1094,17 +1141,50 @@ func _play_sfx(stream_node: AudioStreamPlayer3D, pitch_min: float = 0.85, pitch_
 		stream_node.play()
 
 
-## Plays the next footstep voice with a little pitch variation so repeated steps
-## on the same tile do not sound identical. Voices rotate instead of being gated
-## on `.playing`, which used to skip steps while a 1 s clip was still finishing.
+## Plays the next footstep voice adapted to the block material underfoot.
+## Uses dedicated clips from `res://sounds/footsteps/<group>/` if present, or
+## applies per-material pitch/volume shaping to the default footstep pool.
 func _play_step() -> void:
+	var sound_group: StringName = _sample_ground_sound_group()
+	var profile: Dictionary = MATERIAL_STEP_PROFILES.get(
+		sound_group,
+		MATERIAL_STEP_PROFILES[&"concrete"]
+	)
+
 	if _step_voices.is_empty():
-		_play_sfx(sfx_step, 0.94, 1.06)
+		if sfx_step != null:
+			sfx_step.volume_db = _step_base_volume_db + float(profile["vol_db"])
+		_play_sfx(sfx_step, float(profile["pitch_min"]), float(profile["pitch_max"]))
 		return
 
 	var voice := _step_voices[_next_step_voice]
+	var voice_idx := _next_step_voice
 	_next_step_voice = (_next_step_voice + 1) % _step_voices.size()
-	_play_sfx(voice, 0.94, 1.06)
+
+	if _material_step_clips.has(sound_group):
+		var clips: Array = _material_step_clips[sound_group]
+		var idx: int = int(_material_step_indices.get(sound_group, 0))
+		voice.stream = clips[idx % clips.size()]
+		_material_step_indices[sound_group] = (idx + 1) % clips.size()
+		voice.volume_db = _step_base_volume_db
+		_play_sfx(voice, 0.94, 1.06)
+	else:
+		if not step_sounds.is_empty():
+			voice.stream = step_sounds[voice_idx % step_sounds.size()]
+		voice.volume_db = _step_base_volume_db + float(profile["vol_db"])
+		_play_sfx(voice, float(profile["pitch_min"]), float(profile["pitch_max"]))
+
+
+func _sample_ground_sound_group() -> StringName:
+	var tree := get_tree()
+	if tree == null:
+		return &"concrete"
+	var listener := tree.get_first_node_in_group("acoustic_listener")
+	if listener != null and "voxel_sampler" in listener:
+		var sampler: Variant = listener.get("voxel_sampler")
+		if sampler != null and sampler.has_method("sample_ground_sound_group"):
+			return sampler.call("sample_ground_sound_group", global_position, up_direction)
+	return &"concrete"
 
 
 func _update_npc_grass_pushers() -> void:

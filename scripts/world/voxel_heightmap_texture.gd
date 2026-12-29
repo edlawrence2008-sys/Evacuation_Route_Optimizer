@@ -120,10 +120,10 @@ func tick(
 func _bind_grid(grid: NavGridMap) -> void:
 	_cached_grid = grid
 	_rebuild_non_solid_set(grid)
-	if not grid.block_placed.is_connected(_on_block_changed):
-		grid.block_placed.connect(_on_block_changed)
-	if not grid.block_removed.is_connected(_on_block_removed):
-		grid.block_removed.connect(_on_block_removed)
+	if not grid.blocks_placed.is_connected(_on_blocks_changed):
+		grid.blocks_placed.connect(_on_blocks_changed)
+	if not grid.blocks_removed.is_connected(_on_blocks_removed):
+		grid.blocks_removed.connect(_on_blocks_removed)
 	if not grid.chunk_loaded.is_connected(_on_chunk_changed):
 		grid.chunk_loaded.connect(_on_chunk_changed)
 	if not grid.chunk_unloaded.is_connected(_on_chunk_changed):
@@ -219,12 +219,24 @@ func _upload_texture() -> void:
 		texture.update(_image)
 
 
-func _on_block_changed(cell: Vector3i, _item: int) -> void:
-	_mark_chunk_if_in_bounds(NavGridMap.cell_to_chunk(cell))
+func _on_blocks_changed(cells: Array[Vector3i], _item: int) -> void:
+	var seen: Dictionary = {}
+	for cell: Vector3i in cells:
+		var chunk: Vector2i = NavGridMap.cell_to_chunk(cell)
+		if seen.has(chunk):
+			continue
+		seen[chunk] = true
+		_mark_chunk_if_in_bounds(chunk)
 
 
-func _on_block_removed(cell: Vector3i) -> void:
-	_mark_chunk_if_in_bounds(NavGridMap.cell_to_chunk(cell))
+func _on_blocks_removed(cells: Array[Vector3i]) -> void:
+	var seen: Dictionary = {}
+	for cell: Vector3i in cells:
+		var chunk: Vector2i = NavGridMap.cell_to_chunk(cell)
+		if seen.has(chunk):
+			continue
+		seen[chunk] = true
+		_mark_chunk_if_in_bounds(chunk)
 
 
 func _on_chunk_changed(chunk: Vector2i) -> void:

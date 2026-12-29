@@ -51,7 +51,8 @@ $tests = @(
     @{ Name = "cubic_world";          Mode = "script"; Path = "res://tests/cubic_world_test.gd" },
     @{ Name = "custom_blocks";        Mode = "script"; Path = "res://tests/custom_blocks_test.gd" },
     @{ Name = "chunk_rendering_opt";  Mode = "script"; Path = "res://tests/chunk_rendering_opt_test.gd" },
-    @{ Name = "phase4_5_gpu";         Mode = "script"; Path = "res://tests/phase4_5_gpu_test.gd" }
+    @{ Name = "phase4_5_gpu";         Mode = "script"; Path = "res://tests/phase4_5_gpu_test.gd" },
+    @{ Name = "acoustic_material";    Mode = "script"; Path = "res://tests/acoustic_material_test.gd" }
 )
 
 $results = @()

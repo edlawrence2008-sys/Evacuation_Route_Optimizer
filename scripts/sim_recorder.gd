@@ -1874,37 +1874,37 @@ func _cache_grid() -> void:
 	if _grid == null:
 		return
 
-	if not _grid.block_placed.is_connected(_on_block_placed):
-		_grid.block_placed.connect(_on_block_placed)
-	if not _grid.block_removed.is_connected(_on_block_removed):
-		_grid.block_removed.connect(_on_block_removed)
+	if not _grid.blocks_placed.is_connected(_on_blocks_placed):
+		_grid.blocks_placed.connect(_on_blocks_placed)
+	if not _grid.blocks_removed.is_connected(_on_blocks_removed):
+		_grid.blocks_removed.connect(_on_blocks_removed)
 	if not _grid.nav_refresh_measured.is_connected(_on_nav_refresh_measured):
 		_grid.nav_refresh_measured.connect(_on_nav_refresh_measured)
 	if not _grid.structure_collapsed.is_connected(_on_structure_collapsed):
 		_grid.structure_collapsed.connect(_on_structure_collapsed)
 
 
-func _on_block_placed(cell: Vector3i, item: int) -> void:
-	if not _recording or _grid == null or not is_instance_valid(_grid):
+func _on_blocks_placed(cells: Array[Vector3i], item: int) -> void:
+	if not _recording or cells.is_empty() or _grid == null or not is_instance_valid(_grid):
 		return
 
 	_queue_environment(
 		"block_added",
-		_grid.to_global(_grid.map_to_local(cell)),
-		[cell],
+		_grid.to_global(_grid.map_to_local(cells[0])),
+		cells,
 		item,
 		_grid.last_nav_refresh_usec
 	)
 
 
-func _on_block_removed(cell: Vector3i) -> void:
-	if not _recording or _grid == null or not is_instance_valid(_grid):
+func _on_blocks_removed(cells: Array[Vector3i]) -> void:
+	if not _recording or cells.is_empty() or _grid == null or not is_instance_valid(_grid):
 		return
 
 	_queue_environment(
 		"block_removed",
-		_grid.to_global(_grid.map_to_local(cell)),
-		[cell],
+		_grid.to_global(_grid.map_to_local(cells[0])),
+		cells,
 		-1,
 		_grid.last_nav_refresh_usec
 	)

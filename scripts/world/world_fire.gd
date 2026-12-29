@@ -66,11 +66,12 @@ var _multimesh: MultiMesh = null
 ## so each chunk's flames have a tight AABB and sort accurately against glass/water.
 var _chunk_visuals: Dictionary = {}
 var _material: ShaderMaterial = null
-var _fire_mesh: ArrayMesh = null
+var _fire_mesh: QuadMesh = null
 var _light: OmniLight3D = null
 var _lights: Array[OmniLight3D] = []
 var _light_base_energies: PackedFloat32Array = PackedFloat32Array()
 var _base_light_energy: float = 1.5
+static var _shared_fire_noise: NoiseTexture2D = null
 
 ## item id -> flammability; avoids re-parsing material names every spread roll.
 var _flammability_cache: Dictionary = {}
@@ -668,10 +669,9 @@ func _append_flame_instances_into(
 
 	if not host.has_cell(cell + Vector3i(0, 1, 0)):
 		var top_pos := center + Vector3.UP * (size.y * 0.48)
-		var yaw := phase * TAU
 		target_mm.set_instance_transform(
 			start_idx,
-			Transform3D(Basis(Vector3.UP, yaw), top_pos)
+			Transform3D(Basis.IDENTITY, top_pos)
 		)
 		target_mm.set_instance_custom_data(
 			start_idx,
@@ -700,87 +700,33 @@ func _append_flame_instances_into(
 	return idx
 
 
-## Builds a 4-plane volumetric VFire-style flame cluster (8 triangles, 16 vertices):
-##   - 2 crossed inner planes (1.0 m x 1.5 m -> exact 16x24 1/16 m square texels)
-##   - 2 outer offset planes leaning slightly inward (1.0 m x 1.5 m -> exact 1/16 m texels)
-## All growth/shrinkage happens procedurally in the fragment shader without scaling vertices.
-static func _build_fire_mesh() -> ArrayMesh:
-	var verts := PackedVector3Array()
-	var normals := PackedVector3Array()
-	var uvs := PackedVector2Array()
-	var uv2s := PackedVector2Array()
-	var indices := PackedInt32Array()
+## Builds a single runtime-generated 64x64 seamless ridged noise texture
+## shared by all WorldFire instances (zero external image assets).
+static func _get_or_create_fire_noise() -> NoiseTexture2D:
+	if _shared_fire_noise != null:
+		return _shared_fire_noise
+	var fnl := FastNoiseLite.new()
+	fnl.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	fnl.seed = 407
+	fnl.frequency = 0.055
+	fnl.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+	fnl.fractal_octaves = 1
+	var tex := NoiseTexture2D.new()
+	tex.width = 64
+	tex.height = 64
+	tex.seamless = true
+	tex.generate_mipmaps = false
+	tex.noise = fnl
+	_shared_fire_noise = tex
+	return tex
 
-	# Inner crossed planes (45° and 135°): exact 1.0 m wide x 1.5 m tall
-	var inner_half_w := 0.50
-	var mesh_h := 1.50
-	for i in 2:
-		var ang := (PI * 0.25) + float(i) * (PI * 0.5)
-		var ca := cos(ang)
-		var sa := sin(ang)
-		var right := Vector3(ca * inner_half_w, 0.0, sa * inner_half_w)
-		var nrm := Vector3(-sa, 0.0, ca)
-		var pid := float(i) * 0.25
-		var base_v := verts.size()
 
-		verts.append(-right)
-		verts.append(right)
-		verts.append(right + Vector3(0.0, mesh_h, 0.0))
-		verts.append(-right + Vector3(0.0, mesh_h, 0.0))
-		for _k in 4:
-			normals.append(nrm)
-			uv2s.append(Vector2(pid, 0.0))
-		uvs.append(Vector2(0.0, 0.0))
-		uvs.append(Vector2(1.0, 0.0))
-		uvs.append(Vector2(1.0, 1.0))
-		uvs.append(Vector2(0.0, 1.0))
-		indices.append_array([
-			base_v, base_v + 1, base_v + 2,
-			base_v, base_v + 2, base_v + 3,
-		])
-
-	# Outer offset planes hugging the block perimeter and leaning slightly inward
-	var outer_half_w := 0.50
-	var offset_dist := 0.22
-	var lean_in := 0.14
-	for i in 2:
-		var ang := float(i) * (PI * 0.5)
-		var ca := cos(ang)
-		var sa := sin(ang)
-		var right := Vector3(ca * outer_half_w, 0.0, sa * outer_half_w)
-		var out_dir := Vector3(-sa, 0.0, ca)
-		var sign_dir := 1.0 if i == 0 else -1.0
-		var base_off := out_dir * (offset_dist * sign_dir)
-		var top_off := out_dir * ((offset_dist - lean_in) * sign_dir)
-		var pid := 0.5 + float(i) * 0.25
-		var base_v := verts.size()
-
-		verts.append(-right + base_off)
-		verts.append(right + base_off)
-		verts.append(right + top_off + Vector3(0.0, mesh_h, 0.0))
-		verts.append(-right + top_off + Vector3(0.0, mesh_h, 0.0))
-		for _k in 4:
-			normals.append(out_dir * sign_dir)
-			uv2s.append(Vector2(pid, 0.0))
-		uvs.append(Vector2(0.0, 0.0))
-		uvs.append(Vector2(1.0, 0.0))
-		uvs.append(Vector2(1.0, 1.0))
-		uvs.append(Vector2(0.0, 1.0))
-		indices.append_array([
-			base_v, base_v + 1, base_v + 2,
-			base_v, base_v + 2, base_v + 3,
-		])
-
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = verts
-	arrays[Mesh.ARRAY_NORMAL] = normals
-	arrays[Mesh.ARRAY_TEX_UV] = uvs
-	arrays[Mesh.ARRAY_TEX_UV2] = uv2s
-	arrays[Mesh.ARRAY_INDEX] = indices
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	return mesh
+## Single unit billboard quad; the shader scales it to exact 1/16 m texel size
+## and collapses it into a round core when viewed from directly above.
+static func _build_fire_mesh() -> QuadMesh:
+	var quad := QuadMesh.new()
+	quad.size = Vector2.ONE
+	return quad
 
 
 func _update_cluster_lights(
@@ -858,6 +804,7 @@ func _ensure_fire_material_and_light() -> void:
 		_material = ShaderMaterial.new()
 		_material.shader = FIRE_SHADER
 		_material.render_priority = RenderOrder.WORLD_TRANSPARENT
+		_material.set_shader_parameter("noise_texture", _get_or_create_fire_noise())
 	if _lights.is_empty():
 		_light_base_energies.resize(MAX_FIRE_LIGHTS)
 		for i in MAX_FIRE_LIGHTS:

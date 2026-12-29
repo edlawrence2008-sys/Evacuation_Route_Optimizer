@@ -202,10 +202,10 @@ func _ready() -> void:
 
 	_grid = get_tree().get_first_node_in_group("grid_map")
 	if _grid != null:
-		if _grid.has_signal("block_placed") and not _grid.block_placed.is_connected(_on_block_changed):
-			_grid.block_placed.connect(_on_block_changed)
-		if _grid.has_signal("block_removed") and not _grid.block_removed.is_connected(_on_block_changed):
-			_grid.block_removed.connect(_on_block_changed)
+		if _grid.has_signal("blocks_placed") and not _grid.blocks_placed.is_connected(_on_blocks_changed):
+			_grid.blocks_placed.connect(_on_blocks_changed)
+		if _grid.has_signal("blocks_removed") and not _grid.blocks_removed.is_connected(_on_blocks_changed):
+			_grid.blocks_removed.connect(_on_blocks_changed)
 
 	if ocean_enabled:
 		_ensure_ocean_mesh()
@@ -2397,6 +2397,11 @@ func _queue_mesh_rebuild(chunk_key: Vector3i) -> void:
 	if chunk != null and not chunk.dirty_mesh:
 		chunk.dirty_mesh = true
 		_dirty_chunks.append(chunk_key)
+
+
+func _on_blocks_changed(cells: Array[Vector3i], _item: int = -1) -> void:
+	for cell: Vector3i in cells:
+		_on_block_changed(cell, _item)
 
 
 func _on_block_changed(cell: Vector3i, _item: int = -1, _orientation: int = 0) -> void:

@@ -5,6 +5,7 @@ extends Control
 
 const DEF_SCRIPT := preload("res://scripts/custom_blocks/custom_block_def.gd")
 const MESH_BUILDER := preload("res://scripts/custom_blocks/custom_block_mesh_builder.gd")
+const CTM_BUILDER := preload("res://scripts/connected_texture_builder.gd")
 const BLOCK_MATERIALS := preload("res://scripts/block_materials.gd")
 const MAIN_MENU_SCENE := "res://scenes/menu/main_menu.tscn"
 const BLOCKS_TEX_DIR := "res://textures/blocks/"
@@ -494,6 +495,7 @@ func _build_ui() -> void:
 		if _current != null:
 			_current.set("ctm_enabled", on)
 			_update_ctm_options_visibility()
+			_refresh_preview()
 	)
 	form.add_child(_ctm_enabled_cb)
 
@@ -512,6 +514,7 @@ func _build_ui() -> void:
 			var ftex := String(_current.call("get_face_texture", _selected_face))
 			_current.set("ctm_source_texture", ftex)
 			_update_ctm_options_visibility()
+			_refresh_preview()
 	)
 	_ctm_source_row.add_child(use_face_btn)
 	form.add_child(_ctm_source_row)
@@ -1390,7 +1393,11 @@ func _populate_promote_source_list() -> void:
 			if not query.is_empty() and not (query in base.to_lower()):
 				continue
 			var path := folder.path_join(fn)
-			var tex := MESH_BUILDER.load_texture(path, _texture_cache)
+			var tex := (
+				MESH_BUILDER.load_ctm_tile_texture(path, 0, _texture_cache)
+				if is_ctm
+				else MESH_BUILDER.load_texture(path, _texture_cache)
+			)
 			_promote_source_entries.append({
 				"base": base,
 				"path": path,
@@ -1435,6 +1442,8 @@ func _on_confirm_promote_source() -> void:
 		def.ctm_source_texture = path
 		def.ctm_group = slug
 		def.roughness = 0.15
+		var tile_img := CTM_BUILDER.build_tile_image(path, 0)
+		def.transparent = (tile_img != null and tile_img.detect_alpha() != Image.ALPHA_NONE)
 	else:
 		def.ctm_enabled = false
 		def.roughness = 1.0

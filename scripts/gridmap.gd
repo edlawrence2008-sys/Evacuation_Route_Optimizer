@@ -4,6 +4,8 @@ extends GridMap
 
 signal block_placed(cell: Vector3i, item: int)
 signal block_removed(cell: Vector3i)
+signal blocks_placed(cells: Array[Vector3i], item: int)
+signal blocks_removed(cells: Array[Vector3i])
 signal navigation_changed(changed_cells: Array[Vector3i])
 ## One structural collapse event (not one per removed cell). The optimizer uses
 ## it as a route disruption and the recorder stores it as a summary event.
@@ -72,6 +74,10 @@ var authored_route_cells: Dictionary = {}
 ## `stability_enabled` computes the support field; `collapse_enabled` decides
 ## whether unsupported cells collapse at all; `collapse_style` picks how.
 @export var stability_enabled: bool = true
+@export var overhang_support_enabled: bool = true:
+	set(value):
+		overhang_support_enabled = value
+		_stability_overlay_dirty = true
 @export var collapse_enabled: bool = false
 @export var collapse_style: int = 1
 ## When on, a settled sub-level that lines up with the world docks back into the
@@ -93,6 +99,10 @@ var authored_route_cells: Dictionary = {}
 ## false before adding the node so the developer's saved settings do not leak
 ## into the assertion world.
 @export var sync_settings_on_ready: bool = true
+## Coalesce navigation and structural stability updates once per frame during
+## live gameplay (and time-slice multi-pass collapse cascades). Disabled
+## automatically for headless fixture grids (`sync_settings_on_ready == false`).
+@export var defer_edit_updates: bool = true
 
 const COLLAPSE_REMOVE: int = 0
 const COLLAPSE_FALL: int = 1
@@ -279,6 +289,11 @@ var _sublevel_manager = null
 var _structural_busy: bool = false
 ## Guards the ash-only settle pass while it rewrites blocks.
 var _ash_settling: bool = false
+## Cached valid MeshLibrary item IDs and ash flags to avoid allocating
+## `mesh_library.get_item_list()` and stringifying names on every edit.
+var _valid_item_library: MeshLibrary = null
+var _valid_item_ids: Dictionary = {}
+var _ash_item_cache: Dictionary = {}
 ## Debug overlay.
 var _stability_overlay: MultiMeshInstance3D = null
 var _stability_overlay_accum: float = 0.0
@@ -290,7 +305,21 @@ const STABILITY_OVERLAY_MAX_INSTANCES: int = 2000
 const STABILITY_OVERLAY_CHUNK_RADIUS: int = 1
 const STABILITY_OVERLAY_DRAW_RADIUS: float = 16.0
 const MAX_COLLAPSE_PASSES: int = 128
+const STRUCTURAL_FRAME_BUDGET_USEC: int = 3000
 const MAX_DEBRIS_BODIES: int = 6
+
+## Deferred per-frame edit queues (used when `_should_defer_edits()` is true).
+var _pending_nav_cells: Dictionary = {}
+var _pending_struct_placed: Dictionary = {}
+var _pending_struct_removed: Dictionary = {}
+var _active_collapse_pending: Array[Vector3i] = []
+var _active_collapse_previous: Dictionary = {}
+var _active_collapse_pass: int = 0
+var _active_collapse_collapsed: Array[Vector3i] = []
+var _active_collapse_sublevel_cells: Array[Vector3i] = []
+var _active_collapse_sublevel_items: Dictionary = {}
+var _active_collapse_sublevel_orientations: Dictionary = {}
+var _active_collapse_sublevel_colors: Dictionary = {}
 const MAX_DEBRIS_CELLS: int = 512
 const DEBRIS_LIFETIME: float = 6.0
 const FALL_DURATION: float = 0.45
@@ -417,6 +446,8 @@ func _sync_structural_settings() -> void:
 
 	if "stability_enabled" in settings:
 		stability_enabled = bool(settings.stability_enabled)
+	if "overhang_support_enabled" in settings:
+		overhang_support_enabled = bool(settings.overhang_support_enabled)
 	if "collapse_enabled" in settings:
 		collapse_enabled = bool(settings.collapse_enabled)
 	if "collapse_style" in settings:
@@ -1905,6 +1936,8 @@ func _process(_delta: float) -> void:
 	if Engine.is_editor_hint():
 		return
 
+	_process_pending_edits(STRUCTURAL_FRAME_BUDGET_USEC)
+
 	if _mesher != null:
 		_mesher.process()
 
@@ -3109,6 +3142,41 @@ func _find_mesh_instance(node: Node) -> MeshInstance3D:
 	return null
 
 
+func _refresh_valid_item_cache() -> void:
+	_valid_item_library = mesh_library
+	_valid_item_ids.clear()
+	_ash_item_cache.clear()
+	if mesh_library == null:
+		return
+	for id: int in mesh_library.get_item_list():
+		_valid_item_ids[id] = true
+
+
+func _has_valid_item(item: int) -> bool:
+	if mesh_library == null or item < 0:
+		return false
+	if _valid_item_library != mesh_library:
+		_refresh_valid_item_cache()
+	if _valid_item_ids.has(item):
+		return true
+	# Handle items injected into the existing MeshLibrary instance at runtime.
+	_refresh_valid_item_cache()
+	return _valid_item_ids.has(item)
+
+
+func _is_ash_item(item: int) -> bool:
+	if mesh_library == null or item < 0:
+		return false
+	if _valid_item_library != mesh_library:
+		_refresh_valid_item_cache()
+	var cached: Variant = _ash_item_cache.get(item, null)
+	if cached != null:
+		return bool(cached)
+	var is_ash: bool = ASH_SETTLER.is_ash_name(String(mesh_library.get_item_name(item)))
+	_ash_item_cache[item] = is_ash
+	return is_ash
+
+
 ## Ash-only settle/merge. Safe to call for every block; it does nothing for
 ## non-ash items. The guard prevents compaction's own place_block calls from
 ## re-entering the settle pass.
@@ -3116,13 +3184,113 @@ func settle_ash_cell(cell: Vector3i) -> void:
 	if _ash_settling or mesh_library == null:
 		return
 	var item: int = get_block_item(cell)
-	if item < 0:
-		return
-	if not ASH_SETTLER.is_ash_name(String(mesh_library.get_item_name(item))):
+	if not _is_ash_item(item):
 		return
 	_ash_settling = true
 	ASH_SETTLER.settle_world_cell(self, cell)
 	_ash_settling = false
+
+
+func _emit_blocks_placed(cells: Array[Vector3i], item: int) -> void:
+	if cells.is_empty():
+		return
+	blocks_placed.emit(cells, item)
+	if block_placed.has_connections():
+		for cell: Vector3i in cells:
+			block_placed.emit(cell, item)
+
+
+func _emit_blocks_removed(cells: Array[Vector3i]) -> void:
+	if cells.is_empty():
+		return
+	blocks_removed.emit(cells)
+	if block_removed.has_connections():
+		for cell: Vector3i in cells:
+			block_removed.emit(cell)
+
+
+func _should_defer_edits() -> bool:
+	return defer_edit_updates and is_inside_tree() and sync_settings_on_ready
+
+
+func _queue_nav_cells(cells: Array[Vector3i]) -> void:
+	for cell: Vector3i in cells:
+		_pending_nav_cells[cell] = true
+
+
+func _queue_struct_placed(cells: Array[Vector3i]) -> void:
+	_stability_overlay_dirty = true
+	if not stability_enabled or not collapse_enabled or _structural_busy:
+		return
+	for cell: Vector3i in cells:
+		_pending_struct_removed.erase(cell)
+		_pending_struct_placed[cell] = true
+
+
+func _queue_struct_removed(entries: Array[Dictionary]) -> void:
+	_stability_overlay_dirty = true
+	if not stability_enabled or not collapse_enabled or _structural_busy:
+		return
+	for entry: Dictionary in entries:
+		var cell: Vector3i = entry["cell"]
+		if _pending_struct_placed.erase(cell):
+			continue
+		if not _pending_struct_removed.has(cell):
+			_pending_struct_removed[cell] = entry
+
+
+## Synchronously drains all queued navigation refreshes, structural evaluations,
+## and any in-flight multi-pass collapse cascade.
+func flush_pending_edits() -> void:
+	_process_pending_edits(0)
+
+
+func _process_pending_edits(budget_usec: int) -> void:
+	if not _pending_nav_cells.is_empty():
+		var nav_cells: Array[Vector3i] = []
+		nav_cells.assign(_pending_nav_cells.keys())
+		_pending_nav_cells.clear()
+		var affected: Array[Vector3i] = _refresh_nav_region(nav_cells)
+		navigation_changed.emit(affected)
+
+	if _structural_busy:
+		return
+
+	var start_usec: int = Time.get_ticks_usec()
+
+	# 1. Resume any in-flight multi-pass collapse cascade first.
+	if not _active_collapse_pending.is_empty():
+		_resume_active_collapse(budget_usec, start_usec)
+		if budget_usec > 0 and (not _active_collapse_pending.is_empty() or (Time.get_ticks_usec() - start_usec) >= budget_usec):
+			return
+
+	# 2. Drain queued removals.
+	if not _pending_struct_removed.is_empty():
+		var removed_cells: Array[Vector3i] = []
+		var restore_entries: Array[Dictionary] = []
+		for cell: Vector3i in _pending_struct_removed:
+			removed_cells.append(cell)
+			restore_entries.append(_pending_struct_removed[cell])
+		_pending_struct_removed.clear()
+		_apply_structure_after_edit(removed_cells, {}, false, restore_entries, budget_usec)
+		if budget_usec > 0 and (not _active_collapse_pending.is_empty() or (Time.get_ticks_usec() - start_usec) >= budget_usec):
+			return
+
+	# 3. Drain queued placements.
+	if not _pending_struct_placed.is_empty():
+		var placed_cells: Array[Vector3i] = []
+		placed_cells.assign(_pending_struct_placed.keys())
+		_pending_struct_placed.clear()
+		_apply_structure_after_edit(placed_cells, {}, true, [], budget_usec)
+
+	# When flushing synchronously (budget_usec <= 0), drain any nav cells queued
+	# by collapse removals during this flush as well.
+	if budget_usec <= 0 and not _pending_nav_cells.is_empty():
+		var nav_cells2: Array[Vector3i] = []
+		nav_cells2.assign(_pending_nav_cells.keys())
+		_pending_nav_cells.clear()
+		var affected2: Array[Vector3i] = _refresh_nav_region(nav_cells2)
+		navigation_changed.emit(affected2)
 
 
 func place_block(
@@ -3131,13 +3299,10 @@ func place_block(
 	orientation: int = 0,
 	color_index: int = -1
 ) -> bool:
-	if mesh_library == null:
-		return false
-
 	if cell.y < min_block_y or cell.y > max_block_y:
 		return false
 
-	if not mesh_library.get_item_list().has(item):
+	if not _has_valid_item(item):
 		return false
 
 	if (
@@ -3149,10 +3314,16 @@ func place_block(
 
 	_track_cell_values(cell, item, orientation, color_index)
 	mark_chunk_dirty(cell_to_chunk(cell))
-	_refresh_nav_around(cell)
-	block_placed.emit(cell, item)
-	_apply_structure_after_edit([cell], {}, true)
-	settle_ash_cell(cell)
+	if _should_defer_edits():
+		_queue_nav_cells([cell])
+		_emit_blocks_placed([cell], item)
+		_queue_struct_placed([cell])
+	else:
+		_refresh_nav_around(cell)
+		_emit_blocks_placed([cell], item)
+		_apply_structure_after_edit([cell], {}, true)
+	if _is_ash_item(item):
+		settle_ash_cell(cell)
 
 	return true
 
@@ -3179,11 +3350,18 @@ func remove_block(cell: Vector3i, spawn_particles: bool = true) -> bool:
 
 	_untrack_cell(cell)
 	mark_chunk_dirty(cell_to_chunk(cell))
-	_refresh_nav_around(cell)
-	block_removed.emit(cell)
-	if spawn_particles and _break_particles != null:
-		_break_particles.spawn_block(cell, item, color_index)
-	_apply_structure_after_edit([cell], {}, false, removed_restore)
+	if _should_defer_edits():
+		_queue_nav_cells([cell])
+		_emit_blocks_removed([cell])
+		if spawn_particles and _break_particles != null:
+			_break_particles.spawn_block(cell, item, color_index)
+		_queue_struct_removed(removed_restore)
+	else:
+		_refresh_nav_around(cell)
+		_emit_blocks_removed([cell])
+		if spawn_particles and _break_particles != null:
+			_break_particles.spawn_block(cell, item, color_index)
+		_apply_structure_after_edit([cell], {}, false, removed_restore)
 
 	return true
 
@@ -3197,10 +3375,7 @@ func place_blocks(
 	orientation: int = 0,
 	color_index: int = -1
 ) -> int:
-	if mesh_library == null:
-		return 0
-
-	if not mesh_library.get_item_list().has(item):
+	if not _has_valid_item(item):
 		return 0
 
 	var placed_cells: Array[Vector3i] = []
@@ -3219,14 +3394,16 @@ func place_blocks(
 		return 0
 
 	_mark_chunks_dirty(placed_cells)
-	var affected: Array[Vector3i] = _refresh_nav_region(placed_cells)
-
-	for cell: Vector3i in placed_cells:
-		block_placed.emit(cell, item)
-
-	navigation_changed.emit(affected)
-	_apply_structure_after_edit(placed_cells, {}, true)
-	if mesh_library != null and ASH_SETTLER.is_ash_name(String(mesh_library.get_item_name(item))):
+	if _should_defer_edits():
+		_queue_nav_cells(placed_cells)
+		_emit_blocks_placed(placed_cells, item)
+		_queue_struct_placed(placed_cells)
+	else:
+		var affected: Array[Vector3i] = _refresh_nav_region(placed_cells)
+		_emit_blocks_placed(placed_cells, item)
+		navigation_changed.emit(affected)
+		_apply_structure_after_edit(placed_cells, {}, true)
+	if _is_ash_item(item):
 		for cell: Vector3i in placed_cells:
 			settle_ash_cell(cell)
 	return placed_cells.size()
@@ -3237,7 +3414,7 @@ func place_blocks(
 ## saved world; new terrain gets them from `HeightmapTerrainGenerator`.
 ## Idempotent: a cell is only added when `top + 1` is empty.
 func add_step_slabs(item: int = 46) -> int:
-	if mesh_library == null or not mesh_library.get_item_list().has(item):
+	if not _has_valid_item(item):
 		return 0
 
 	var tops: Dictionary = {}
@@ -3282,11 +3459,14 @@ func add_step_slabs(item: int = 46) -> int:
 
 ## Removes every existing cell in `cells` with a single navigation refresh.
 func remove_blocks(cells: Array[Vector3i], spawn_particles: bool = true) -> int:
+	var defer: bool = _should_defer_edits()
 	var before: Dictionary = {}
-	if stability_enabled and collapse_enabled and not _structural_busy:
+	var track_struct: bool = stability_enabled and collapse_enabled and not _structural_busy
+	if track_struct and not defer:
 		before = _structural_snapshot(cells)
 
 	var removed: Array[Vector3i] = []
+	var removed_restore: Array[Dictionary] = []
 	var particle_entries: Array[Dictionary] = []
 	var collect_particles: bool = spawn_particles and _break_particles != null
 	var min_y_dirty_chunks: Dictionary = {}
@@ -3295,12 +3475,21 @@ func remove_blocks(cells: Array[Vector3i], spawn_particles: bool = true) -> int:
 		var item: int = get_block_item(cell)
 		if item == GridMap.INVALID_CELL_ITEM:
 			continue
+		var color_index: int = get_block_color(cell)
+
+		if track_struct and defer:
+			removed_restore.append({
+				"cell": cell,
+				"item": item,
+				"orientation": get_block_orientation(cell),
+				"color": color_index,
+			})
 
 		if collect_particles:
 			particle_entries.append({
 				"cell": cell,
 				"item": item,
-				"color": get_block_color(cell),
+				"color": color_index,
 			})
 
 		_untrack_cell(cell, min_y_dirty_chunks)
@@ -3312,16 +3501,19 @@ func remove_blocks(cells: Array[Vector3i], spawn_particles: bool = true) -> int:
 		return 0
 
 	_mark_chunks_dirty(removed)
-	var affected: Array[Vector3i] = _refresh_nav_region(removed)
-
-	for cell: Vector3i in removed:
-		block_removed.emit(cell)
-
-	if collect_particles and not particle_entries.is_empty():
-		_break_particles.spawn_blocks(particle_entries)
-
-	navigation_changed.emit(affected)
-	_apply_structure_after_edit(removed, before)
+	if defer:
+		_queue_nav_cells(removed)
+		_emit_blocks_removed(removed)
+		if collect_particles and not particle_entries.is_empty():
+			_break_particles.spawn_blocks(particle_entries)
+		_queue_struct_removed(removed_restore)
+	else:
+		var affected: Array[Vector3i] = _refresh_nav_region(removed)
+		_emit_blocks_removed(removed)
+		if collect_particles and not particle_entries.is_empty():
+			_break_particles.spawn_blocks(particle_entries)
+		navigation_changed.emit(affected)
+		_apply_structure_after_edit(removed, before)
 	return removed.size()
 
 
@@ -3334,21 +3526,32 @@ func replace_blocks(
 	orientation: int = 0,
 	color_index: int = -1
 ) -> Dictionary:
+	var defer: bool = _should_defer_edits()
 	var before: Dictionary = {}
-	if stability_enabled and collapse_enabled and not _structural_busy and not remove_cells.is_empty():
+	var track_struct: bool = stability_enabled and collapse_enabled and not _structural_busy
+	if track_struct and not defer and not remove_cells.is_empty():
 		before = _structural_snapshot(remove_cells)
 
 	var removed: Array[Vector3i] = []
+	var removed_restore: Array[Dictionary] = []
 	var min_y_dirty_chunks: Dictionary = {}
 	for cell: Vector3i in remove_cells:
-		if not has_block(cell):
+		var old_item: int = get_block_item(cell)
+		if old_item == GridMap.INVALID_CELL_ITEM:
 			continue
+		if track_struct and defer:
+			removed_restore.append({
+				"cell": cell,
+				"item": old_item,
+				"orientation": get_block_orientation(cell),
+				"color": get_block_color(cell),
+			})
 		_untrack_cell(cell, min_y_dirty_chunks)
 		removed.append(cell)
 	_flush_min_y_dirty(min_y_dirty_chunks)
 
 	var placed: Array[Vector3i] = []
-	if place_item >= 0 and mesh_library != null and mesh_library.get_item_list().has(place_item):
+	if _has_valid_item(place_item):
 		for cell: Vector3i in place_cells:
 			if cell.y < min_block_y or cell.y > max_block_y:
 				continue
@@ -3365,17 +3568,20 @@ func replace_blocks(
 	all_edited.append_array(placed)
 
 	_mark_chunks_dirty(all_edited)
-	var affected: Array[Vector3i] = _refresh_nav_region(all_edited)
+	if defer:
+		_queue_nav_cells(all_edited)
+		_emit_blocks_removed(removed)
+		_emit_blocks_placed(placed, place_item)
+		_queue_struct_removed(removed_restore)
+		_queue_struct_placed(placed)
+	else:
+		var affected: Array[Vector3i] = _refresh_nav_region(all_edited)
+		_emit_blocks_removed(removed)
+		_emit_blocks_placed(placed, place_item)
+		navigation_changed.emit(affected)
+		_apply_structure_after_edit(all_edited, before, removed.is_empty())
 
-	for cell: Vector3i in removed:
-		block_removed.emit(cell)
-	for cell: Vector3i in placed:
-		block_placed.emit(cell, place_item)
-
-	navigation_changed.emit(affected)
-	_apply_structure_after_edit(all_edited, before, removed.is_empty())
-
-	if place_item >= 0 and mesh_library != null and ASH_SETTLER.is_ash_name(String(mesh_library.get_item_name(place_item))):
+	if _is_ash_item(place_item):
 		for cell: Vector3i in placed:
 			settle_ash_cell(cell)
 
@@ -3454,7 +3660,8 @@ func _apply_structure_after_edit(
 	seeds: Array[Vector3i],
 	before: Dictionary = {},
 	placement: bool = false,
-	removed_restore: Array[Dictionary] = []
+	removed_restore: Array[Dictionary] = [],
+	budget_usec: int = 0
 ) -> void:
 	_stability_overlay_dirty = true
 
@@ -3478,22 +3685,111 @@ func _apply_structure_after_edit(
 			return
 
 	var placed: Dictionary = {}
-	if placement:
-		for cell: Vector3i in seeds:
-			placed[cell] = true
-
-	_structural_busy = true
 	var pending: Array[Vector3i] = seeds
-	var previous: Dictionary = before
-	var pass_index: int = 0
-	var removed_any: bool = false
-	var collapsed_cells: Array[Vector3i] = []
-	var sublevel_cells: Array[Vector3i] = []
-	var sublevel_items: Dictionary = {}
-	var sublevel_orientations: Dictionary = {}
-	var sublevel_colors: Dictionary = {}
+	if placement:
+		var stability := get_structural_stability()
+		var col_cache: Dictionary = {}
+		var neg_cache: Dictionary = {}
+		var unanchored_seeds: Array[Vector3i] = []
+		for cell: Vector3i in seeds:
+			if stability.is_cell_anchored_below(cell, col_cache, neg_cache):
+				continue
+			placed[cell] = true
+			unanchored_seeds.append(cell)
+		if unanchored_seeds.is_empty():
+			return
+		pending = unanchored_seeds
+
+	_run_collapse_passes(
+		seeds,
+		pending,
+		before,
+		placement,
+		placed,
+		removed_restore,
+		0,
+		[],
+		[],
+		{},
+		{},
+		{},
+		budget_usec,
+		Time.get_ticks_usec()
+	)
+
+
+func _resume_active_collapse(budget_usec: int, start_usec: int) -> void:
+	var pending: Array[Vector3i] = _active_collapse_pending
+	var previous: Dictionary = _active_collapse_previous
+	var pass_index: int = _active_collapse_pass
+	var collapsed_cells: Array[Vector3i] = _active_collapse_collapsed
+	var sublevel_cells: Array[Vector3i] = _active_collapse_sublevel_cells
+	var sublevel_items: Dictionary = _active_collapse_sublevel_items
+	var sublevel_orientations: Dictionary = _active_collapse_sublevel_orientations
+	var sublevel_colors: Dictionary = _active_collapse_sublevel_colors
+
+	_active_collapse_pending = []
+	_active_collapse_previous = {}
+	_active_collapse_pass = 0
+	_active_collapse_collapsed = []
+	_active_collapse_sublevel_cells = []
+	_active_collapse_sublevel_items = {}
+	_active_collapse_sublevel_orientations = {}
+	_active_collapse_sublevel_colors = {}
+
+	_run_collapse_passes(
+		pending,
+		pending,
+		previous,
+		false,
+		{},
+		[],
+		pass_index,
+		collapsed_cells,
+		sublevel_cells,
+		sublevel_items,
+		sublevel_orientations,
+		sublevel_colors,
+		budget_usec,
+		start_usec
+	)
+
+
+func _run_collapse_passes(
+	seeds: Array[Vector3i],
+	pending: Array[Vector3i],
+	previous: Dictionary,
+	placement: bool,
+	placed: Dictionary,
+	removed_restore: Array[Dictionary],
+	pass_index: int,
+	collapsed_cells: Array[Vector3i],
+	sublevel_cells: Array[Vector3i],
+	sublevel_items: Dictionary,
+	sublevel_orientations: Dictionary,
+	sublevel_colors: Dictionary,
+	budget_usec: int,
+	start_usec: int
+) -> void:
+	_structural_busy = true
+	var removed_any: bool = not collapsed_cells.is_empty()
+	var passes_this_frame: int = 0
 
 	while pass_index < MAX_COLLAPSE_PASSES and not pending.is_empty():
+		if budget_usec > 0 and passes_this_frame > 0 and (Time.get_ticks_usec() - start_usec) >= budget_usec:
+			_active_collapse_pending = pending
+			_active_collapse_previous = previous
+			_active_collapse_pass = pass_index
+			_active_collapse_collapsed = collapsed_cells
+			_active_collapse_sublevel_cells = sublevel_cells
+			_active_collapse_sublevel_items = sublevel_items
+			_active_collapse_sublevel_orientations = sublevel_orientations
+			_active_collapse_sublevel_colors = sublevel_colors
+			_structural_busy = false
+			if removed_any:
+				_stability_overlay_dirty = true
+			return
+
 		var current: Dictionary = {}
 		var unsupported: Dictionary = {}
 
@@ -3595,6 +3891,7 @@ func _apply_structure_after_edit(
 		pending = _solid_neighbours(batch)
 		removed_any = true
 		pass_index += 1
+		passes_this_frame += 1
 
 	if collapse_style == COLLAPSE_SUBLEVEL and not sublevel_cells.is_empty():
 		var mgr: Node = get_sublevel_manager()
@@ -3725,20 +4022,22 @@ func _capture_cells(cells: Array[Vector3i]) -> Dictionary:
 ## "was already floating".
 func _structural_snapshot(cells: Array[Vector3i]) -> Dictionary:
 	var values: Dictionary = {}
-	var covered: Dictionary = {}
 	var evaluator = get_structural_stability()
+	var centers: Array[Vector3i] = _select_stability_centers(
+		cells,
+		evaluator.decision_radius()
+	)
 
-	for cell: Vector3i in cells:
-		if covered.has(cell):
-			continue
-		var result: Dictionary = evaluator.evaluate_around(cell)
+	for center: Vector3i in centers:
+		var result: Dictionary = evaluator.evaluate_around(center)
 		if bool(result.get("aborted", false)):
 			continue
-		for covered_cell: Vector3i in result.get("cells", []):
-			covered[covered_cell] = true
 		var window: Dictionary = result.get("values", {})
 		for window_cell: Vector3i in window:
-			values[window_cell] = window[window_cell]
+			values[window_cell] = maxi(
+				int(values.get(window_cell, 0)),
+				int(window[window_cell])
+			)
 
 	return values
 
@@ -4228,17 +4527,7 @@ func _refresh_point_weights_around(changed_cell: Vector3i) -> void:
 
 
 func _refresh_nav_around(cell: Vector3i) -> void:
-	var origin_cells: Array[Vector3i] = [cell]
-	var affected: Array[Vector3i] = _expand_nav_affected(origin_cells)
-
-	for affected_cell: Vector3i in affected:
-		_refresh_nav_cell(affected_cell)
-
-	# A changed cell can be a side-cell for a diagonal edge between two other
-	# cells. Rebuild connections for the full local neighborhood to remove stale edges.
-	_rebuild_nav_connections(affected)
-	_refresh_point_weights_around(cell)
-	_invalidate_flow_fields(affected)
+	var affected: Array[Vector3i] = _refresh_nav_region([cell])
 	navigation_changed.emit(affected)
 
 

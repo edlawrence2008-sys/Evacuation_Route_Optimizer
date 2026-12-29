@@ -537,6 +537,9 @@ func _click_at(screen_position: Vector2) -> void:
 		"stability":
 			PerformanceSettings.toggle_stability()
 			_refresh_labels()
+		"overhang_support":
+			PerformanceSettings.toggle_overhang_support()
+			_refresh_labels()
 		"destruction":
 			PerformanceSettings.toggle_destruction()
 			_refresh_labels()
@@ -765,6 +768,8 @@ func _dynamic_caption(action: String) -> String:
 			return "Agents: " + PerformanceSettings.agent_cap_name()
 		"stability":
 			return "Stability: " + PerformanceSettings.stability_name()
+		"overhang_support":
+			return "Overhang Support: " + PerformanceSettings.overhang_support_name()
 		"destruction":
 			return "Destruction: " + PerformanceSettings.destruction_name()
 		"physics_level":

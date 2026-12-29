@@ -8,12 +8,15 @@
         "ash"
       ],
       "properties": {
+        "acoustic_absorption": 0.82,
+        "acoustic_density": 25.0,
         "base_durability": 0.08,
         "base_path_cost": 1.5,
         "base_stability": 0.05,
         "base_weight": 0.15,
         "buoyancy": 0.2,
         "flammability": 0.0,
+        "sound_group": "dirt",
         "stability_reach": 0.0
       }
     },
@@ -24,12 +27,15 @@
         "backrooms"
       ],
       "properties": {
+        "acoustic_absorption": 0.55,
+        "acoustic_density": 65.0,
         "base_durability": 0.45,
         "base_path_cost": 1.0,
         "base_stability": 0.55,
         "base_weight": 0.35,
         "buoyancy": 0.05,
         "flammability": 0.2,
+        "sound_group": "carpet",
         "stability_reach": 5.0
       }
     },
@@ -41,12 +47,15 @@
         "bedrock"
       ],
       "properties": {
+        "acoustic_absorption": 0.04,
+        "acoustic_density": 600.0,
         "base_durability": 1.0,
         "base_path_cost": 1.0,
         "base_stability": 1.0,
         "base_weight": 2.5,
         "buoyancy": 0.0,
         "flammability": 0.0,
+        "sound_group": "concrete",
         "stability_reach": 255.0
       }
     },
@@ -57,12 +66,15 @@
         "concrete"
       ],
       "properties": {
+        "acoustic_absorption": 0.08,
+        "acoustic_density": 240.0,
         "base_durability": 0.9,
         "base_path_cost": 1.0,
         "base_stability": 1.0,
         "base_weight": 1.0,
         "buoyancy": 0.0,
         "flammability": 0.0,
+        "sound_group": "concrete",
         "stability_reach": 10.0
       }
     },
@@ -73,12 +85,15 @@
         "debug"
       ],
       "properties": {
+        "acoustic_absorption": 0.12,
+        "acoustic_density": 200.0,
         "base_durability": 1.0,
         "base_path_cost": 1.0,
         "base_stability": 1.0,
         "base_weight": 1.0,
         "buoyancy": 0.0,
         "flammability": 0.0,
+        "sound_group": "concrete",
         "stability_reach": 8.0
       }
     },
@@ -89,12 +104,15 @@
         "dirt"
       ],
       "properties": {
+        "acoustic_absorption": 0.68,
+        "acoustic_density": 180.0,
         "base_durability": 0.2,
         "base_path_cost": 1.5,
         "base_stability": 0.15,
         "base_weight": 0.9,
         "buoyancy": 0.0,
         "flammability": 0.0,
+        "sound_group": "dirt",
         "stability_reach": 1
       }
     },
@@ -105,12 +123,15 @@
         "echidna"
       ],
       "properties": {
+        "acoustic_absorption": 0.12,
+        "acoustic_density": 210.0,
         "base_durability": 0.8,
         "base_path_cost": 1.0,
         "base_stability": 0.85,
         "base_weight": 0.9,
         "buoyancy": 0.0,
         "flammability": 0.0,
+        "sound_group": "concrete",
         "stability_reach": 7.0
       }
     },
@@ -121,12 +142,15 @@
         "floortile"
       ],
       "properties": {
+        "acoustic_absorption": 0.1,
+        "acoustic_density": 140.0,
         "base_durability": 0.4,
         "base_path_cost": 1.0,
         "base_stability": 0.4,
         "base_weight": 0.5,
         "buoyancy": 0.0,
         "flammability": 0.0,
+        "sound_group": "tile",
         "stability_reach": 3.0
       }
     },
@@ -137,12 +161,15 @@
         "grass"
       ],
       "properties": {
+        "acoustic_absorption": 0.75,
+        "acoustic_density": 150.0,
         "base_durability": 0.15,
         "base_path_cost": 1.5,
         "base_stability": 0.1,
         "base_weight": 0.85,
         "buoyancy": 0.05,
         "flammability": 0.25,
+        "sound_group": "grass",
         "stability_reach": 1.0
       }
     },
@@ -157,12 +184,15 @@
         "bars"
       ],
       "properties": {
+        "acoustic_absorption": 0.05,
+        "acoustic_density": 320.0,
         "base_durability": 0.9,
         "base_path_cost": 1.0,
         "base_stability": 0.9,
         "base_weight": 1.2,
         "buoyancy": 0.0,
         "flammability": 0.0,
+        "sound_group": "metal",
         "stability_reach": 8.0
       }
     },
@@ -175,12 +205,15 @@
         "hardwood"
       ],
       "properties": {
+        "acoustic_absorption": 0.22,
+        "acoustic_density": 85.0,
         "base_durability": 0.55,
         "base_path_cost": 1.0,
         "base_stability": 0.6,
         "base_weight": 0.4,
         "buoyancy": 0.6,
         "flammability": 0.85,
+        "sound_group": "wood",
         "stability_reach": 4.0
       }
     },
@@ -191,12 +224,15 @@
         "water"
       ],
       "properties": {
+        "acoustic_absorption": 0.15,
+        "acoustic_density": 180.0,
         "base_durability": 0.0,
         "base_path_cost": 2.0,
         "base_stability": 0.05,
         "base_weight": 1.0,
         "buoyancy": 1.0,
         "flammability": 0.0,
+        "sound_group": "water",
         "stability_reach": 1.0
       }
     },
@@ -207,54 +243,64 @@
         "window"
       ],
       "properties": {
+        "acoustic_absorption": 0.12,
+        "acoustic_density": 35.0,
         "base_durability": 0.15,
         "base_path_cost": 1.0,
         "base_stability": 0.2,
         "base_weight": 0.3,
         "buoyancy": 0.0,
         "flammability": 0.0,
+        "sound_group": "glass",
         "stability_reach": 1.0
       }
     }
   ],
   "variant_modifiers": {
     "bar": {
+      "acoustic_thickness": 0.12,
       "base_durability": 0.5,
       "base_stability": 0.45,
       "base_weight": 0.2,
       "label": "Bar"
     },
     "block": {
+      "acoustic_thickness": 1.0,
       "base_durability": 1.0,
       "base_stability": 1.0,
       "base_weight": 1.0,
       "label": "Block"
     },
     "overlay": {
+      "acoustic_thickness": 0.05,
       "base_durability": 0.25,
       "base_stability": 0.35,
       "base_weight": 0.05,
       "label": "Overlay"
     },
     "panel": {
+      "acoustic_thickness": 0.25,
       "base_durability": 0.45,
       "base_stability": 0.5,
       "base_weight": 0.25,
       "label": "Panel"
     },
     "panel_stairs": {
+      "acoustic_thickness": 0.35,
       "base_durability": 0.5,
       "base_stability": 0.55,
       "base_weight": 0.35,
       "label": "Panel Stairs"
     },
     "slab": {
+      "acoustic_thickness": 0.5,
       "base_durability": 0.8,
       "base_stability": 0.85,
       "base_weight": 0.5,
       "label": "Slab"
     },
     "stairs": {
+      "acoustic_thickness": 0.75,
       "base_durability": 0.85,
       "base_stability": 0.9,
       "base_weight": 0.75,

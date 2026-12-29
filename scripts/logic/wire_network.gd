@@ -158,10 +158,10 @@ func bind_grid_map(grid: GridMap) -> void:
 	clear_all()
 	if _connected_grid == null or not is_instance_valid(_connected_grid):
 		return
-	if _connected_grid.has_signal("block_placed") and not _connected_grid.is_connected("block_placed", _on_block_placed):
-		_connected_grid.connect("block_placed", _on_block_placed)
-	if _connected_grid.has_signal("block_removed") and not _connected_grid.is_connected("block_removed", _on_block_removed):
-		_connected_grid.connect("block_removed", _on_block_removed)
+	if _connected_grid.has_signal("blocks_placed") and not _connected_grid.is_connected("blocks_placed", _on_blocks_placed):
+		_connected_grid.connect("blocks_placed", _on_blocks_placed)
+	if _connected_grid.has_signal("blocks_removed") and not _connected_grid.is_connected("blocks_removed", _on_blocks_removed):
+		_connected_grid.connect("blocks_removed", _on_blocks_removed)
 	if _connected_grid.has_signal("structure_collapsed") and not _connected_grid.is_connected("structure_collapsed", _on_structure_collapsed):
 		_connected_grid.connect("structure_collapsed", _on_structure_collapsed)
 
@@ -185,39 +185,50 @@ func _unbind_grid_map() -> void:
 	if _connected_grid == null or not is_instance_valid(_connected_grid):
 		_connected_grid = null
 		return
-	if _connected_grid.has_signal("block_placed") and _connected_grid.is_connected("block_placed", _on_block_placed):
-		_connected_grid.disconnect("block_placed", _on_block_placed)
-	if _connected_grid.has_signal("block_removed") and _connected_grid.is_connected("block_removed", _on_block_removed):
-		_connected_grid.disconnect("block_removed", _on_block_removed)
+	if _connected_grid.has_signal("blocks_placed") and _connected_grid.is_connected("blocks_placed", _on_blocks_placed):
+		_connected_grid.disconnect("blocks_placed", _on_blocks_placed)
+	if _connected_grid.has_signal("blocks_removed") and _connected_grid.is_connected("blocks_removed", _on_blocks_removed):
+		_connected_grid.disconnect("blocks_removed", _on_blocks_removed)
 	if _connected_grid.has_signal("structure_collapsed") and _connected_grid.is_connected("structure_collapsed", _on_structure_collapsed):
 		_connected_grid.disconnect("structure_collapsed", _on_structure_collapsed)
 	_connected_grid = null
 
 
-func _on_block_placed(cell: Vector3i, _item: int) -> void:
-	# Strip painted wires on adjacent neighbor faces that are now covered by this block.
-	for face_idx in range(6):
-		var adj_cell: Vector3i = cell + FACE_NORMALS[face_idx]
-		var opp_face: int = face_idx ^ 1
-		var fkey: Array = [adj_cell, opp_face]
-		if _faces.has(fkey):
-			_remove_face_internal(adj_cell, opp_face)
+func _on_blocks_placed(cells: Array[Vector3i], _item: int) -> void:
+	if _faces.is_empty():
+		return
+	# Strip painted wires on adjacent neighbor faces that are now covered by these blocks.
+	for cell: Vector3i in cells:
+		for face_idx in range(6):
+			var adj_cell: Vector3i = cell + FACE_NORMALS[face_idx]
+			var opp_face: int = face_idx ^ 1
+			var fkey: Array = [adj_cell, opp_face]
+			if _faces.has(fkey):
+				_remove_face_internal(adj_cell, opp_face)
 
 
-func _on_block_removed(cell: Vector3i) -> void:
-	_strip_cell_wires(cell)
+func _on_blocks_removed(cells: Array[Vector3i]) -> void:
+	if _faces.is_empty() and _hanging_wires.is_empty() and _ropes.is_empty():
+		return
+	for cell: Vector3i in cells:
+		_strip_cell_wires(cell)
 
 
 func _on_structure_collapsed(cells: Array[Vector3i], _style: int) -> void:
+	if _faces.is_empty() and _hanging_wires.is_empty() and _ropes.is_empty():
+		return
 	for cell in cells:
 		_strip_cell_wires(cell)
 
 
 func _strip_cell_wires(cell: Vector3i) -> void:
+	if _faces.is_empty() and _hanging_wires.is_empty() and _ropes.is_empty():
+		return
 	var changed: bool = false
-	for face_idx in range(6):
-		if _remove_face_internal(cell, face_idx):
-			changed = true
+	if not _faces.is_empty():
+		for face_idx in range(6):
+			if _remove_face_internal(cell, face_idx):
+				changed = true
 
 	for i in range(_hanging_wires.size() - 1, -1, -1):
 		var hw = _hanging_wires[i]

@@ -215,33 +215,35 @@ func setup(grid) -> void:
 	_create_renderer()
 
 	if _grid != null:
-		_grid.block_placed.connect(_on_block_changed)
-		_grid.block_removed.connect(_on_block_changed)
+		_grid.blocks_placed.connect(_on_blocks_changed)
+		_grid.blocks_removed.connect(_on_blocks_changed)
 
 
-func _on_block_changed(cell: Vector3i, _item: int = -1) -> void:
+func _on_blocks_changed(cells: Array[Vector3i], _item: int = -1) -> void:
+	if cells.is_empty():
+		return
 	_bounds_scratch.clear()
-	# A full block placed into a water cell displaces the water.
-	if _grid.get_block_item(cell) != -1 and not _is_waterloggable(cell):
-		if _cells.erase(cell):
-			_mark_cell_dirty(cell)
-			_dirty = true
-	elif _cells.has(cell):
-		# A partial block shrinks the free space; push the displaced volume
-		# upward instead of letting the column clip through the new block.
-		var capacity := _water_capacity(cell)
-		var current := get_height(cell)
-		if current > capacity + 0.0001:
-			_set_height(cell, capacity)
-			_add_stacked(cell + Vector3i.UP, current - capacity)
+	for cell: Vector3i in cells:
+		# A full block placed into a water cell displaces the water.
+		if _grid.get_block_item(cell) != -1 and not _is_waterloggable(cell):
+			if _cells.erase(cell):
+				_mark_cell_dirty(cell)
+		elif _cells.has(cell):
+			# A partial block shrinks the free space; push the displaced volume
+			# upward instead of letting the column clip through the new block.
+			var capacity := _water_capacity(cell)
+			var current := get_height(cell)
+			if current > capacity + 0.0001:
+				_set_height(cell, capacity)
+				_add_stacked(cell + Vector3i.UP, current - capacity)
 
-	if _cells.has(cell):
-		_active[cell] = true
+		if _cells.has(cell):
+			_active[cell] = true
 
-	for direction: Vector3i in FACE_NORMALS:
-		var neighbour := cell + direction
-		if _cells.has(neighbour):
-			_active[neighbour] = true
+		for direction: Vector3i in FACE_NORMALS:
+			var neighbour := cell + direction
+			if _cells.has(neighbour):
+				_active[neighbour] = true
 	_dirty = true
 	_global_dirty = true
 

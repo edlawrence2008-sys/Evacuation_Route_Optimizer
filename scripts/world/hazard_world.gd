@@ -103,17 +103,18 @@ func _resolve_grid() -> void:
 	_grid = found
 	_air_cache.clear()
 	if _grid != null and is_instance_valid(_grid):
-		if _grid.has_signal("block_placed") and not _grid.is_connected("block_placed", _on_grid_block_changed):
-			_grid.connect("block_placed", _on_grid_block_changed)
-		if _grid.has_signal("block_removed") and not _grid.is_connected("block_removed", _on_grid_block_changed):
-			_grid.connect("block_removed", _on_grid_block_changed)
+		if _grid.has_signal("blocks_placed") and not _grid.is_connected("blocks_placed", _on_grid_blocks_changed):
+			_grid.connect("blocks_placed", _on_grid_blocks_changed)
+		if _grid.has_signal("blocks_removed") and not _grid.is_connected("blocks_removed", _on_grid_blocks_changed):
+			_grid.connect("blocks_removed", _on_grid_blocks_changed)
 
 
-func _on_grid_block_changed(cell: Vector3i, _item: int = 0) -> void:
+func _on_grid_blocks_changed(cells: Array[Vector3i], _item: int = 0) -> void:
 	if _air_cache.is_empty():
 		return
 	if is_equal_approx(gas_cell_size, 1.0):
-		_air_cache.erase(cell)
+		for cell: Vector3i in cells:
+			_air_cache.erase(cell)
 	else:
 		_air_cache.clear()
 

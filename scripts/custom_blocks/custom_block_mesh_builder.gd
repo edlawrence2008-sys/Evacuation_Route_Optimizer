@@ -4,6 +4,7 @@ extends RefCounted
 ## Procedural mesh, collision, CBM-part, and preview builder for CustomBlockDef.
 
 const DEF_SCRIPT := preload("res://scripts/custom_blocks/custom_block_def.gd")
+const CTM_BUILDER := preload("res://scripts/connected_texture_builder.gd")
 const BLOCK_SIZE := Vector3(1.0, 1.0, 1.0)
 const SLAB_HEIGHT: float = 0.5
 const PANEL_THICKNESS: float = 3.0 / 16.0
@@ -42,6 +43,24 @@ static func load_texture(path: String, cache: Dictionary = {}) -> Texture2D:
 
 	if tex != null:
 		cache[path] = tex
+	return tex
+
+
+static func load_ctm_tile_texture(
+	source_path: String,
+	mask: int = 0,
+	cache: Dictionary = {}
+) -> Texture2D:
+	if source_path.is_empty():
+		return null
+	var key := "ctm_tile:%d:%s" % [mask, source_path]
+	if cache.has(key):
+		return cache[key] as Texture2D
+	var tex: Texture2D = CTM_BUILDER.build_tile_texture(source_path, mask)
+	if tex == null:
+		tex = load_texture(source_path, cache)
+	if tex != null:
+		cache[key] = tex
 	return tex
 
 
@@ -127,6 +146,8 @@ static func build_boxes_mesh(
 	var mat_metallic := float(def.get("metallic"))
 	var mat_specular := float(def.get("metallic_specular"))
 	var mat_unshaded := bool(def.get("unshaded"))
+	var ctm_on := bool(def.get("ctm_enabled"))
+	var ctm_src := String(def.call("effective_ctm_source")) if ctm_on else ""
 
 	for gkey: String in group_order:
 		var g: Dictionary = groups[gkey]
@@ -142,20 +163,38 @@ static func build_boxes_mesh(
 
 		var surf_idx := mesh.get_surface_count()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-		var tex := load_texture(String(g["tex_path"]), texture_cache)
-		mesh.surface_set_material(
-			surf_idx,
-			make_material(
-				tex,
-				bool(def.get("transparent")),
-				Color.WHITE,
-				mat_roughness,
-				mat_metallic,
-				mat_specular,
-				mat_unshaded,
-				bool(g["no_tint"])
-			)
+		var g_tex_path := String(g["tex_path"])
+		var use_ctm_tile := ctm_on and not ctm_src.is_empty() and g_tex_path == ctm_src
+		var tex := (
+			load_ctm_tile_texture(ctm_src, 0, texture_cache)
+			if use_ctm_tile
+			else load_texture(g_tex_path, texture_cache)
 		)
+		var mat := make_material(
+			tex,
+			bool(def.get("transparent")),
+			Color.WHITE,
+			mat_roughness,
+			mat_metallic,
+			mat_specular,
+			mat_unshaded,
+			bool(g["no_tint"])
+		)
+		if use_ctm_tile and tex != null:
+			var tile_img := tex.get_image()
+			if tile_img != null:
+				match CTM_BUILDER._atlas_alpha_mode(tile_img):
+					CTM_BUILDER.ALPHA_CUTOUT:
+						mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+						mat.alpha_scissor_threshold = 0.5
+						mat.cull_mode = BaseMaterial3D.CULL_BACK
+					CTM_BUILDER.ALPHA_FRAMED_BLEND:
+						mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
+						mat.cull_mode = BaseMaterial3D.CULL_BACK
+					CTM_BUILDER.ALPHA_BLEND:
+						mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+						mat.cull_mode = BaseMaterial3D.CULL_BACK
+		mesh.surface_set_material(surf_idx, mat)
 
 	return mesh
 
@@ -484,9 +523,21 @@ static func build_preview_texture(
 	shape: String = "block",
 	texture_cache: Dictionary = {}
 ) -> Texture2D:
-	var front_tex := load_texture(def.get_face_texture("+z"), texture_cache)
+	var ctm_on := bool(def.get("ctm_enabled"))
+	var ctm_src := String(def.call("effective_ctm_source")) if ctm_on else ""
+	var front_path := String(def.get_face_texture("+z"))
+	var front_tex: Texture2D = (
+		load_ctm_tile_texture(ctm_src, 0, texture_cache)
+		if ctm_on and not ctm_src.is_empty() and front_path == ctm_src
+		else load_texture(front_path, texture_cache)
+	)
 	if front_tex == null:
-		front_tex = load_texture(def.get_face_texture("+y"), texture_cache)
+		var top_path := String(def.get_face_texture("+y"))
+		front_tex = (
+			load_ctm_tile_texture(ctm_src, 0, texture_cache)
+			if ctm_on and not ctm_src.is_empty() and top_path == ctm_src
+			else load_texture(top_path, texture_cache)
+		)
 	if front_tex == null:
 		return null
 

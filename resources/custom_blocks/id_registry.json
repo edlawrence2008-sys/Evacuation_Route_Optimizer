@@ -1,5 +1,5 @@
 {
-	"next_id": 10025,
+	"next_id": 10037,
 	"slot_to_id": {
 		"custom_block_1:bar_bottom": 10002,
 		"custom_block_1:bar_center": 10000,
@@ -25,6 +25,18 @@
 		"custom_block_5:slab_side": 10016,
 		"custom_block_5:slab_top": 10014,
 		"custom_block_5:stairs": 10023,
-		"custom_block_5:stairs_upsidedown": 10024
+		"custom_block_5:stairs_upsidedown": 10024,
+		"metal_steel_bridge_support_bars:block": 10025,
+		"metal_steel_bridge_support_bars:overlay_bottom": 10033,
+		"metal_steel_bridge_support_bars:overlay_side": 10034,
+		"metal_steel_bridge_support_bars:overlay_top": 10032,
+		"metal_steel_bridge_support_bars:panel_bottom": 10030,
+		"metal_steel_bridge_support_bars:panel_side": 10031,
+		"metal_steel_bridge_support_bars:panel_top": 10029,
+		"metal_steel_bridge_support_bars:slab_bottom": 10027,
+		"metal_steel_bridge_support_bars:slab_side": 10028,
+		"metal_steel_bridge_support_bars:slab_top": 10026,
+		"metal_steel_bridge_support_bars:stairs": 10035,
+		"metal_steel_bridge_support_bars:stairs_upsidedown": 10036
 	}
 }

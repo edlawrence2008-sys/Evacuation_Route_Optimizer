@@ -25,6 +25,9 @@ uniform vec2 entry_lean = vec2(0.0, 0.0);
 // 0.0 = very shallow puddle (wide/flat spray, minimal rebound), 1.0 = deep water (tall crown + jet)
 uniform float depth_factor : hint_range(0.0, 1.0) = 1.0;
 
+uniform sampler2D depth_texture : hint_depth_texture, repeat_disable, filter_nearest;
+uniform float proximity_fade_distance : hint_range(0.0, 2.0) = 0.28;
+
 uniform vec4 shallow_water_color : source_color = vec4(0.11, 0.46, 0.74, 0.66);
 uniform vec4 deep_water_color : source_color = vec4(0.03, 0.20, 0.48, 0.78);
 uniform vec4 mid_foam_color : source_color = vec4(0.46, 0.74, 0.88, 0.82);
@@ -226,6 +229,21 @@ void fragment() {
 			band_alpha = mid_foam_color.a;
 		}
 		float alpha = band_alpha * (1.0 - smoothstep(0.65, 1.0, sp));
+
+		// 4-step quantized proximity fade where splash crowns meet walls/floors
+		float raw_depth = textureLod(depth_texture, SCREEN_UV, 0.0).r;
+		vec4 scene_view = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, raw_depth, 1.0);
+		scene_view.xyz /= scene_view.w;
+		float depth_diff = max(-scene_view.z - (-VERTEX.z), 0.0);
+		float prox = clamp(
+			floor(smoothstep(0.0, max(proximity_fade_distance, 0.01), depth_diff) * 4.0) / 3.0,
+			0.0,
+			1.0
+		);
+		alpha *= prox;
+		if (alpha <= 0.01) {
+			discard;
+		}
 
 		ALBEDO = col;
 		EMISSION = col * 0.02;

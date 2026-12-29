@@ -3,6 +3,7 @@ extends AudioListener3D
 
 const BusPool = preload("res://addons/acoustic_raytracer/acoustic_bus_pool.gd")
 const PathTracer = preload("res://addons/acoustic_raytracer/acoustic_path_tracer.gd")
+const VoxelSampler = preload("res://addons/acoustic_raytracer/acoustic_voxel_sampler.gd")
 
 ## Ray-traced 3D audio listener inspired by Raytraced Audio (Godot Asset 4202),
 ## extended with shared acoustic path-tracing and live debug visualization.
@@ -51,15 +52,19 @@ var current_enclosure: float = 0.0
 var current_openness: float = 1.0
 var current_reverb_wet: float = 0.0
 var current_echo_delay_ms: float = 45.0
+var current_mean_absorption: float = 0.25
 var ambient_escape_direction: Vector3 = Vector3.UP
 
-## Shared path tracer used by all AcousticAudioPlayer3D nodes.
+## Shared path tracer and voxel material sampler used by all AcousticAudioPlayer3D nodes.
 var path_tracer: PathTracer = PathTracer.new()
+var voxel_sampler: VoxelSampler = VoxelSampler.new()
 
 var _directions: PackedVector3Array = PackedVector3Array()
 var _ray_cursor: int = 0
 var _sample_distances: PackedFloat32Array = PackedFloat32Array()
 var _sample_enclosed: PackedFloat32Array = PackedFloat32Array()
+var _sample_absorption: PackedFloat32Array = PackedFloat32Array()
+var _sample_energy: PackedFloat32Array = PackedFloat32Array()
 var _sample_escape_dirs: PackedVector3Array = PackedVector3Array()
 var _exclude_rids: Array[RID] = []
 
@@ -86,6 +91,27 @@ func _ready() -> void:
 	path_tracer.max_expansions = path_max_expansions
 	path_tracer.max_path_distance = path_max_distance
 	path_tracer.auto_bind_from_tree(get_tree())
+	voxel_sampler.auto_bind_from_tree(get_tree())
+
+
+func set_quality_preset(quality_index: int) -> void:
+	# 0 = Off, 1 = Low, 2 = High
+	if quality_index <= 0:
+		enabled = false
+		BusPool.set_acoustics_enabled(false)
+		return
+	enabled = true
+	BusPool.set_acoustics_enabled(true)
+	if quality_index == 1:
+		total_ray_directions = 24
+		rays_per_tick = 4
+		max_bounces = 2
+	else:
+		total_ray_directions = 48
+		rays_per_tick = 8
+		max_bounces = 2
+	_ray_cursor = 0
+	_rebuild_sphere_samples()
 
 
 func _exit_tree() -> void:
@@ -99,6 +125,7 @@ func _physics_process(delta: float) -> void:
 		return
 
 	path_tracer.auto_bind_from_tree(get_tree())
+	voxel_sampler.auto_bind_from_tree(get_tree())
 	_trace_environment_slice()
 	_update_acoustic_metrics(delta)
 
@@ -124,6 +151,8 @@ func _rebuild_sphere_samples() -> void:
 	_directions.resize(total_ray_directions)
 	_sample_distances.resize(total_ray_directions)
 	_sample_enclosed.resize(total_ray_directions)
+	_sample_absorption.resize(total_ray_directions)
+	_sample_energy.resize(total_ray_directions)
 	_sample_escape_dirs.resize(total_ray_directions)
 
 	var golden_angle: float = PI * (3.0 - sqrt(5.0))
@@ -134,6 +163,8 @@ func _rebuild_sphere_samples() -> void:
 		_directions[i] = Vector3(cos(theta) * r, y, sin(theta) * r).normalized()
 		_sample_distances[i] = max_ray_distance
 		_sample_enclosed[i] = 0.0
+		_sample_absorption[i] = 0.25
+		_sample_energy[i] = 0.0
 		_sample_escape_dirs[i] = _directions[i]
 
 
@@ -168,6 +199,8 @@ func _trace_environment_slice() -> void:
 		var ray_dir: Vector3 = _directions[idx]
 		var hit_count: int = 0
 		var total_hit_dist: float = 0.0
+		var abs_sum: float = 0.0
+		var ray_energy: float = 1.0
 		var escaped: bool = false
 
 		for bounce in range(max_bounces):
@@ -188,9 +221,19 @@ func _trace_environment_slice() -> void:
 			total_hit_dist += seg_dist
 			hit_count += 1
 
+			# Query voxel surface absorption to weight reflection energy and damping.
+			var mat_rec: Dictionary = voxel_sampler.sample_hit_acoustic(hit_pos, hit_normal)
+			var surf_abs: float = clampf(float(mat_rec.get("absorption", 0.25)), 0.02, 0.98)
+			abs_sum += surf_abs
+			ray_energy *= (1.0 - surf_abs)
+
 			if debug_draw:
-				var col: Color = Color(0.15, 0.95, 0.65, 0.7) if bounce == 0 else Color(0.1, 0.6, 0.85, 0.5)
+				# Cyan/bright = reflective (concrete/metal), warm orange = absorptive (grass/carpet)
+				var col: Color = Color(0.15, 0.95, 0.75, 0.7).lerp(Color(0.95, 0.55, 0.15, 0.6), surf_abs)
 				_debug_ray_segments.append([ray_origin, hit_pos, col])
+
+			if ray_energy < 0.05:
+				break
 
 			ray_origin = hit_pos + hit_normal * 0.04
 			ray_dir = ray_dir.bounce(hit_normal).normalized()
@@ -198,15 +241,21 @@ func _trace_environment_slice() -> void:
 		if hit_count > 0:
 			_sample_distances[idx] = total_hit_dist / float(hit_count)
 			_sample_enclosed[idx] = 1.0 if not escaped else 0.55
+			_sample_absorption[idx] = abs_sum / float(hit_count)
+			_sample_energy[idx] = ray_energy
 			_sample_escape_dirs[idx] = Vector3.ZERO
 		else:
 			_sample_distances[idx] = max_ray_distance
 			_sample_enclosed[idx] = 0.0
+			_sample_absorption[idx] = 0.25
+			_sample_energy[idx] = 0.0
 			_sample_escape_dirs[idx] = _directions[idx]
 
 
 func _update_acoustic_metrics(delta: float) -> void:
 	var sum_dist: float = 0.0
+	var sum_abs: float = 0.0
+	var sum_energy: float = 0.0
 	var hit_samples: int = 0
 	var sum_enclosed: float = 0.0
 	var escape_vec := Vector3.ZERO
@@ -216,14 +265,24 @@ func _update_acoustic_metrics(delta: float) -> void:
 		sum_enclosed += enc
 		if enc > 0.0:
 			sum_dist += _sample_distances[i]
+			sum_abs += _sample_absorption[i]
+			sum_energy += _sample_energy[i]
 			hit_samples += 1
 		else:
 			escape_vec += _sample_escape_dirs[i]
 
 	var target_enclosure: float = sum_enclosed / float(maxi(total_ray_directions, 1))
 	var avg_hit_dist: float = (sum_dist / float(hit_samples)) if hit_samples > 0 else 4.0
+	var avg_absorption: float = (sum_abs / float(hit_samples)) if hit_samples > 0 else 0.25
+	var avg_reflectivity: float = clampf(1.0 - avg_absorption, 0.15, 1.0)
+	var avg_energy: float = (sum_energy / float(hit_samples)) if hit_samples > 0 else 0.5
 	var target_room_size: float = clampf(avg_hit_dist / maxf(room_size_reference_distance, 1.0), 0.08, 1.0)
-	var target_wet: float = clampf(target_enclosure * target_enclosure * max_reverb_wet * lerpf(0.45, 1.0, target_room_size), 0.0, max_reverb_wet)
+	var material_scale: float = lerpf(0.35, 1.15, clampf(avg_reflectivity * 0.65 + avg_energy * 0.35, 0.0, 1.0))
+	var target_wet: float = clampf(
+		target_enclosure * target_enclosure * max_reverb_wet * lerpf(0.45, 1.0, target_room_size) * material_scale,
+		0.0,
+		max_reverb_wet
+	)
 	# Speed of sound ~343 m/s -> round-trip early reflection time in ms.
 	var target_echo_ms: float = clampf((avg_hit_dist * 2.0 / 343.0) * 1000.0, 28.0, 260.0)
 
@@ -233,14 +292,19 @@ func _update_acoustic_metrics(delta: float) -> void:
 	current_room_size = lerpf(current_room_size, target_room_size, t)
 	current_reverb_wet = lerpf(current_reverb_wet, target_wet, t)
 	current_echo_delay_ms = lerpf(current_echo_delay_ms, target_echo_ms, t)
+	current_mean_absorption = lerpf(current_mean_absorption, avg_absorption, t)
 
 	if escape_vec.length_squared() > 0.001:
 		ambient_escape_direction = ambient_escape_direction.lerp(escape_vec.normalized(), t).normalized()
 
-	var damping: float = lerpf(0.7, 0.25, current_room_size)
+	# Material absorption drives reverb high-frequency damping:
+	# Concrete/metal (0.05..0.08) -> low damping (~0.18, bright tail)
+	# Grass/dirt/carpet (0.55..0.75) -> high damping (~0.78, dead/soft tail)
+	var geom_damping: float = lerpf(0.45, 0.15, current_room_size)
+	var damping: float = clampf(lerpf(geom_damping, 0.92, current_mean_absorption), 0.10, 0.95)
 	var spread: float = lerpf(0.4, 1.0, current_enclosure)
 	var predelay: float = clampf(current_echo_delay_ms * 0.5, 20.0, 120.0)
-	var echo_strength: float = current_enclosure * current_room_size * early_reflection_strength
+	var echo_strength: float = current_enclosure * current_room_size * early_reflection_strength * avg_reflectivity
 
 	BusPool.update_reverb(
 		current_room_size,

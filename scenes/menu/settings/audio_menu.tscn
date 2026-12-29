@@ -18,7 +18,12 @@ position = Vector3(0, 0.1, 0)
 action = &"volume"
 caption = "Volume"
 
+[node name="Acoustics" parent="LeftColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, -0.2, 0)
+action = &"acoustic_quality"
+caption = "Acoustics"
+
 [node name="AudioBack" parent="." instance=ExtResource("1_btn")]
-position = Vector3(0, -0.15, 0.035)
+position = Vector3(0, -0.45, 0.035)
 action = &"back_settings"
 caption = "Back"

@@ -15,6 +15,7 @@
 [ext_resource type="PackedScene" path="res://scenes/placeables/env/env_false_boid_perch.tscn" id="12_false_boid_perch"]
 [ext_resource type="Script" path="res://scripts/world/water_world.gd" id="19_water"]
 [ext_resource type="Script" path="res://scripts/world/hazard_world.gd" id="20_hazard"]
+[ext_resource type="Script" path="res://scripts/world/chunk_soundscape.gd" id="21_soundscape"]
 
 [node name="Test" type="Node3D" unique_id=495423455]
 
@@ -55,6 +56,9 @@ script = ExtResource("19_water")
 
 [node name="HazardWorld" type="Node" parent="."]
 script = ExtResource("20_hazard")
+
+[node name="ChunkSoundscape" type="Node3D" parent="."]
+script = ExtResource("21_soundscape")
 
 [node name="ChunkStreamer" type="Node" parent="." unique_id=1720111111]
 script = ExtResource("9_streamer")

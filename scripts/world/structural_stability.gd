@@ -28,9 +28,12 @@ const STABILITY_ANCHORED: int = MATERIALS.STABILITY_ANCHORED
 const STABILITY_UNSUPPORTED: int = MATERIALS.STABILITY_UNSUPPORTED
 const MAX_WINDOW_CELLS: int = 60000
 
+const DIR_UP := Vector3i(0, 1, 0)
+const DIR_DOWN := Vector3i(0, -1, 0)
+
 const DIRS_6: Array[Vector3i] = [
-	Vector3i(0, 1, 0),
-	Vector3i(0, -1, 0),
+	DIR_UP,
+	DIR_DOWN,
 	Vector3i(1, 0, 0),
 	Vector3i(-1, 0, 0),
 	Vector3i(0, 0, 1),
@@ -48,10 +51,16 @@ var _grid: Node
 var _reach_cache: Dictionary = {}
 var _anchor_cache: Dictionary = {}
 var _max_reach: int = 0
+var _buckets: Array = []
+var _raw: PackedInt32Array = PackedInt32Array()
+var _caps: PackedInt32Array = PackedInt32Array()
 
 
 func _init(grid: Node) -> void:
 	_grid = grid
+	_buckets.resize(STABILITY_ANCHORED + 1)
+	for index in _buckets.size():
+		_buckets[index] = []
 
 
 ## Drops cached item lookups. Editor tools call this after rebuilding blocks.
@@ -65,6 +74,12 @@ func max_reach() -> int:
 	if _max_reach <= 0:
 		_max_reach = maxi(1, MATERIALS.max_stability_reach())
 	return _max_reach
+
+
+func overhang_support_enabled() -> bool:
+	if _grid != null and "overhang_support_enabled" in _grid:
+		return bool(_grid.overhang_support_enabled)
+	return true
 
 
 ## Lateral distance at which an edit can still change support.
@@ -114,23 +129,32 @@ func is_anchor(item: int) -> bool:
 ##   unsupported Array[Vector3i]  zero-valued cells within decision radius
 ##   aborted     bool             true when the window exceeded its cell cap
 func evaluate_around(center: Vector3i, extra_seeds: Array[Vector3i] = []) -> Dictionary:
-	# Fast path (post-removal): if `center` and the cell directly above it are air,
-	# and every solid lateral neighbor is already anchored straight down to bedrock,
+	# Fast path (post-removal): if `center` and the cell directly above it are
+	# air, and every solid lateral neighbor (plus the cell directly below when
+	# overhang support is enabled) is already anchored straight down to bedrock,
 	# no cell's support could have depended on `center` — zero collapses possible.
-	if extra_seeds.is_empty() and int(_grid.get_block_item(center)) < 0 and int(_grid.get_block_item(center + Vector3i(0, 1, 0))) < 0:
-		var all_lat_anchored: bool = true
+	if extra_seeds.is_empty() and int(_grid.get_block_item(center)) < 0 and int(_grid.get_block_item(center + DIR_UP)) < 0:
+		var all_neighbors_anchored: bool = true
 		var dummy_items: Dictionary = {}
 		var dummy_cache: Dictionary = {}
 		var dummy_neg_cache: Dictionary = {}
-		for offset: Vector3i in DIRS_LATERAL:
-			var nb: Vector3i = center + offset
-			var nb_item: int = int(_grid.get_block_item(nb))
-			if nb_item >= 0:
-				dummy_items[nb] = nb_item
-				if not _is_column_anchored_below(nb.x, nb.z, nb.y, dummy_items, dummy_cache, dummy_neg_cache):
-					all_lat_anchored = false
-					break
-		if all_lat_anchored:
+		if overhang_support_enabled():
+			var down: Vector3i = center + DIR_DOWN
+			var down_item: int = int(_grid.get_block_item(down))
+			if down_item >= 0:
+				dummy_items[down] = down_item
+				if not _is_column_anchored_below(down.x, down.z, down.y, dummy_items, dummy_cache, dummy_neg_cache):
+					all_neighbors_anchored = false
+		if all_neighbors_anchored:
+			for offset: Vector3i in DIRS_LATERAL:
+				var nb: Vector3i = center + offset
+				var nb_item: int = int(_grid.get_block_item(nb))
+				if nb_item >= 0:
+					dummy_items[nb] = nb_item
+					if not _is_column_anchored_below(nb.x, nb.z, nb.y, dummy_items, dummy_cache, dummy_neg_cache):
+						all_neighbors_anchored = false
+						break
+		if all_neighbors_anchored:
 			return {
 				"values": {},
 				"cells": [],
@@ -173,10 +197,35 @@ func evaluate_around(center: Vector3i, extra_seeds: Array[Vector3i] = []) -> Dic
 	}
 
 
+## True when `cell` is an anchor or rests on an unbroken solid column down to
+## an anchor. Callers processing a batch can pass shared `col_cache` /
+## `neg_cache` dictionaries to avoid redundant vertical scans in the same column.
+func is_cell_anchored_below(
+	cell: Vector3i,
+	col_cache: Dictionary = {},
+	neg_cache: Dictionary = {}
+) -> bool:
+	var item: int = int(_grid.get_block_item(cell))
+	if item < 0:
+		return false
+	if is_anchor(item):
+		return true
+	var items: Dictionary = {cell: item}
+	return _is_column_anchored_below(cell.x, cell.z, cell.y, items, col_cache, neg_cache)
+
+
 ## Support value of one solid cell, or -1 when the cell is empty/air.
 func stability_at(cell: Vector3i) -> int:
-	if not _grid.has_block(cell):
+	var item: int = int(_grid.get_block_item(cell))
+	if item < 0:
 		return -1
+	if is_anchor(item):
+		return STABILITY_ANCHORED
+	var items: Dictionary = {cell: item}
+	var col_cache: Dictionary = {}
+	var neg_cache: Dictionary = {}
+	if _is_column_anchored_below(cell.x, cell.z, cell.y, items, col_cache, neg_cache):
+		return reach_of(item)
 	var result: Dictionary = evaluate_around(cell)
 	return int(result["values"].get(cell, -1))
 
@@ -360,24 +409,29 @@ func _relax(
 	items: Dictionary,
 	extra_anchors: Dictionary = {}
 ) -> Dictionary:
-	var raw: Dictionary = {}
-	var caps: Dictionary = {}
+	var n: int = cells.size()
+	if n == 0:
+		return {}
 
-	for cell: Vector3i in cells:
-		raw[cell] = STABILITY_UNSUPPORTED
-		caps[cell] = reach_of(int(items.get(cell, -1)))
+	_raw.resize(n)
+	_caps.resize(n)
+	var cell_to_idx: Dictionary = {}
+	var buckets: Array = _buckets
+	var anchor_bucket: Array = buckets[STABILITY_ANCHORED]
 
-	var buckets: Array = []
-	buckets.resize(STABILITY_ANCHORED + 1)
-	for index in buckets.size():
-		buckets[index] = []
-
-	for cell: Vector3i in cells:
-		if extra_anchors.has(cell) or is_anchor(int(items.get(cell, -1))):
-			raw[cell] = STABILITY_ANCHORED
-			buckets[STABILITY_ANCHORED].append(cell)
+	for i in n:
+		var cell: Vector3i = cells[i]
+		cell_to_idx[cell] = i
+		var item: int = int(items.get(cell, -1))
+		_caps[i] = reach_of(item)
+		if extra_anchors.has(cell) or is_anchor(item):
+			_raw[i] = STABILITY_ANCHORED
+			anchor_bucket.append(i)
+		else:
+			_raw[i] = STABILITY_UNSUPPORTED
 
 	var index: int = STABILITY_ANCHORED
+	var allow_overhang: bool = overhang_support_enabled()
 
 	while index >= 1:
 		var bucket: Array = buckets[index]
@@ -386,36 +440,41 @@ func _relax(
 			index -= 1
 			continue
 
-		var cell: Vector3i = bucket.pop_back()
-		if int(raw[cell]) != index:
+		var idx: int = int(bucket.pop_back())
+		if _raw[idx] != index:
 			continue
 
-		var capped: int = mini(index, int(caps[cell]))
+		var cell: Vector3i = cells[idx]
+		var capped: int = mini(index, _caps[idx])
 
 		# Vertical: no loss and no cap by the intermediate block. A pillar keeps
 		# the column's support all the way up regardless of its material.
-		var up: Vector3i = cell + Vector3i(0, 1, 0)
-		if raw.has(up) and index > int(raw[up]):
-			raw[up] = index
-			buckets[index].append(up)
+		var up_idx: int = int(cell_to_idx.get(cell + DIR_UP, -1))
+		if up_idx >= 0 and index > _raw[up_idx]:
+			_raw[up_idx] = index
+			buckets[index].append(up_idx)
 
-		# Lateral: one step costs one point and uses this block's capped reach.
+		# Lateral and downward overhang: one step costs one point and uses this
+		# block's capped reach. Reach-1 materials (dirt/grass/glass) still stop here.
 		if capped <= 1:
 			continue
 
+		var candidate: int = capped - 1
+		var cand_bucket: Array = buckets[candidate]
+		if allow_overhang:
+			var down_idx: int = int(cell_to_idx.get(cell + DIR_DOWN, -1))
+			if down_idx >= 0 and candidate > _raw[down_idx]:
+				_raw[down_idx] = candidate
+				cand_bucket.append(down_idx)
+
 		for offset: Vector3i in DIRS_LATERAL:
-			var neighbour: Vector3i = cell + offset
-			if not raw.has(neighbour):
-				continue
-			var candidate: int = capped - 1
-			if candidate <= 0:
-				continue
-			if candidate > int(raw[neighbour]):
-				raw[neighbour] = candidate
-				buckets[candidate].append(neighbour)
+			var nb_idx: int = int(cell_to_idx.get(cell + offset, -1))
+			if nb_idx >= 0 and candidate > _raw[nb_idx]:
+				_raw[nb_idx] = candidate
+				cand_bucket.append(nb_idx)
 
 	var values: Dictionary = {}
-	for cell: Vector3i in cells:
-		values[cell] = mini(int(raw[cell]), int(caps[cell]))
+	for i in n:
+		values[cells[i]] = mini(_raw[i], _caps[i])
 
 	return values

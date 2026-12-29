@@ -19,6 +19,7 @@ const LOD4_EXTRA_RADII: Array[int] = [0, 16, 32, 48, 64]
 const AGENT_CAPS: Array[int] = [40, 80, 120, 200, 300, 500, 600, 700, 1000]
 const VOLUMES: Array[float] = [0.0, 0.25, 0.5, 0.75, 1.0]
 const MUSIC_VOLUMES: Array[float] = [0.0, 0.25, 0.5, 0.75, 1.0]
+const ACOUSTIC_QUALITY_NAMES: Array[String] = ["Off", "Low", "High"]
 const FPS_CAPS: Array[int] = [30, 60, 0]
 const VIEW_ROLLS: Array[float] = [0.0, 0.75, 1.5, 2.5]
 const VIEW_ROLL_NAMES: Array[String] = ["Off", "Low", "Medium", "High"]
@@ -68,6 +69,8 @@ var water_effects: bool = true
 var master_volume: float = 0.8
 ## Background-music level, applied by MusicManager on top of its base volume.
 var music_volume: float = 0.75
+## Physically-based acoustic raytracing quality: 0 = Off, 1 = Low, 2 = High.
+var acoustic_quality: int = 2
 var max_fps: int = 60
 ## Camera view-roll strength, stored as an index into VIEW_ROLLS.
 var view_roll_index: int = 1
@@ -111,6 +114,7 @@ var water_surface_particles: bool = true
 # style decides how they collapse. Collapse is opt-in so a legacy world without
 # anchors is never demolished by its first edit.
 var stability_enabled: bool = true
+var overhang_support_enabled: bool = true
 var collapse_enabled: bool = false
 var collapse_style: int = 1
 ## When on, a settled sub-level that lines up with the world docks back into the
@@ -254,6 +258,13 @@ func apply_all() -> void:
 			linear_to_db(clampf(master_volume, 0.0001, 1.0))
 		)
 
+	for listener in tree.get_nodes_in_group("acoustic_listener"):
+		if is_instance_valid(listener) and listener.has_method("set_quality_preset"):
+			listener.call("set_quality_preset", acoustic_quality)
+	for soundscape in tree.get_nodes_in_group("chunk_soundscape"):
+		if is_instance_valid(soundscape) and soundscape.has_method("set_enabled"):
+			soundscape.call("set_enabled", acoustic_quality > 0)
+
 	GlobalData.global_unit_cap = agent_cap
 
 	var grid := tree.get_first_node_in_group("grid_map")
@@ -269,6 +280,8 @@ func apply_all() -> void:
 
 		if "stability_enabled" in grid:
 			grid.stability_enabled = stability_enabled
+		if "overhang_support_enabled" in grid:
+			grid.overhang_support_enabled = overhang_support_enabled
 		if "collapse_enabled" in grid:
 			grid.collapse_enabled = collapse_enabled
 		if "collapse_style" in grid:
@@ -542,6 +555,11 @@ func cycle_music_volume() -> void:
 	_commit()
 
 
+func cycle_acoustic_quality() -> void:
+	acoustic_quality = (acoustic_quality + 1) % ACOUSTIC_QUALITY_NAMES.size()
+	_commit()
+
+
 func cycle_fps() -> void:
 	max_fps = _next_int(FPS_CAPS, max_fps)
 	_commit()
@@ -799,6 +817,10 @@ func stability_name() -> String:
 	return "On" if stability_enabled else "Off"
 
 
+func overhang_support_name() -> String:
+	return "On" if overhang_support_enabled else "Off"
+
+
 func destruction_name() -> String:
 	return "On" if collapse_enabled else "Off"
 
@@ -833,6 +855,11 @@ func sublevel_fire_name() -> String:
 
 func toggle_stability() -> void:
 	stability_enabled = not stability_enabled
+	_commit()
+
+
+func toggle_overhang_support() -> void:
+	overhang_support_enabled = not overhang_support_enabled
 	_commit()
 
 
@@ -900,6 +927,12 @@ func volume_name() -> String:
 
 func music_volume_name() -> String:
 	return "%d%%" % roundi(music_volume * 100.0)
+
+
+func acoustic_quality_name() -> String:
+	return ACOUSTIC_QUALITY_NAMES[
+		clampi(acoustic_quality, 0, ACOUSTIC_QUALITY_NAMES.size() - 1)
+	]
 
 
 func fps_name() -> String:
@@ -1416,7 +1449,9 @@ func save_settings() -> void:
 	config.set_value("water", "surface_particles", water_surface_particles)
 	config.set_value("audio", "master_volume", master_volume)
 	config.set_value("audio", "music_volume", music_volume)
+	config.set_value("audio", "acoustic_quality", acoustic_quality)
 	config.set_value("structure", "stability", stability_enabled)
+	config.set_value("structure", "overhang_support", overhang_support_enabled)
 	config.set_value("structure", "collapse_enabled", collapse_enabled)
 	config.set_value("structure", "collapse_style", collapse_style)
 	config.set_value("structure", "auto_dock", auto_dock_sublevels)
@@ -1497,8 +1532,16 @@ func load_settings() -> void:
 		_apply_water_preset(quality)
 	master_volume = float(config.get_value("audio", "master_volume", 0.8))
 	music_volume = float(config.get_value("audio", "music_volume", 0.75))
+	acoustic_quality = clampi(
+		int(config.get_value("audio", "acoustic_quality", 2)),
+		0,
+		ACOUSTIC_QUALITY_NAMES.size() - 1
+	)
 	stability_enabled = bool(
 		config.get_value("structure", "stability", stability_enabled)
+	)
+	overhang_support_enabled = bool(
+		config.get_value("structure", "overhang_support", overhang_support_enabled)
 	)
 	if config.has_section_key("structure", "collapse_enabled"):
 		collapse_enabled = bool(

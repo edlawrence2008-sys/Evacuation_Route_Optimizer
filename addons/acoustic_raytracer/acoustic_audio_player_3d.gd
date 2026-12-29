@@ -3,6 +3,7 @@ extends AudioStreamPlayer3D
 
 const BusPool = preload("res://addons/acoustic_raytracer/acoustic_bus_pool.gd")
 const ListenerScript = preload("res://addons/acoustic_raytracer/acoustic_listener_3d.gd")
+const VoxelSampler = preload("res://addons/acoustic_raytracer/acoustic_voxel_sampler.gd")
 
 ## Drop-in 3D audio player with:
 ##   1. Direct multi-wall occlusion + tiered LPF muffling (AcousticBusPool)
@@ -35,8 +36,11 @@ const ListenerScript = preload("res://addons/acoustic_raytracer/acoustic_listene
 @export_range(0.0, 24.0, 0.5) var wall_attenuation_db: float = 7.5
 ## Clear (unoccluded) cutoff frequency in Hz.
 @export_range(4000.0, 22000.0, 100.0) var clear_cutoff_hz: float = 20500.0
-## Muffled cutoff frequency in Hz after full wall occlusion.
-@export_range(300.0, 4000.0, 50.0) var occluded_cutoff_hz: float = 750.0
+## Minimum muffled cutoff frequency in Hz after heavy concrete/multi-wall occlusion.
+@export_range(150.0, 4000.0, 50.0) var occluded_cutoff_hz: float = 220.0
+## Uses voxel DDA + BlockMaterials surface mass density (Acoustic Mass Law) when
+## a NavGridMap is present; falls back to physics wall counting otherwise.
+@export var use_mass_law_dda: bool = true
 ## Additional high-frequency roll-off per radian of path bend (diffraction).
 @export_range(0.0, 1.0, 0.05) var diffraction_lpf_strength: float = 0.35
 ## Extra volume loss (dB) per metre that the diffracted path exceeds direct distance.
@@ -48,6 +52,7 @@ const ListenerScript = preload("res://addons/acoustic_raytracer/acoustic_listene
 var current_occlusion: float = 0.0
 var current_cutoff_hz: float = 20500.0
 var current_volume_offset_db: float = 0.0
+var current_mass_density: float = 0.0
 var last_path_found: bool = false
 var last_path_length: float = 0.0
 
@@ -118,6 +123,15 @@ func _physics_process(delta: float) -> void:
 		if _listener == null:
 			return
 
+	if not _listener.enabled:
+		if current_occlusion > 0.0 or not is_equal_approx(current_volume_offset_db, 0.0):
+			current_occlusion = 0.0
+			current_cutoff_hz = clear_cutoff_hz
+			current_volume_offset_db = 0.0
+			bus = BusPool.get_bus_for_cutoff(clear_cutoff_hz)
+			_apply_volume()
+		return
+
 	var anchor_world: Vector3 = _get_anchor_world_pos()
 	var listener_pos: Vector3 = _listener.global_position
 	var direct_dist: float = anchor_world.distance_to(listener_pos)
@@ -158,9 +172,42 @@ func _evaluate_acoustics(anchor_world: Vector3, listener_pos: Vector3, direct_di
 		return
 
 	var exclude: Array[RID] = _build_exclude_list()
-	var wall_hits: int = _count_wall_penetrations(space_state, anchor_world, listener_pos, exclude)
+	var total_density: float = 0.0
+	var direct_loss_db: float = 0.0
+	var direct_cutoff: float = clear_cutoff_hz
+	var occ_ratio: float = 0.0
+	var is_occluded: bool = false
 
-	if wall_hits == 0:
+	# 1. Preferred path: O(1) Voxel DDA + Acoustic Mass Law (Devlog #31).
+	var sampler: VoxelSampler = _listener.voxel_sampler if _listener != null else null
+	if use_mass_law_dda and sampler != null and sampler.is_bound():
+		var dda: Dictionary = sampler.trace_mass_dda(anchor_world, listener_pos, 96)
+		total_density = float(dda.get("total_density", 0.0))
+		# Also check moving SubLevel bodies (layer 4) via 1 fast physics ray.
+		var sub_query := PhysicsRayQueryParameters3D.create(anchor_world, listener_pos, SubLevel.SUBLEVEL_LAYER, exclude)
+		sub_query.hit_from_inside = false
+		if not space_state.intersect_ray(sub_query).is_empty():
+			total_density += 160.0
+
+		if total_density > 0.5:
+			is_occluded = true
+			var ml: Dictionary = VoxelSampler.compute_mass_law(total_density, clear_cutoff_hz, occluded_cutoff_hz)
+			direct_loss_db = float(ml["loss_db"])
+			direct_cutoff = float(ml["cutoff_hz"])
+			occ_ratio = float(ml["occlusion"])
+	else:
+		# 2. Fallback: physics raycast wall counting for non-voxel scenes.
+		var wall_hits: int = _count_wall_penetrations(space_state, anchor_world, listener_pos, exclude)
+		if wall_hits > 0:
+			is_occluded = true
+			total_density = float(wall_hits) * 180.0
+			occ_ratio = clampf(float(wall_hits) / float(max_wall_penetrations), 0.35, 1.0)
+			direct_loss_db = -wall_attenuation_db * float(wall_hits)
+			direct_cutoff = lerpf(clear_cutoff_hz * 0.35, occluded_cutoff_hz, occ_ratio)
+
+	current_mass_density = total_density
+
+	if not is_occluded:
 		# Clear direct line-of-sight!
 		current_occlusion = 0.0
 		last_path_found = false
@@ -173,13 +220,10 @@ func _evaluate_acoustics(anchor_world: Vector3, listener_pos: Vector3, direct_di
 			_listener.submit_debug_segment(anchor_world, listener_pos, Color(0.25, 1.0, 0.35, 0.45))
 		return
 
-	# Direct path is occluded: compute through-wall transmission estimate.
-	var occ_ratio: float = clampf(float(wall_hits) / float(max_wall_penetrations), 0.35, 1.0)
-	var direct_loss_db: float = -wall_attenuation_db * float(wall_hits)
-	var direct_cutoff: float = lerpf(clear_cutoff_hz * 0.35, occluded_cutoff_hz, occ_ratio)
-
 	if _listener.debug_draw:
-		_listener.submit_debug_segment(anchor_world, listener_pos, Color(1.0, 0.25, 0.2, 0.55))
+		# Yellow for thin glass/wood, deep red for heavy concrete/multi-wall occlusion.
+		var occ_col: Color = Color(1.0, 0.85, 0.15, 0.6).lerp(Color(1.0, 0.15, 0.1, 0.7), occ_ratio)
+		_listener.submit_debug_segment(anchor_world, listener_pos, occ_col)
 
 	# Trace indirect air path around walls / through doorways.
 	var path_res: Dictionary = {}

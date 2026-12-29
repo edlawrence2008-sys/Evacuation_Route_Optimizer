@@ -5,6 +5,7 @@ extends Node3D
 ## logic signal to its blue Input terminal to detonate remotely.
 
 const ExplosionEffectScript := preload("res://scripts/components/actions/explosion_effect.gd")
+const AcousticPlayerScript := preload("res://addons/acoustic_raytracer/acoustic_audio_player_3d.gd")
 
 @export var description: String = (
 	"Placeable TNT explosive block. Press E to light the fuse, ignite with the "
@@ -77,7 +78,7 @@ func _on_armed() -> void:
 		inter.is_enabled = false
 
 	if _fuse_audio == null:
-		_fuse_audio = AudioStreamPlayer3D.new()
+		_fuse_audio = AcousticPlayerScript.new()
 		_fuse_audio.stream = ExplosionEffectScript.get_fuse_stream()
 		_fuse_audio.max_distance = 24.0
 		_fuse_audio.volume_db = -6.0
