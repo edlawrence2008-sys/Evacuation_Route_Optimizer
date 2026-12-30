@@ -95,6 +95,7 @@ func _process_command(cmd_line: String) -> void:
 				out.print_to_console("  setglobalunitcap <int>   - Sets the global unit cap.")
 				out.print_to_console("  debug_greedy [on|off]   - Toggles debug greedy-mesh colours.")
 				out.print_to_console("  ao [on|off]             - Toggles baked voxel-corner ambient occlusion.")
+				out.print_to_console("  lighting [on|off|ao [on|off]] - Refreshes all lighting (and optionally updates AO).")
 				out.print_to_console("  lod [on|off]            - Toggles distance LOD for the chunk mesher.")
 				out.print_to_console("  slabs                    - Adds half-step bottom slabs to the loaded world's risers.")
 				out.print_to_console("  path_mode [astar|flow]  - Switches between A* and baked flow fields.")
@@ -165,6 +166,45 @@ func _process_command(cmd_line: String) -> void:
 						"Baked voxel AO: %s"
 						% ("ON (greedy merging deferred)" if enabled else "OFF")
 					)
+
+		"lighting", "light", "relight":
+			var grid = get_tree().get_first_node_in_group("grid_map")
+			if grid == null:
+				if out:
+					out.print_to_console("Error: no grid map found.")
+			else:
+				var include_ao := false
+				if args.size() > 0:
+					var sub := String(args[0]).to_lower()
+					if sub in ["ao", "baked_ao", "ambient_occlusion"]:
+						include_ao = true
+						if args.size() > 1:
+							var ao_on: bool = _resolve_toggle(args.slice(1), grid.baked_ao_enabled)
+							grid.baked_ao_enabled = ao_on
+							if PerformanceSettings != null and "ambient_occlusion" in PerformanceSettings:
+								PerformanceSettings.ambient_occlusion = ao_on
+					elif sub in ["on", "true", "1", "off", "false", "0"]:
+						var vl_on: bool = _resolve_toggle(args, grid.voxel_lighting_enabled)
+						grid.voxel_lighting_enabled = vl_on
+						if PerformanceSettings != null and "voxel_lighting" in PerformanceSettings:
+							PerformanceSettings.voxel_lighting = vl_on
+				var info: Dictionary = grid.refresh_all_lighting(include_ao)
+				if out:
+					if include_ao:
+						out.print_to_console(
+							"Refreshed lighting + AO across %d chunks (Voxel Lighting: %s, AO: %s)." % [
+								int(info.get("chunks", 0)),
+								"ON" if bool(info.get("voxel_lighting", false)) else "OFF",
+								"ON" if bool(info.get("ao", false)) else "OFF",
+							]
+						)
+					else:
+						out.print_to_console(
+							"Refreshed lighting across %d chunks (Voxel Lighting: %s)." % [
+								int(info.get("chunks", 0)),
+								"ON" if bool(info.get("voxel_lighting", false)) else "OFF",
+							]
+						)
 
 		"lod", "lod_enabled":
 			var grid = get_tree().get_first_node_in_group("grid_map")

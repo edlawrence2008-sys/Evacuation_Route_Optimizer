@@ -191,6 +191,8 @@ func ignite_cell(cell: Vector3i) -> bool:
 	burning_cells[cell] = (
 		burn_fuel if flammability >= SUSTAINED_FLAMMABILITY else SURFACE_FUEL
 	)
+	if host != null and host.has_method("set_voxel_light_emitter"):
+		host.call("set_voxel_light_emitter", cell + Vector3i.UP, 13)
 	_notify_hazard_fire_changed()
 	_refresh_visual()
 	return true
@@ -198,6 +200,9 @@ func ignite_cell(cell: Vector3i) -> bool:
 
 func extinguish_all() -> void:
 	var had := not burning_cells.is_empty()
+	if had and host != null and host.has_method("remove_voxel_light_emitter"):
+		for cell_value: Variant in burning_cells.keys():
+			host.call("remove_voxel_light_emitter", (cell_value as Vector3i) + Vector3i.UP)
 	burning_cells.clear()
 	if had:
 		_notify_hazard_fire_changed()
@@ -206,6 +211,8 @@ func extinguish_all() -> void:
 
 func erase_burning_cell(cell: Vector3i) -> void:
 	if burning_cells.erase(cell):
+		if host != null and host.has_method("remove_voxel_light_emitter"):
+			host.call("remove_voxel_light_emitter", cell + Vector3i.UP)
 		_notify_hazard_fire_changed()
 		_refresh_visual()
 
@@ -220,6 +227,8 @@ func extinguish_at_world(world_position: Vector3, radius: float) -> int:
 		if _cell_world(cell).distance_squared_to(world_position) > radius_sq:
 			continue
 		burning_cells.erase(cell)
+		if host != null and host.has_method("remove_voxel_light_emitter"):
+			host.call("remove_voxel_light_emitter", cell + Vector3i.UP)
 		removed += 1
 	if removed > 0:
 		_notify_hazard_fire_changed()

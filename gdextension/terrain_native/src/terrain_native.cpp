@@ -206,8 +206,10 @@ void TerrainNative::_bind_methods() {
 					"use_ao",
 					"build_occluders",
 					"build_separate_collision",
-					"seam_epsilon"),
-			&TerrainNative::mesh_lod0_cubes);
+					"seam_epsilon",
+					"snap_light"),
+			&TerrainNative::mesh_lod0_cubes,
+			DEFVAL(PackedByteArray()));
 }
 
 PackedInt32Array TerrainNative::generate_chunk_heights(
@@ -1203,7 +1205,8 @@ Dictionary TerrainNative::mesh_lod0_cubes(
 		bool use_ao,
 		bool build_occluders,
 		bool build_separate_collision,
-		float seam_epsilon) const {
+		float seam_epsilon,
+		const PackedByteArray &snap_light) const {
 	Dictionary out;
 	if (dims.x <= 0 || dims.y <= 0 || dims.z <= 0) {
 		return out;
@@ -1219,6 +1222,8 @@ Dictionary TerrainNative::mesh_lod0_cubes(
 	const uint8_t *snap_op_ptr = snap_opaque.ptr();
 	const uint8_t *snap_col_ptr = snap_colors.ptr();
 	const int32_t snap_col_size = snap_colors.size();
+	const bool use_vlight = snap_light.size() >= snap_total;
+	const uint8_t *snap_light_ptr = use_vlight ? snap_light.ptr() : nullptr;
 
 	const uint8_t *cube_ptr = item_is_cube.ptr();
 	const int32_t cube_count = item_is_cube.size();
@@ -1287,6 +1292,56 @@ Dictionary TerrainNative::mesh_lod0_cubes(
 		return 3 - static_cast<int32_t>(solid_u) - static_cast<int32_t>(solid_v) - static_cast<int32_t>(solid_d);
 	};
 
+	auto snap_light_at = [&](int32_t sx, int32_t sy, int32_t sz) -> uint8_t {
+		if (!use_vlight) {
+			return 0xF0;
+		}
+		if (sx < 0 || sy < 0 || sz < 0 || sx >= snap_dims.x || sy >= snap_dims.y || sz >= snap_dims.z) {
+			return (sy >= snap_dims.y) ? static_cast<uint8_t>(0xF0) : static_cast<uint8_t>(0);
+		}
+		return snap_light_ptr[sx + sz * snap_dims.x + sy * snap_slice];
+	};
+
+	auto corner_light_packed = [&](int32_t ox, int32_t oy, int32_t oz, int32_t u_axis, int32_t v_axis, int32_t du, int32_t dv) -> uint16_t {
+		const uint8_t b0 = snap_light_at(ox, oy, oz);
+		int32_t sky_sum = (b0 >> 4) & 0x0F;
+		int32_t blk_sum = b0 & 0x0F;
+		int32_t count = 1;
+
+		int32_t su[3] = { ox, oy, oz };
+		int32_t sv[3] = { ox, oy, oz };
+		su[u_axis] += du;
+		sv[v_axis] += dv;
+		const bool u_open = !is_ao_solid_snap(su[0], su[1], su[2]);
+		const bool v_open = !is_ao_solid_snap(sv[0], sv[1], sv[2]);
+		if (u_open) {
+			const uint8_t bu = snap_light_at(su[0], su[1], su[2]);
+			sky_sum += (bu >> 4) & 0x0F;
+			blk_sum += bu & 0x0F;
+			++count;
+		}
+		if (v_open) {
+			const uint8_t bv = snap_light_at(sv[0], sv[1], sv[2]);
+			sky_sum += (bv >> 4) & 0x0F;
+			blk_sum += bv & 0x0F;
+			++count;
+		}
+		if (u_open || v_open) {
+			int32_t sd[3] = { ox, oy, oz };
+			sd[u_axis] += du;
+			sd[v_axis] += dv;
+			if (!is_ao_solid_snap(sd[0], sd[1], sd[2])) {
+				const uint8_t bd = snap_light_at(sd[0], sd[1], sd[2]);
+				sky_sum += (bd >> 4) & 0x0F;
+				blk_sum += bd & 0x0F;
+				++count;
+			}
+		}
+		const int32_t sky_b = std::clamp(static_cast<int32_t>(std::lround((static_cast<float>(sky_sum) / static_cast<float>(count)) * (255.0f / 15.0f))), 0, 255);
+		const int32_t blk_b = std::clamp(static_cast<int32_t>(std::lround((static_cast<float>(blk_sum) / static_cast<float>(count)) * (255.0f / 15.0f))), 0, 255);
+		return static_cast<uint16_t>((sky_b << 8) | blk_b);
+	};
+
 	auto face_uv = [&](const Vector3 &pos, int32_t axis, int32_t sign_i) -> Vector2 {
 		const float sf = static_cast<float>(sign_i);
 		if (axis == 0) {
@@ -1327,6 +1382,7 @@ Dictionary TerrainNative::mesh_lod0_cubes(
 	std::vector<Vector2> arr_uvs;
 	std::vector<Vector2> arr_uv2s;
 	std::vector<Color> arr_cols;
+	std::vector<uint8_t> arr_custom0;
 	std::vector<int32_t> arr_inds;
 
 	const bool want_shell = build_occluders || build_separate_collision;
@@ -1342,6 +1398,7 @@ Dictionary TerrainNative::mesh_lod0_cubes(
 	const float size_arr[3] = { cell_size.x, cell_size.y, cell_size.z };
 
 	std::vector<int32_t> vis_mask;
+	std::vector<uint64_t> light_mask;
 	std::vector<int8_t> occ_mask;
 
 	for (int32_t dir = 0; dir < 6; ++dir) {
@@ -1356,6 +1413,9 @@ Dictionary TerrainNative::mesh_lod0_cubes(
 		const int32_t nb_off = neighbor_offsets[dir];
 
 		vis_mask.resize(mask_len);
+		if (use_vlight) {
+			light_mask.resize(mask_len);
+		}
 		if (want_shell) {
 			occ_mask.resize(mask_len);
 		}
@@ -1394,15 +1454,22 @@ Dictionary TerrainNative::mesh_lod0_cubes(
 
 					const int32_t color_code = (sidx < snap_col_size) ? static_cast<int32_t>(snap_col_ptr[sidx]) : 0;
 					int32_t ao_sig = 0;
+					const int32_t ox = off_arr[0] + local[0] + kFaceNormals[dir][0];
+					const int32_t oy = off_arr[1] + local[1] + kFaceNormals[dir][1];
+					const int32_t oz = off_arr[2] + local[2] + kFaceNormals[dir][2];
 					if (use_ao) {
-						const int32_t ox = off_arr[0] + local[0] + kFaceNormals[dir][0];
-						const int32_t oy = off_arr[1] + local[1] + kFaceNormals[dir][1];
-						const int32_t oz = off_arr[2] + local[2] + kFaceNormals[dir][2];
 						const int32_t ao00 = corner_ao_level(ox, oy, oz, u_axis, v_axis, -1, -1);
 						const int32_t ao10 = corner_ao_level(ox, oy, oz, u_axis, v_axis, 1, -1);
 						const int32_t ao11 = corner_ao_level(ox, oy, oz, u_axis, v_axis, 1, 1);
 						const int32_t ao01 = corner_ao_level(ox, oy, oz, u_axis, v_axis, -1, 1);
 						ao_sig = ao00 | (ao10 << 2) | (ao11 << 4) | (ao01 << 6);
+					}
+					if (use_vlight) {
+						const uint64_t l00 = corner_light_packed(ox, oy, oz, u_axis, v_axis, -1, -1);
+						const uint64_t l10 = corner_light_packed(ox, oy, oz, u_axis, v_axis, 1, -1);
+						const uint64_t l11 = corner_light_packed(ox, oy, oz, u_axis, v_axis, 1, 1);
+						const uint64_t l01 = corner_light_packed(ox, oy, oz, u_axis, v_axis, -1, 1);
+						light_mask[v_row + u] = l00 | (l10 << 16) | (l11 << 32) | (l01 << 48);
 					}
 					vis_mask[v_row + u] = (ao_sig << 23) | (color_code << 16) | (item & 0xFFFF);
 					if (want_shell) {
@@ -1431,13 +1498,22 @@ Dictionary TerrainNative::mesh_lod0_cubes(
 					const int32_t ao10 = (ao_sig >> 2) & 3;
 					const int32_t ao11 = (ao_sig >> 4) & 3;
 					const int32_t ao01 = (ao_sig >> 6) & 3;
-					const bool can_merge_u = (!use_ao) || (ao00 == ao10 && ao01 == ao11);
-					const bool can_merge_v = (!use_ao) || (ao00 == ao01 && ao10 == ao11);
+					const uint64_t lsig = use_vlight ? light_mask[u + v * u_dim] : 0;
+					const uint16_t l00 = static_cast<uint16_t>(lsig & 0xFFFF);
+					const uint16_t l10 = static_cast<uint16_t>((lsig >> 16) & 0xFFFF);
+					const uint16_t l11 = static_cast<uint16_t>((lsig >> 32) & 0xFFFF);
+					const uint16_t l01 = static_cast<uint16_t>((lsig >> 48) & 0xFFFF);
+					const bool l_merge_u = (!use_vlight) || (l00 == l10 && l01 == l11);
+					const bool l_merge_v = (!use_vlight) || (l00 == l01 && l10 == l11);
+					const bool can_merge_u = l_merge_u && ((!use_ao) || (ao00 == ao10 && ao01 == ao11));
+					const bool can_merge_v = l_merge_v && ((!use_ao) || (ao00 == ao01 && ao10 == ao11));
 
 					int32_t width = 1;
 					int32_t height = 1;
 					if (can_merge_u) {
-						while (u + width < u_dim && vis_mask[u + width + v * u_dim] == packed) {
+						while (u + width < u_dim
+								&& vis_mask[u + width + v * u_dim] == packed
+								&& (!use_vlight || light_mask[u + width + v * u_dim] == lsig)) {
 							++width;
 						}
 					}
@@ -1446,7 +1522,8 @@ Dictionary TerrainNative::mesh_lod0_cubes(
 						while (can_grow && v + height < v_dim) {
 							const int32_t row = (v + height) * u_dim;
 							for (int32_t k = 0; k < width; ++k) {
-								if (vis_mask[u + k + row] != packed) {
+								if (vis_mask[u + k + row] != packed
+										|| (use_vlight && light_mask[u + k + row] != lsig)) {
 									can_grow = false;
 									break;
 								}
@@ -1535,6 +1612,16 @@ Dictionary TerrainNative::mesh_lod0_cubes(
 					arr_cols.push_back(Color(b10 * eff.r, b10 * eff.g, b10 * eff.b, 1.0f));
 					arr_cols.push_back(Color(b11 * eff.r, b11 * eff.g, b11 * eff.b, 1.0f));
 					arr_cols.push_back(Color(b01 * eff.r, b01 * eff.g, b01 * eff.b, 1.0f));
+
+					if (use_vlight) {
+						const uint16_t lcs[4] = { l00, l10, l11, l01 };
+						for (int32_t ci = 0; ci < 4; ++ci) {
+							arr_custom0.push_back(static_cast<uint8_t>((lcs[ci] >> 8) & 0xFF));
+							arr_custom0.push_back(static_cast<uint8_t>(lcs[ci] & 0xFF));
+							arr_custom0.push_back(0);
+							arr_custom0.push_back(255);
+						}
+					}
 
 					if (sign_i > 0) {
 						arr_inds.push_back(first_idx);
@@ -1685,11 +1772,18 @@ Dictionary TerrainNative::mesh_lod0_cubes(
 		std::memcpy(out_fallback.ptrw(), fallback_coords.data(), fallback_coords.size() * sizeof(int32_t));
 	}
 
+	PackedByteArray out_custom0;
+	if (!arr_custom0.empty()) {
+		out_custom0.resize(static_cast<int64_t>(arr_custom0.size()));
+		std::memcpy(out_custom0.ptrw(), arr_custom0.data(), arr_custom0.size());
+	}
+
 	out["array_vertices"] = out_verts;
 	out["array_normals"] = out_norms;
 	out["array_uvs"] = out_uvs;
 	out["array_uv2s"] = out_uv2s;
 	out["array_colors"] = out_cols;
+	out["array_custom0"] = out_custom0;
 	out["array_indices"] = out_inds;
 	out["shell_vertices"] = out_shell_verts;
 	out["shell_indices"] = out_shell_inds;

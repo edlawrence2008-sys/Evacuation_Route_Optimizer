@@ -139,7 +139,8 @@ public:
 			bool use_ao,
 			bool build_occluders,
 			bool build_separate_collision,
-			float seam_epsilon) const;
+			float seam_epsilon,
+			const PackedByteArray &snap_light = PackedByteArray()) const;
 };
 
 } // namespace godot

@@ -23,7 +23,7 @@ enum TimeMode { CYCLE, DAWN, DAY, DUSK, NIGHT, CUSTOM }
 @export var ambient_light_color: Color
 ## Percentage of light used from the sky. If your sky is red and you set this value to 1.0
 ## there'll be a red ambient light in the world.
-@export_range(0, 1, 0.01) var sky_contribution: float = 0.05
+@export_range(0, 1, 0.01) var sky_contribution: float = 0.01
 
 @export_group("Shadow Styling")
 @export var enable_purple_shadows: bool = true
@@ -153,6 +153,7 @@ var _fog_enabled: bool = false
 ## Depth-fog end in metres, driven by Graphics > Draw Distance minus Fog Offset.
 var _fog_distance: float = 0.0
 var _last_lod_horizon: Color = Color(0.58, 0.74, 0.94, 1.0)
+var _last_lod_zenith: Color = Color(0.28, 0.42, 0.65, 1.0)
 var _last_lod_sun_col: Color = Color(0.95, 0.80, 0.62, 1.0)
 var _lod_atmo_frame_skip: int = 0
 
@@ -496,6 +497,7 @@ func _update_sky_colors(day_progress: float, night_progress: float) -> void:
 	# seamlessly into the sky with no visible band.
 	environment.fog_light_color = horizon
 	_last_lod_horizon = horizon
+	_last_lod_zenith = zenith
 	_last_lod_sun_col = _phase_light_color.lerp(sunset_horizon_color, clampf(_sunset_blend * 0.75, 0.0, 1.0))
 	_lod_atmo_frame_skip = (_lod_atmo_frame_skip + 1) % 6
 	if _lod_atmo_frame_skip == 0:
@@ -703,7 +705,14 @@ func _apply_fog_state() -> void:
 	_sync_lod_atmosphere()
 
 
+const FOLIAGE_SWAY := preload("res://scripts/foliage_sway.gd")
+
 func _sync_lod_atmosphere() -> void:
+	FOLIAGE_SWAY.update_sky_ambient(
+		_last_lod_zenith,
+		_last_lod_horizon,
+		_last_lod_horizon.darkened(0.55)
+	)
 	if not is_inside_tree() or world_environment == null or world_environment.environment == null:
 		return
 	var tree := get_tree()
@@ -725,7 +734,8 @@ func _sync_lod_atmosphere() -> void:
 		_last_lod_sun_col,
 		f_start,
 		f_end,
-		f_strength
+		f_strength,
+		_last_lod_zenith
 	)
 
 

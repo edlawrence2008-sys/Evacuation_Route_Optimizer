@@ -18,6 +18,8 @@ const VoxelSectionStoreScript := preload("res://scripts/world/VoxelSectionStore.
 const VoxelMeshBuilderScript := preload("res://scripts/world/voxel_mesh_builder.gd")
 const ColorPaletteDBScript := preload("res://scripts/color_palette_db.gd")
 const CHUNK_ARRAY_SHADER := preload("res://shaders/voxel_chunk_array.gdshader")
+const ITEM_LIT_SHADER := preload("res://shaders/voxel_item_lit.gdshader")
+const ITEM_LIT_BLEND_SHADER := preload("res://shaders/voxel_item_lit_blend.gdshader")
 const ARRAY_TEX_SIZE: int = 16
 
 const CUBE_TOLERANCE: float = 0.02
@@ -108,6 +110,13 @@ var debug_colors: bool = false
 ## is on, greedy face merging is disabled so every visible face gets correct
 ## per-corner occlusion. Toggle from the console with /ao.
 var baked_ao_enabled: bool = true
+## Dual-channel (sky + block) voxel lighting baked into ARRAY_CUSTOM0 (RG8).
+var voxel_lighting_enabled: bool = false
+var light_engine: RefCounted = null
+var _voxel_sky_energy: float = 1.0
+var _voxel_sky_top: Color = Color(0.28, 0.42, 0.65, 1.0)
+var _voxel_sky_horizon: Color = Color(0.55, 0.66, 0.80, 1.0)
+var _voxel_ground_color: Color = Color(0.18, 0.20, 0.24, 1.0)
 
 var _grid: NavGridMap
 var _root: Node3D
@@ -129,6 +138,8 @@ var _cbm_part_cache: Dictionary = {}
 var _box_bounds_cache: Dictionary = {}
 ## AO-enabled duplicates of item-mesh materials, keyed by source material id.
 var _item_ao_material_cache: Dictionary = {}
+## Voxel-lit ShaderMaterial conversions of item/CTM/CBM materials, keyed by source material id.
+var _item_lit_material_cache: Dictionary = {}
 var _running: bool = false
 var _view_center: Vector2i = Vector2i.ZERO
 var _secondary_centers: Array[Vector2i] = []
@@ -203,6 +214,7 @@ class MeshSurface:
 	var uvs: PackedVector2Array = PackedVector2Array()
 	var uv2s: PackedVector2Array = PackedVector2Array()
 	var colors: PackedColorArray = PackedColorArray()
+	var custom0: PackedByteArray = PackedByteArray()
 	var indices: PackedInt32Array = PackedInt32Array()
 
 
@@ -220,6 +232,10 @@ class ChunkBuildJob:
 	var generation: int = 0
 	var suppress_ao: bool = false
 	var baked_ao: bool = false
+	var voxel_lighting: bool = false
+	var use_vlight_materials: bool = false
+	var voxel_sky_energy: float = 1.0
+	var light_chunks: Dictionary = {}
 	var debug_colors: bool = false
 	var build_collision: bool = true
 	var build_occluders: bool = true
@@ -259,6 +275,7 @@ class ChunkBuildJob:
 	var cbm_parts: Dictionary = {}
 	var orientation_bases: Dictionary = {}
 	var ao_materials: Dictionary = {}
+	var lit_materials: Dictionary = {}
 	var debug_material: StandardMaterial3D = null
 	var surfaces: Dictionary = {}
 	var has_separate_collision: bool = false
@@ -823,6 +840,7 @@ func _build_item_info() -> void:
 	_cbm_part_cache.clear()
 	_box_bounds_cache.clear()
 	_item_ao_material_cache.clear()
+	_item_lit_material_cache.clear()
 
 	var library: MeshLibrary = _grid.mesh_library
 	var expected_size: Vector3 = _grid.cell_size * _grid.cell_scale
@@ -840,6 +858,7 @@ func _build_item_info() -> void:
 			"cbm": false,
 			"material": null,
 			"ao_material": null,
+			"lit_material": null,
 			"array_layer": -1,
 			"array_albedo": Color.WHITE,
 			"array_roughness": 1.0,
@@ -901,14 +920,17 @@ func _build_item_info() -> void:
 
 			var material: Material = mesh.surface_get_material(0)
 			var ao_mat: Material = material
+			var lit_mat: Material = material
 
 			if material is BaseMaterial3D:
 				ao_mat = _item_ao_material(material as BaseMaterial3D)
+				lit_mat = _item_lit_material(material as BaseMaterial3D)
 				if baked_ao_enabled and info["cube"]:
 					material = ao_mat
 
 			info["material"] = material
 			info["ao_material"] = ao_mat
+			info["lit_material"] = lit_mat
 
 		# Connected-texture items each face separately so they can pick the
 		# atlas tile for their neighbour mask. Full blocks stay in the cube
@@ -925,6 +947,11 @@ func _build_item_info() -> void:
 			info["opaque"] = false
 			info["material"] = ctm_mat
 			info["ao_material"] = ctm_mat
+			info["lit_material"] = (
+				_item_lit_material(ctm_mat as BaseMaterial3D)
+				if ctm_mat is BaseMaterial3D
+				else ctm_mat
+			)
 
 		if _grid.is_cbm_item(id):
 			info["cbm"] = true
@@ -1049,6 +1076,8 @@ func _build_item_info() -> void:
 				next_array_mat = ShaderMaterial.new()
 				next_array_mat.shader = CHUNK_ARRAY_SHADER
 				next_array_mat.set_shader_parameter(&"albedo_array", tex_arr)
+				next_array_mat.set_shader_parameter(&"u_voxel_light_enabled", 1.0 if voxel_lighting_enabled else 0.0)
+				next_array_mat.set_shader_parameter(&"u_sky_light_energy", _voxel_sky_energy)
 
 	_item_opaque_cube_flags = next_opaque_cube_flags
 	_item_cube_flags = next_cube_flags
@@ -1058,6 +1087,7 @@ func _build_item_info() -> void:
 	_item_array_roughness = next_array_roughness
 	_chunk_array_texture = next_array_tex
 	_chunk_array_material = next_array_mat
+	set_voxel_lighting_uniforms(voxel_lighting_enabled, _voxel_sky_energy)
 
 
 func _fits_subcube(
@@ -1377,6 +1407,33 @@ func _prepare_chunk_job(chunk: Vector2i, generation: int) -> ChunkBuildJob:
 	job.item_array_albedos = _item_array_albedos
 	job.item_array_roughness = _item_array_roughness
 	job.array_material = _chunk_array_material if use_texture_array_batching else null
+	var use_vlight: bool = voxel_lighting_enabled and light_engine != null and not job.debug_colors
+	job.use_vlight_materials = use_vlight
+	job.voxel_sky_energy = _voxel_sky_energy
+	var needs_per_vertex_vlight: bool = false
+	if use_vlight and not section_ys.is_empty():
+		var min_sy: int = section_ys[0]
+		var max_sy: int = section_ys[0]
+		for sy_i: int in section_ys:
+			min_sy = mini(min_sy, sy_i)
+			max_sy = maxi(max_sy, sy_i)
+		var border_dirty: Array[Vector2i] = light_engine.call("ensure_chunk_computed", chunk, min_sy * 16, max_sy * 16 + 15)
+		for d2: Vector2i in [Vector2i(-1, 0), Vector2i(1, 0), Vector2i(0, -1), Vector2i(0, 1)]:
+			var nck: Vector2i = chunk + d2
+			if not bool(light_engine.call("has_chunk", nck)):
+				var nb_ys: PackedInt32Array = _grid.get_chunk_section_ys(nck)
+				if not nb_ys.is_empty():
+					var nb_dirty: Array[Vector2i] = light_engine.call("ensure_chunk_computed", nck, nb_ys[0] * 16, nb_ys[nb_ys.size() - 1] * 16 + 15)
+					for bck: Vector2i in nb_dirty:
+						if bck != chunk and _chunk_nodes.has(bck):
+							_mark_dirty(bck)
+		for bck: Vector2i in border_dirty:
+			if bck != chunk and _chunk_nodes.has(bck):
+				_mark_dirty(bck)
+		needs_per_vertex_vlight = not bool(light_engine.call("is_neighborhood_uniform_sky", chunk))
+		if needs_per_vertex_vlight:
+			job.light_chunks = light_engine.call("export_chunk_snapshot", chunk)
+	job.voxel_lighting = needs_per_vertex_vlight
 	job.native_mesher = _lod_native_mesher if use_native_lod0_mesher else null
 	job.palette_colors = PackedColorArray(ColorPaletteDBScript.colors())
 	job.needs_unpack = true
@@ -1467,7 +1524,11 @@ func _cache_job_item(
 		if not job.ctm_bases.has(item):
 			job.ctm_bases[item] = _grid.get_ctm_base(item)
 		if is_interior and not job.ctm_materials.has(item):
-			job.ctm_materials[item] = _grid.get_ctm_material(item)
+			var raw_ctm: Material = _grid.get_ctm_material(item)
+			if job.use_vlight_materials and raw_ctm is BaseMaterial3D:
+				job.ctm_materials[item] = _item_lit_material(raw_ctm as BaseMaterial3D)
+			else:
+				job.ctm_materials[item] = raw_ctm
 
 	if bool(info.get("cbm", false)):
 		if not job.cbm_specs.has(item):
@@ -1491,13 +1552,17 @@ func _cache_job_item(
 			if (
 				(job.baked_ao and not job.debug_colors and not job.suppress_ao)
 				or job.has_colored_cells
+				or job.use_vlight_materials
 			):
 				for pname: Variant in cbm_dict:
 					var p_arr: Array = cbm_dict[pname]
 					for part: Dictionary in p_arr:
 						var mat: Material = part.get("material")
-						if mat is BaseMaterial3D and not job.ao_materials.has(mat):
-							job.ao_materials[mat] = _item_ao_material(mat as BaseMaterial3D)
+						if mat is BaseMaterial3D:
+							if job.use_vlight_materials and not job.lit_materials.has(mat):
+								job.lit_materials[mat] = _item_lit_material(mat as BaseMaterial3D)
+							if not job.ao_materials.has(mat):
+								job.ao_materials[mat] = _item_ao_material(mat as BaseMaterial3D)
 
 	var key: int = (item << 5) | (orientation & 31)
 	if bool(info.get("box", false)) and not job.box_bounds.has(key):
@@ -1515,13 +1580,17 @@ func _cache_job_item(
 			(
 				(job.baked_ao and not job.debug_colors and not job.suppress_ao)
 				or job.has_colored_cells
+				or job.use_vlight_materials
 			)
 			and not bool(info.get("ctm", false))
 		):
 			for part: Dictionary in parts:
 				var mat: Material = part.get("material")
-				if mat is BaseMaterial3D and not job.ao_materials.has(mat):
-					job.ao_materials[mat] = _item_ao_material(mat as BaseMaterial3D)
+				if mat is BaseMaterial3D:
+					if job.use_vlight_materials and not job.lit_materials.has(mat):
+						job.lit_materials[mat] = _item_lit_material(mat as BaseMaterial3D)
+					if not job.ao_materials.has(mat):
+						job.ao_materials[mat] = _item_ao_material(mat as BaseMaterial3D)
 
 
 static func _job_snap_index(job: ChunkBuildJob, cell: Vector3i) -> int:
@@ -1802,6 +1871,9 @@ static func _execute_job(job: ChunkBuildJob) -> void:
 		and has_snap_opaque
 		and job.native_mesher.has_method(&"mesh_lod0_cubes")
 	):
+		var snap_light := PackedByteArray()
+		if job.voxel_lighting:
+			snap_light = _build_job_snap_light(job)
 		var native_res: Dictionary = job.native_mesher.mesh_lod0_cubes(
 			job.snap_items,
 			job.snap_opaque,
@@ -1820,7 +1892,8 @@ static func _execute_job(job: ChunkBuildJob) -> void:
 			use_ao,
 			job.build_occluders,
 			separate_collision,
-			QUAD_SEAM_EPSILON
+			QUAD_SEAM_EPSILON,
+			snap_light
 		)
 		if not native_res.is_empty():
 			var arr_verts: PackedVector3Array = native_res.get("array_vertices", PackedVector3Array())
@@ -1831,6 +1904,7 @@ static func _execute_job(job: ChunkBuildJob) -> void:
 				arr_surf.uvs = native_res.get("array_uvs", PackedVector2Array())
 				arr_surf.uv2s = native_res.get("array_uv2s", PackedVector2Array())
 				arr_surf.colors = native_res.get("array_colors", PackedColorArray())
+				arr_surf.custom0 = native_res.get("array_custom0", PackedByteArray())
 				arr_surf.indices = native_res.get("array_indices", PackedInt32Array())
 			native_shell_verts = native_res.get("shell_vertices", PackedVector3Array())
 			native_shell_inds = native_res.get("shell_indices", PackedInt32Array())
@@ -2243,8 +2317,27 @@ static func _greedy_emit_cubes_visual(
 			var ao10: int = (ao_sig >> 2) & 3
 			var ao11: int = (ao_sig >> 4) & 3
 			var ao01: int = (ao_sig >> 6) & 3
-			var can_merge_u: bool = (not use_ao) or (ao00 == ao10 and ao01 == ao11)
-			var can_merge_v: bool = (not use_ao) or (ao00 == ao01 and ao10 == ao11)
+			var cell_low_check: Vector3i = job.origin
+			cell_low_check[axis] += slice
+			cell_low_check[u_axis] += u
+			cell_low_check[v_axis] += v
+			var base_lb: int = 0
+			var l_uniform: bool = true
+			var cached_light_bytes: Array[Vector2i] = []
+			if job.voxel_lighting:
+				var out_check: Vector3i = cell_low_check
+				out_check[axis] += _sign
+				base_lb = _job_light_byte(job, out_check)
+				# Only allow greedy merging when all 4 corners have uniform light
+				# (e.g. open sunlit ground/walls where sky=15, block=0).
+				var c00: Vector2i = _corner_light_job(job, out_check, u_axis, v_axis, -1, -1)
+				var c10: Vector2i = _corner_light_job(job, out_check, u_axis, v_axis, 1, -1)
+				var c11: Vector2i = _corner_light_job(job, out_check, u_axis, v_axis, 1, 1)
+				var c01: Vector2i = _corner_light_job(job, out_check, u_axis, v_axis, -1, 1)
+				cached_light_bytes = [c00, c10, c11, c01]
+				l_uniform = (c00 == c10 and c00 == c11 and c00 == c01)
+			var can_merge_u: bool = l_uniform and ((not use_ao) or (ao00 == ao10 and ao01 == ao11))
+			var can_merge_v: bool = l_uniform and ((not use_ao) or (ao00 == ao01 and ao10 == ao11))
 
 			var width: int = 1
 			var height: int = 1
@@ -2253,6 +2346,12 @@ static func _greedy_emit_cubes_visual(
 					u + width < u_dimension
 					and mask[u + width + v * u_dimension] == packed
 				):
+					if job.voxel_lighting:
+						var next_out: Vector3i = cell_low_check
+						next_out[axis] += _sign
+						next_out[u_axis] += width
+						if _job_light_byte(job, next_out) != base_lb:
+							break
 					width += 1
 			if can_merge_v:
 				var can_grow: bool = true
@@ -2261,6 +2360,14 @@ static func _greedy_emit_cubes_visual(
 						if mask[u + k + (v + height) * u_dimension] != packed:
 							can_grow = false
 							break
+						if job.voxel_lighting:
+							var row_out: Vector3i = cell_low_check
+							row_out[axis] += _sign
+							row_out[u_axis] += k
+							row_out[v_axis] += height
+							if _job_light_byte(job, row_out) != base_lb:
+								can_grow = false
+								break
 					if can_grow:
 						height += 1
 
@@ -2292,9 +2399,13 @@ static func _greedy_emit_cubes_visual(
 				job.array_material
 				if use_array
 				else (
-					info["ao_material"]
-					if (use_ao or job.has_colored_cells) and info.get("ao_material") != null
-					else info["material"]
+					info["lit_material"]
+					if job.use_vlight_materials and info.get("lit_material") != null
+					else (
+						info["ao_material"]
+						if (use_ao or job.has_colored_cells) and info.get("ao_material") != null
+						else info["material"]
+					)
 				)
 			)
 			var surface: MeshSurface = _job_surface(job, surfaces, mat)
@@ -2328,10 +2439,11 @@ static func _greedy_emit_cubes_visual(
 				if use_array
 				else Vector2(-1.0, 0.0)
 			)
+			var light_bytes: Array[Vector2i] = cached_light_bytes if (job.voxel_lighting and not job.debug_colors) else []
 			_emit_quad_into(
 				surface, axis, _sign, u_axis, v_axis, base, span_u, span_v,
 				job.cell_size, color, include_colors or use_array, job.debug_colors, ao_colors,
-				seam_pad, uv2_val
+				seam_pad, uv2_val, light_bytes
 			)
 			job.debug_quads += 1
 			u += width
@@ -2430,8 +2542,25 @@ static func _greedy_emit_box_visual(
 			var ao10: int = (ao_sig >> 2) & 3
 			var ao11: int = (ao_sig >> 4) & 3
 			var ao01: int = (ao_sig >> 6) & 3
-			var can_merge_u: bool = full_u and ((not use_ao) or (ao00 == ao10 and ao01 == ao11))
-			var can_merge_v: bool = full_v and ((not use_ao) or (ao00 == ao01 and ao10 == ao11))
+			var cell_low_check: Vector3i = job.origin
+			cell_low_check[axis] += slice
+			cell_low_check[u_axis] += u
+			cell_low_check[v_axis] += v
+			var base_lb: int = 0
+			var l_uniform: bool = true
+			var cached_light_bytes: Array[Vector2i] = []
+			if job.voxel_lighting and not job.debug_colors:
+				var out_check: Vector3i = cell_low_check
+				out_check[axis] += _sign
+				base_lb = _job_light_byte(job, out_check)
+				var c00: Vector2i = _corner_light_job(job, out_check, u_axis, v_axis, -1, -1)
+				var c10: Vector2i = _corner_light_job(job, out_check, u_axis, v_axis, 1, -1)
+				var c11: Vector2i = _corner_light_job(job, out_check, u_axis, v_axis, 1, 1)
+				var c01: Vector2i = _corner_light_job(job, out_check, u_axis, v_axis, -1, 1)
+				cached_light_bytes = [c00, c10, c11, c01]
+				l_uniform = (c00 == c10 and c00 == c11 and c00 == c01)
+			var can_merge_u: bool = full_u and l_uniform and ((not use_ao) or (ao00 == ao10 and ao01 == ao11))
+			var can_merge_v: bool = full_v and l_uniform and ((not use_ao) or (ao00 == ao01 and ao10 == ao11))
 
 			var width: int = 1
 			if can_merge_u:
@@ -2439,6 +2568,12 @@ static func _greedy_emit_box_visual(
 					u + width < u_dimension
 					and mask[u + width + v * u_dimension] == packed
 				):
+					if job.voxel_lighting and not job.debug_colors:
+						var next_out: Vector3i = cell_low_check
+						next_out[axis] += _sign
+						next_out[u_axis] += width
+						if _job_light_byte(job, next_out) != base_lb:
+							break
 					width += 1
 
 			var height: int = 1
@@ -2449,6 +2584,14 @@ static func _greedy_emit_box_visual(
 						if mask[u + k + (v + height) * u_dimension] != packed:
 							can_grow = false
 							break
+						if job.voxel_lighting and not job.debug_colors:
+							var row_out: Vector3i = cell_low_check
+							row_out[axis] += _sign
+							row_out[u_axis] += k
+							row_out[v_axis] += height
+							if _job_light_byte(job, row_out) != base_lb:
+								can_grow = false
+								break
 					if can_grow:
 						height += 1
 
@@ -2480,9 +2623,13 @@ static func _greedy_emit_box_visual(
 				job.array_material
 				if use_array
 				else (
-					info["ao_material"]
-					if (use_ao or job.has_colored_cells) and info.get("ao_material") != null
-					else info["material"]
+					info["lit_material"]
+					if job.use_vlight_materials and info.get("lit_material") != null
+					else (
+						info["ao_material"]
+						if (use_ao or job.has_colored_cells) and info.get("ao_material") != null
+						else info["material"]
+					)
 				)
 			)
 			var surface: MeshSurface = _job_surface(job, surfaces, mat)
@@ -2519,10 +2666,11 @@ static func _greedy_emit_box_visual(
 				if use_array
 				else Vector2(-1.0, 0.0)
 			)
+			var light_bytes: Array[Vector2i] = cached_light_bytes if (job.voxel_lighting and not job.debug_colors) else []
 			_emit_quad_into(
 				surface, axis, _sign, u_axis, v_axis, base, span_u, span_v,
 				job.cell_size, color, include_colors or use_array, job.debug_colors, ao_colors,
-				seam_pad, uv2_val
+				seam_pad, uv2_val, light_bytes
 			)
 			job.debug_quads += 1
 			u += width
@@ -2660,7 +2808,8 @@ static func _emit_quad_into(
 	is_debug: bool,
 	ao_colors: Array[Color],
 	seam_pad: float = 0.0,
-	uv2_val: Vector2 = Vector2(-1.0, 0.0)
+	uv2_val: Vector2 = Vector2(-1.0, 0.0),
+	light_bytes: Array[Vector2i] = []
 ) -> void:
 	var p00: Vector3 = base
 	if seam_pad > 0.0:
@@ -2681,6 +2830,7 @@ static func _emit_quad_into(
 	var first_index: int = surface.vertices.size()
 	var corners: Array[Vector3] = [p00, p10, p11, p01]
 	var emit_uv2: bool = uv2_val.x >= 0.0
+	var emit_vlight: bool = light_bytes.size() == 4
 
 	for index in 4:
 		surface.vertices.append(corners[index])
@@ -2690,6 +2840,12 @@ static func _emit_quad_into(
 			surface.uv2s.append(uv2_val)
 		if include_colors:
 			surface.colors.append(color if is_debug else ao_colors[index])
+		if emit_vlight:
+			var lb: Vector2i = light_bytes[index]
+			surface.custom0.append(lb.x)
+			surface.custom0.append(lb.y)
+			surface.custom0.append(0)
+			surface.custom0.append(255)
 
 	if _sign > 0:
 		surface.indices.append_array(PackedInt32Array([
@@ -2728,6 +2884,119 @@ func _emit_quad(
 		float(width) * size[u_axis], float(height) * size[v_axis],
 		size, color, include_colors, debug_colors, ao_colors
 	)
+
+
+static func _job_light_byte(job: ChunkBuildJob, cell: Vector3i) -> int:
+	var ck := Vector2i(
+		floori(float(cell.x) / 16.0),
+		floori(float(cell.z) / 16.0)
+	)
+	var entry: Variant = job.light_chunks.get(ck, null)
+	var lx: int = posmod(cell.x, 16)
+	var lz: int = posmod(cell.z, 16)
+	if entry == null:
+		# Clamp into the center chunk's border instead of defaulting to 0xF0 so
+		# missing neighbor chunks never inject daylight strips inside dark rooms.
+		entry = job.light_chunks.get(job.chunk, null)
+		if entry == null:
+			return 0xF0
+		var base_x: int = job.chunk.x * 16
+		var base_z: int = job.chunk.y * 16
+		lx = clampi(cell.x - base_x, 0, 15)
+		lz = clampi(cell.z - base_z, 0, 15)
+	var d: Dictionary = entry as Dictionary
+	var min_y: int = int(d["min_y"])
+	var max_y: int = int(d["max_y"])
+	if cell.y > max_y:
+		return 0xF0
+	if cell.y < min_y:
+		return 0
+	var data: PackedByteArray = d["data"]
+	var idx: int = ((cell.y - min_y) * 16 + lz) * 16 + lx
+	return int(data[idx]) if idx >= 0 and idx < data.size() else 0xF0
+
+
+static func _build_job_snap_light(job: ChunkBuildJob) -> PackedByteArray:
+	var total: int = job.snap_dims.x * job.snap_dims.y * job.snap_dims.z
+	var out := PackedByteArray()
+	out.resize(total)
+	var ox: int = job.snap_origin.x
+	var oy: int = job.snap_origin.y
+	var oz: int = job.snap_origin.z
+	var sx: int = job.snap_dims.x
+	var sy: int = job.snap_dims.y
+	var sz: int = job.snap_dims.z
+	var slice_sz: int = sx * sz
+	for ly in sy:
+		var wy: int = oy + ly
+		var y_base: int = ly * slice_sz
+		for lz in sz:
+			var wz: int = oz + lz
+			var row_base: int = y_base + lz * sx
+			for lx in sx:
+				out[row_base + lx] = _job_light_byte(job, Vector3i(ox + lx, wy, wz))
+	return out
+
+
+static func _append_vlight_custom0(
+	surface: MeshSurface,
+	job: ChunkBuildJob,
+	cell: Vector3i,
+	sample_cell: Vector3i
+) -> void:
+	var b: int = _job_light_byte(job, sample_cell)
+	var bc: int = _job_light_byte(job, cell)
+	var sky_n: int = maxi((b >> 4) & 0x0F, (bc >> 4) & 0x0F)
+	var blk_n: int = maxi(b & 0x0F, bc & 0x0F)
+	surface.custom0.append(sky_n * 17)
+	surface.custom0.append(blk_n * 17)
+	surface.custom0.append(0)
+	surface.custom0.append(255)
+
+
+static func _corner_light_job(
+	job: ChunkBuildJob,
+	outside: Vector3i,
+	u_axis: int,
+	v_axis: int,
+	du: int,
+	dv: int
+) -> Vector2i:
+	var b0: int = _job_light_byte(job, outside)
+	var sky_sum: int = (b0 >> 4) & 0x0F
+	var blk_sum: int = b0 & 0x0F
+	var count: int = 1
+
+	var side_u: Vector3i = outside
+	side_u[u_axis] += du
+	var side_v: Vector3i = outside
+	side_v[v_axis] += dv
+	var u_open: bool = not _is_ao_solid_job(job, side_u)
+	var v_open: bool = not _is_ao_solid_job(job, side_v)
+
+	if u_open:
+		var bu: int = _job_light_byte(job, side_u)
+		sky_sum += (bu >> 4) & 0x0F
+		blk_sum += bu & 0x0F
+		count += 1
+	if v_open:
+		var bv: int = _job_light_byte(job, side_v)
+		sky_sum += (bv >> 4) & 0x0F
+		blk_sum += bv & 0x0F
+		count += 1
+	if u_open or v_open:
+		var diag: Vector3i = outside
+		diag[u_axis] += du
+		diag[v_axis] += dv
+		if not _is_ao_solid_job(job, diag):
+			var bd: int = _job_light_byte(job, diag)
+			sky_sum += (bd >> 4) & 0x0F
+			blk_sum += bd & 0x0F
+			count += 1
+
+	var sky_byte: int = clampi(int(roundf((float(sky_sum) / float(count)) * (255.0 / 15.0))), 0, 255)
+	var blk_byte: int = clampi(int(roundf((float(blk_sum) / float(count)) * (255.0 / 15.0))), 0, 255)
+	return Vector2i(sky_byte, blk_byte)
 
 
 static func _corner_ao_level_job(
@@ -3026,13 +3295,16 @@ static func _emit_item_mesh_job(
 	var use_ao: bool = (
 		job.baked_ao and not job.debug_colors and not job.suppress_ao
 	)
+	var use_vlight: bool = job.voxel_lighting and not job.debug_colors
 	var include_colors: bool = job.debug_colors or use_ao or job.has_colored_cells
 	var color_code: int = _job_snap_color_code(job, cell)
 	var tint: Color = _job_color_tint(job, color_code)
 
 	for part: Dictionary in parts:
 		var material: Material = part["material"]
-		if (use_ao or job.has_colored_cells) and job.ao_materials.has(material):
+		if job.use_vlight_materials and job.lit_materials.has(material):
+			material = job.lit_materials[material]
+		elif (use_ao or job.has_colored_cells) and job.ao_materials.has(material):
 			material = job.ao_materials[material]
 		var part_tint: Color = Color.WHITE if bool(part.get("no_tint", false)) else tint
 		var surface: MeshSurface = _job_surface(job, surfaces, material)
@@ -3068,15 +3340,24 @@ static func _emit_item_mesh_job(
 			if job.debug_colors:
 				surface.colors.append(Color.WHITE)
 			elif include_colors:
+				var c: Color = part_tint
 				if use_ao:
 					var ao: Color = _item_vertex_ao_job(
 						job, cell, local_vertex, local_normal
 					)
 					surface.colors.append(
-						Color(ao.r * part_tint.r, ao.g * part_tint.g, ao.b * part_tint.b, 1.0)
+						Color(ao.r * c.r, ao.g * c.g, ao.b * c.b, 1.0)
 					)
 				else:
-					surface.colors.append(part_tint)
+					surface.colors.append(c)
+
+			if use_vlight:
+				var sample_c: Vector3i = cell + Vector3i(
+					roundi(local_normal.x),
+					roundi(local_normal.y),
+					roundi(local_normal.z)
+				)
+				_append_vlight_custom0(surface, job, cell, sample_c)
 
 		if indices.is_empty():
 			for vertex_index: int in vertices.size():
@@ -3170,6 +3451,7 @@ static func _emit_cbm_part_list(
 	var use_ao: bool = (
 		job.baked_ao and not job.debug_colors and not job.suppress_ao
 	)
+	var use_vlight: bool = job.voxel_lighting and not job.debug_colors
 	var include_colors: bool = job.debug_colors or use_ao or job.has_colored_cells
 	var color_code: int = _job_snap_color_code(job, cell)
 	var tint: Color = _job_color_tint(job, color_code)
@@ -3177,7 +3459,9 @@ static func _emit_cbm_part_list(
 
 	for part: Dictionary in parts:
 		var material: Material = part["material"]
-		if (use_ao or job.has_colored_cells) and job.ao_materials.has(material):
+		if job.use_vlight_materials and job.lit_materials.has(material):
+			material = job.lit_materials[material]
+		elif (use_ao or job.has_colored_cells) and job.ao_materials.has(material):
 			material = job.ao_materials[material]
 		var part_tint: Color = Color.WHITE if bool(part.get("no_tint", false)) else tint
 		var surface: MeshSurface = _job_surface(job, surfaces, material)
@@ -3208,11 +3492,20 @@ static func _emit_cbm_part_list(
 			if job.debug_colors:
 				surface.colors.append(Color.WHITE)
 			elif include_colors:
+				var c: Color = part_tint
 				if use_ao:
 					var ao: Color = _item_vertex_ao_job(job, cell, local_vertex, n)
-					surface.colors.append(Color(ao.r * part_tint.r, ao.g * part_tint.g, ao.b * part_tint.b, 1.0))
+					surface.colors.append(Color(ao.r * c.r, ao.g * c.g, ao.b * c.b, 1.0))
 				else:
-					surface.colors.append(part_tint)
+					surface.colors.append(c)
+
+			if use_vlight:
+				var sample_c: Vector3i = cell + Vector3i(
+					roundi(n.x),
+					roundi(n.y),
+					roundi(n.z)
+				)
+				_append_vlight_custom0(surface, job, cell, sample_c)
 
 		if indices.is_empty():
 			for vi: int in vertices.size():
@@ -3370,6 +3663,53 @@ func _item_ao_material(material: BaseMaterial3D) -> BaseMaterial3D:
 	duplicated_material.vertex_color_use_as_albedo = true
 	_item_ao_material_cache[key] = duplicated_material
 	return duplicated_material
+
+
+func _item_lit_material(material: BaseMaterial3D) -> Material:
+	if material == null:
+		return null
+	if (
+		material.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED
+		or material.emission_enabled
+	):
+		return material
+	var key: int = material.get_instance_id()
+	var cached: Variant = _item_lit_material_cache.get(key)
+	if cached is ShaderMaterial:
+		return cached as ShaderMaterial
+	var smat := ShaderMaterial.new()
+	var is_blended: bool = (
+		material.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA
+		or material.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
+	)
+	smat.shader = ITEM_LIT_BLEND_SHADER if is_blended else ITEM_LIT_SHADER
+	if material.albedo_texture != null:
+		smat.set_shader_parameter("albedo_texture", material.albedo_texture)
+		smat.set_shader_parameter("u_has_texture", 1.0)
+	else:
+		smat.set_shader_parameter("u_has_texture", 0.0)
+	smat.set_shader_parameter("u_albedo_color", material.albedo_color)
+	smat.set_shader_parameter("u_roughness", material.roughness)
+	smat.set_shader_parameter("u_metallic", material.metallic)
+	if not is_blended:
+		var scissor: float = (
+			material.alpha_scissor_threshold
+			if material.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+			else 0.0
+		)
+		smat.set_shader_parameter("u_alpha_scissor", scissor)
+	smat.set_shader_parameter("u_voxel_light_enabled", 1.0 if voxel_lighting_enabled else 0.0)
+	smat.set_shader_parameter("u_sky_light_energy", _voxel_sky_energy)
+	smat.set_shader_parameter("u_sky_top_color", _voxel_sky_top)
+	smat.set_shader_parameter("u_sky_horizon_color", _voxel_sky_horizon)
+	smat.set_shader_parameter("u_ground_color", _voxel_ground_color)
+	smat.render_priority = material.render_priority
+	if material.has_meta("no_tint_face_mask"):
+		smat.set_meta("no_tint_face_mask", material.get_meta("no_tint_face_mask"))
+	if material.has_meta("no_cell_tint"):
+		smat.set_meta("no_cell_tint", material.get_meta("no_cell_tint"))
+	_item_lit_material_cache[key] = smat
+	return smat
 
 
 ## Per-vertex AO for slabs, stairs, panels and other non-full items. The
@@ -3585,6 +3925,9 @@ static func _emit_ctm_quad_job(
 				fbit = 32
 			if (nt_mask & fbit) != 0:
 				tint = Color.WHITE
+	var use_vlight_ctm: bool = job.voxel_lighting and not job.debug_colors
+	var out_ctm: Vector3i = cell
+	out_ctm[axis] += face_sign
 
 	for corner: Vector3 in corners:
 		var local: Vector3 = corner - cell_min
@@ -3607,6 +3950,9 @@ static func _emit_ctm_quad_job(
 			)
 		else:
 			surface.colors.append(tint)
+
+		if use_vlight_ctm:
+			_append_vlight_custom0(surface, job, cell, out_ctm)
 
 	if face_sign > 0:
 		surface.indices.append_array(PackedInt32Array([
@@ -3658,6 +4004,7 @@ static func _emit_ctm_item_mesh_job(
 	)
 	var color_code: int = _job_snap_color_code(job, cell)
 	var tint: Color = _job_color_tint(job, color_code)
+	var use_vlight: bool = job.voxel_lighting and not job.debug_colors
 
 	# The mask only depends on the face axis/sign, so one tile is reused for
 	# every triangle of that face direction (both stair steps, all four sides).
@@ -3764,13 +4111,20 @@ static func _emit_ctm_item_mesh_job(
 
 				if job.debug_colors:
 					surface.colors.append(Color.WHITE)
-				elif use_ao:
-					var ao: Color = _item_vertex_ao_job(job, cell, corner, normal)
-					surface.colors.append(
-						Color(ao.r * part_tint.r, ao.g * part_tint.g, ao.b * part_tint.b, 1.0)
-					)
 				else:
-					surface.colors.append(part_tint)
+					var c: Color = part_tint
+					if use_ao:
+						var ao: Color = _item_vertex_ao_job(job, cell, corner, normal)
+						surface.colors.append(
+							Color(ao.r * c.r, ao.g * c.g, ao.b * c.b, 1.0)
+						)
+					else:
+						surface.colors.append(c)
+
+				if use_vlight:
+					var sc: Vector3i = cell
+					sc[axis] += face_sign
+					_append_vlight_custom0(surface, job, cell, sc)
 
 			surface.indices.append_array(PackedInt32Array([
 				first_index,
@@ -3844,6 +4198,8 @@ static func _is_blended_transparent_material(material: Material) -> bool:
 			t == BaseMaterial3D.TRANSPARENCY_ALPHA
 			or t == BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
 		)
+	if material is ShaderMaterial:
+		return (material as ShaderMaterial).shader == ITEM_LIT_BLEND_SHADER
 	return false
 
 
@@ -3938,6 +4294,33 @@ func _commit_chunk(
 		_remove_collision(chunk)
 
 
+func _apply_voxel_sky_colors_to_materials() -> void:
+	if _chunk_array_material != null:
+		_chunk_array_material.set_shader_parameter("u_sky_top_color", _voxel_sky_top)
+		_chunk_array_material.set_shader_parameter("u_sky_horizon_color", _voxel_sky_horizon)
+		_chunk_array_material.set_shader_parameter("u_ground_color", _voxel_ground_color)
+	for smat_v: Variant in _item_lit_material_cache.values():
+		if smat_v is ShaderMaterial:
+			var smat := smat_v as ShaderMaterial
+			smat.set_shader_parameter("u_sky_top_color", _voxel_sky_top)
+			smat.set_shader_parameter("u_sky_horizon_color", _voxel_sky_horizon)
+			smat.set_shader_parameter("u_ground_color", _voxel_ground_color)
+
+
+func set_voxel_lighting_uniforms(enabled: bool, sky_energy: float) -> void:
+	_voxel_sky_energy = clampf(sky_energy, 0.05, 1.0)
+	var en_f: float = 1.0 if enabled else 0.0
+	if _chunk_array_material != null:
+		_chunk_array_material.set_shader_parameter("u_voxel_light_enabled", en_f)
+		_chunk_array_material.set_shader_parameter("u_sky_light_energy", _voxel_sky_energy)
+	for smat_v: Variant in _item_lit_material_cache.values():
+		if smat_v is ShaderMaterial:
+			var smat := smat_v as ShaderMaterial
+			smat.set_shader_parameter("u_voxel_light_enabled", en_f)
+			smat.set_shader_parameter("u_sky_light_energy", _voxel_sky_energy)
+	_apply_voxel_sky_colors_to_materials()
+
+
 func _add_surface_to_array_mesh(mesh: ArrayMesh, surface: MeshSurface) -> void:
 	var arrays: Array = []
 	arrays.resize(Mesh.ARRAY_MAX)
@@ -3955,7 +4338,11 @@ func _add_surface_to_array_mesh(mesh: ArrayMesh, surface: MeshSurface) -> void:
 		arrays[Mesh.ARRAY_TANGENT] = _build_tangents_for_normals(surface.normals)
 	if not surface.colors.is_empty():
 		arrays[Mesh.ARRAY_COLOR] = surface.colors
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var flags: int = 0
+	if surface.custom0.size() == surface.vertices.size() * 4 and not surface.custom0.is_empty():
+		arrays[Mesh.ARRAY_CUSTOM0] = surface.custom0
+		flags |= Mesh.ARRAY_CUSTOM_RGBA8_UNORM << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, flags)
 	mesh.surface_set_material(mesh.get_surface_count() - 1, surface.material)
 
 
@@ -4981,7 +5368,8 @@ func sync_lod_atmosphere(
 	sun_col: Color,
 	fog_start_m: float,
 	fog_end_m: float,
-	fog_strength_val: float
+	fog_strength_val: float,
+	sky_top_col: Color = Color(-1.0, -1.0, -1.0, 1.0)
 ) -> void:
 	_lod_atmo_sun_dir = sun_dir.normalized() if sun_dir.length_squared() > 0.0001 else Vector3(0.45, 0.78, 0.42)
 	_lod_atmo_sky_col = sky_col
@@ -4989,6 +5377,10 @@ func sync_lod_atmosphere(
 	_lod_atmo_fog_start = fog_start_m
 	_lod_atmo_fog_end = maxf(fog_start_m + 1.0, fog_end_m)
 	_lod_atmo_fog_strength = clampf(fog_strength_val, 0.0, 1.0)
+	_voxel_sky_horizon = sky_col
+	_voxel_sky_top = sky_top_col if sky_top_col.r >= 0.0 else sky_col.darkened(0.25)
+	_voxel_ground_color = sky_col.darkened(0.55)
+	_apply_voxel_sky_colors_to_materials()
 	_update_lod_fade_uniforms()
 	if _horizon_ring != null:
 		var drop_radius_m: float = maxf(
@@ -5678,7 +6070,8 @@ static func _material_needs_tangents(mat: Material) -> bool:
 		var base := mat as BaseMaterial3D
 		return base.normal_enabled or base.heightmap_enabled or base.anisotropy_enabled
 	if mat is ShaderMaterial:
-		return (mat as ShaderMaterial).shader != CHUNK_ARRAY_SHADER
+		var sh: Shader = (mat as ShaderMaterial).shader
+		return sh != CHUNK_ARRAY_SHADER and sh != ITEM_LIT_SHADER and sh != ITEM_LIT_BLEND_SHADER
 	return false
 
 

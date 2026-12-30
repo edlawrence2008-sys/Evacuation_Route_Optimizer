@@ -807,6 +807,13 @@ func _ensure_settings_ui() -> void:
 	_move_settings_button("Occlusion", graphics_right, 0.18)
 	_move_settings_button("Fps", graphics_right, -0.09)
 	_move_settings_button("Reset", graphics_right, -0.36)
+	_ensure_water_button(
+		graphics_left,
+		"VoxelLighting",
+		"voxel_lighting",
+		"Voxel Lighting",
+		-0.63
+	)
 
 	_move_settings_button("AgentLimit", gameplay_left, 0.45)
 	_ensure_water_button(
@@ -2375,6 +2382,8 @@ func _dynamic_caption(action: String) -> String:
 			return "Foliage: " + PerformanceSettings.foliage_scale_name()
 		"ao":
 			return "AO: " + PerformanceSettings.occlusion_name()
+		"voxel_lighting":
+			return "Voxel Lighting: " + PerformanceSettings.voxel_lighting_name()
 		"clouds":
 			return "Clouds: " + PerformanceSettings.clouds_name()
 		"sky_time":
@@ -2832,6 +2841,9 @@ func _click_at(screen_position: Vector2) -> void:
 			_refresh_labels()
 		"ao":
 			PerformanceSettings.toggle_occlusion()
+			_refresh_labels()
+		"voxel_lighting":
+			PerformanceSettings.toggle_voxel_lighting()
 			_refresh_labels()
 		"clouds":
 			PerformanceSettings.toggle_clouds()

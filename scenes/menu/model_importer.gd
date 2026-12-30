@@ -91,6 +91,9 @@ func _build_ui() -> void:
 	title.text = "3D MODEL IMPORTER (.GLB / .GLTF -> VOXELS)"
 	title.add_theme_font_size_override("font_size", 18)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.custom_minimum_size = Vector2(120, 0)
+	title.clip_text = true
+	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	top_bar.add_child(title)
 
 	var browse_btn := Button.new()
@@ -111,7 +114,10 @@ func _build_ui() -> void:
 
 	# Left column: Saved Blueprints
 	var left_panel := PanelContainer.new()
-	left_panel.custom_minimum_size = Vector2(230, 0)
+	left_panel.custom_minimum_size = Vector2(160, 0)
+	left_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_panel.size_flags_stretch_ratio = 0.22
+	left_panel.clip_contents = true
 	body.add_child(left_panel)
 
 	var left_vbox := VBoxContainer.new()
@@ -147,6 +153,7 @@ func _build_ui() -> void:
 	var center_vbox := VBoxContainer.new()
 	center_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	center_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	center_vbox.size_flags_stretch_ratio = 0.48
 	center_vbox.add_theme_constant_override("separation", 6)
 	body.add_child(center_vbox)
 
@@ -190,15 +197,22 @@ func _build_ui() -> void:
 
 	_stats_label = Label.new()
 	_stats_label.text = "Drag to orbit, scroll to zoom. Browse a .glb/.gltf file or select a saved blueprint."
+	_stats_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_stats_label.custom_minimum_size = Vector2(120, 0)
 	center_vbox.add_child(_stats_label)
 
 	# Right column: Voxelizer & Placement Options
 	var right_panel := PanelContainer.new()
-	right_panel.custom_minimum_size = Vector2(310, 0)
+	right_panel.custom_minimum_size = Vector2(230, 0)
+	right_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_panel.size_flags_stretch_ratio = 0.30
+	right_panel.clip_contents = true
 	body.add_child(right_panel)
 
 	var right_scroll := ScrollContainer.new()
+	right_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	right_panel.add_child(right_scroll)
 
 	var right_vbox := VBoxContainer.new()
@@ -232,24 +246,30 @@ func _build_ui() -> void:
 
 	_shell_cb = CheckBox.new()
 	_shell_cb.text = "Outer Shell Only (Hollow Interior)"
+	_shell_cb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_shell_cb.button_pressed = true
 	right_vbox.add_child(_shell_cb)
 
 	_slopes_cb = CheckBox.new()
 	_slopes_cb.text = "Normal-Based Slopes & Slabs"
+	_slopes_cb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_slopes_cb.button_pressed = true
 	right_vbox.add_child(_slopes_cb)
 
 	_panels_cb = CheckBox.new()
 	_panels_cb.text = "Thin Panels on Flat Caps"
+	_panels_cb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_panels_cb.button_pressed = false
 	right_vbox.add_child(_panels_cb)
 
 	var cm_lbl := Label.new()
 	cm_lbl.text = "CIE76 Color Matching Mode"
+	cm_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	right_vbox.add_child(cm_lbl)
 
 	_color_mode_opt = OptionButton.new()
+	_color_mode_opt.clip_text = true
+	_color_mode_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_color_mode_opt.add_item("CIE76 Palette (_colorbase tint)", 0)
 	_color_mode_opt.set_item_metadata(0, VOXELIZER.COLOR_MODE_PALETTE)
 	_color_mode_opt.add_item("CIE76 Block Library (textures)", 1)
@@ -261,9 +281,12 @@ func _build_ui() -> void:
 
 	var mat_lbl := Label.new()
 	mat_lbl.text = "Base _colorbase Material"
+	mat_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	right_vbox.add_child(mat_lbl)
 
 	_base_mat_opt = OptionButton.new()
+	_base_mat_opt.clip_text = true
+	_base_mat_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var mats := VOXELIZER.list_colorbase_materials(_mesh_library)
 	var default_idx := 0
 	for i in mats.size():
@@ -317,7 +340,12 @@ func _update_material_option_enabled() -> void:
 
 
 func _on_browse_pressed() -> void:
-	_file_dialog.popup_centered_ratio(0.75)
+	var vp_sz := get_viewport_rect().size
+	var target := Vector2i(
+		maxi(320, int(vp_sz.x * 0.82)),
+		maxi(240, int(vp_sz.y * 0.82))
+	)
+	_file_dialog.popup_centered(target)
 
 
 func _on_file_selected(path: String) -> void:

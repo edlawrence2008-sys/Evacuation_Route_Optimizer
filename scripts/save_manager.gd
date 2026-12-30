@@ -1413,6 +1413,7 @@ func _wait_for_spawn_collision(player: Node3D) -> void:
 		var deadline: int = Time.get_ticks_msec() + 10000
 		var spawn_ready := false
 		var spawn_empty := false
+		var spawn_queued := false
 
 		while Time.get_ticks_msec() < deadline:
 			if not is_instance_valid(player):
@@ -1425,14 +1426,11 @@ func _wait_for_spawn_collision(player: Node3D) -> void:
 			var collision_ready := true
 			if uses_mesher and grid.has_method("has_chunk_collision"):
 				collision_ready = bool(grid.call("has_chunk_collision", chunk))
-				if not collision_ready:
+				if loaded and not collision_ready and not spawn_queued:
 					var mesher = grid.get_mesher()
-					if (
-						mesher != null
-						and mesher.has_method("queue_chunk")
-						and not grid.is_chunk_dirty(chunk)
-					):
+					if mesher != null and mesher.has_method("queue_chunk"):
 						mesher.queue_chunk(chunk, true)
+						spawn_queued = true
 
 			if loaded and collision_ready:
 				spawn_ready = true

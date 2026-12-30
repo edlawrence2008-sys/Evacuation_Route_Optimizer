@@ -53,6 +53,7 @@ var render_scale: float = 0.8
 var shadows: bool = true
 var shadow_distance: float = 60.0
 var ambient_occlusion: bool = false
+var voxel_lighting: bool = true
 var mesh_radius: int = 8
 var load_radius: int = 20
 var nav_radius: int = 4
@@ -277,6 +278,14 @@ func apply_all() -> void:
 		grid = null
 	if grid != null:
 		grid.baked_ao_enabled = ambient_occlusion
+		if "voxel_lighting_enabled" in grid:
+			grid.voxel_lighting_enabled = voxel_lighting
+		if grid.has_method("set_voxel_sky_energy"):
+			var sky_e: float = 1.0
+			if sky_time_of_day >= 0.0:
+				var sun_sin: float = sin(sky_time_of_day * TAU)
+				sky_e = clampf(0.10 + maxf(0.0, sun_sin) * 0.90, 0.10, 1.0)
+			grid.call("set_voxel_sky_energy", sky_e)
 
 		if "stability_enabled" in grid:
 			grid.stability_enabled = stability_enabled
@@ -605,6 +614,11 @@ func cycle_fog_anchor() -> void:
 
 func toggle_occlusion() -> void:
 	ambient_occlusion = not ambient_occlusion
+	_commit()
+
+
+func toggle_voxel_lighting() -> void:
+	voxel_lighting = not voxel_lighting
 	_commit()
 
 
@@ -961,6 +975,10 @@ func fog_anchor_name() -> String:
 
 func occlusion_name() -> String:
 	return "On" if ambient_occlusion else "Off"
+
+
+func voxel_lighting_name() -> String:
+	return "On" if voxel_lighting else "Off"
 
 
 func clouds_name() -> String:
@@ -1420,6 +1438,7 @@ func save_settings() -> void:
 	config.set_value("graphics", "shadows", shadows)
 	config.set_value("graphics", "shadow_distance", shadow_distance)
 	config.set_value("graphics", "ambient_occlusion", ambient_occlusion)
+	config.set_value("graphics", "voxel_lighting", voxel_lighting)
 	config.set_value("graphics", "foliage_scale", foliage_scale)
 	config.set_value("graphics", "mesh_radius", mesh_radius)
 	config.set_value("graphics", "load_radius", load_radius)
@@ -1496,6 +1515,7 @@ func load_settings() -> void:
 	shadows = bool(config.get_value("graphics", "shadows", true))
 	shadow_distance = float(config.get_value("graphics", "shadow_distance", 60.0))
 	ambient_occlusion = bool(config.get_value("graphics", "ambient_occlusion", false))
+	voxel_lighting = bool(config.get_value("graphics", "voxel_lighting", true))
 	foliage_scale = float(config.get_value("graphics", "foliage_scale", 1.0))
 	mesh_radius = int(config.get_value("graphics", "mesh_radius", 8))
 	load_radius = int(config.get_value("graphics", "load_radius", 20))

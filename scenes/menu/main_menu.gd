@@ -579,6 +579,9 @@ func _click_at(screen_position: Vector2) -> void:
 		"ao":
 			PerformanceSettings.toggle_occlusion()
 			_refresh_labels()
+		"voxel_lighting":
+			PerformanceSettings.toggle_voxel_lighting()
+			_refresh_labels()
 		"clouds":
 			PerformanceSettings.toggle_clouds()
 			_refresh_labels()
@@ -805,6 +808,8 @@ func _dynamic_caption(action: String) -> String:
 			return "Water FX: " + PerformanceSettings.water_name()
 		"ao":
 			return "AO: " + PerformanceSettings.occlusion_name()
+		"voxel_lighting":
+			return "Voxel Lighting: " + PerformanceSettings.voxel_lighting_name()
 		"clouds":
 			return "Clouds: " + PerformanceSettings.clouds_name()
 		"sky_time":

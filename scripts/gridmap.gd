@@ -22,6 +22,7 @@ const CTM_BUILDER := preload("res://scripts/connected_texture_builder.gd")
 const COLOR_PALETTE := preload("res://scripts/color_palette_db.gd")
 const VoxelSectionStoreScript := preload("res://scripts/world/VoxelSectionStore.gd")
 const STRUCTURAL_STABILITY := preload("res://scripts/world/structural_stability.gd")
+const VOXEL_LIGHT_ENGINE := preload("res://scripts/world/voxel_light_engine.gd")
 const BLOCK_IDS = preload("res://scripts/world/block_ids.gd")
 const FALLING_BLOCKS = preload("res://scripts/world/falling_blocks.gd")
 const SUB_LEVEL_MANAGER = preload("res://scripts/world/sub_level_manager.gd")
@@ -123,6 +124,16 @@ const COLLAPSE_SUBLEVEL: int = 3
 		baked_ao_enabled = value
 		if _mesher != null:
 			_mesher.set_baked_ao(value)
+@export var voxel_lighting_enabled: bool = false:
+	set(value):
+		if voxel_lighting_enabled == value:
+			return
+		voxel_lighting_enabled = value
+		if _mesher != null:
+			_mesher.voxel_lighting_enabled = value
+			_mesher.light_engine = get_light_engine() if value else null
+			_mesher.set_voxel_lighting_uniforms(value, _voxel_sky_energy)
+			_mesher.queue_all()
 
 @export_group("Block Library")
 ## Stair items are generated from the full block set on first load. The
@@ -282,6 +293,9 @@ var _sections = VoxelSectionStoreScript.new()
 ## Structural support evaluation. Computed on demand from the cells; nothing is
 ## serialized, so the save format stays unchanged.
 var _structural = null
+## Dual-channel (sky + block) voxel lighting engine.
+var _light_engine: RefCounted = null
+var _voxel_sky_energy: float = 1.0
 ## Moving editable block structures (Sable-style sub-levels).
 var _sublevel_manager = null
 ## True while the collapse loop is removing cells, so the removal hook does not
@@ -476,6 +490,8 @@ func _sync_structural_settings() -> void:
 		sublevel_fire_enabled = bool(settings.sublevel_fire)
 	if "stability_debug" in settings:
 		stability_debug = bool(settings.stability_debug)
+	if "voxel_lighting" in settings:
+		voxel_lighting_enabled = bool(settings.voxel_lighting)
 
 
 func _ready() -> void:
@@ -511,7 +527,10 @@ func _ready() -> void:
 		_mesher = ChunkMesher.new(self)
 		_mesher.debug_colors = debug_greedy_colors
 		_mesher.baked_ao_enabled = baked_ao_enabled
+		_mesher.voxel_lighting_enabled = voxel_lighting_enabled
+		_mesher.light_engine = get_light_engine() if voxel_lighting_enabled else null
 		_mesher.start()
+		_mesher.set_voxel_lighting_uniforms(voxel_lighting_enabled, _voxel_sky_energy)
 
 	# Large generated worlds can contain thousands of crossed-card foliage
 	# placeables. Their editable nodes stay; only their Sprite3D cards are
@@ -3191,9 +3210,95 @@ func settle_ash_cell(cell: Vector3i) -> void:
 	_ash_settling = false
 
 
+func get_light_engine() -> RefCounted:
+	if _light_engine == null:
+		_light_engine = VOXEL_LIGHT_ENGINE.new(self)
+	return _light_engine
+
+
+func set_voxel_light_emitter(cell: Vector3i, level: int) -> void:
+	if not voxel_lighting_enabled:
+		return
+	var dirty: Array[Vector2i] = get_light_engine().call("set_emitter", cell, level)
+	if _mesher != null:
+		for ck: Vector2i in dirty:
+			_mesher.queue_chunk(ck)
+
+
+func remove_voxel_light_emitter(cell: Vector3i) -> void:
+	if _light_engine == null:
+		return
+	var dirty: Array[Vector2i] = _light_engine.call("remove_emitter", cell)
+	if _mesher != null:
+		for ck: Vector2i in dirty:
+			_mesher.queue_chunk(ck)
+
+
+func set_voxel_sky_energy(energy: float) -> void:
+	_voxel_sky_energy = clampf(energy, 0.08, 1.0)
+	if _mesher != null:
+		_mesher.set_voxel_lighting_uniforms(voxel_lighting_enabled, _voxel_sky_energy)
+
+
+## Recomputes all voxel lighting (skylight, lamps, fire) and marks every loaded
+## chunk dirty so meshes rebuild. When `include_ao` is true, also refreshes
+## baked voxel-corner AO settings/meshes across all loaded chunks.
+func refresh_all_lighting(include_ao: bool = false) -> Dictionary:
+	var settings := get_node_or_null("/root/PerformanceSettings")
+	if settings != null:
+		if "sky_time_of_day" in settings:
+			var tod: float = float(settings.sky_time_of_day)
+			var sky_e: float = 1.0
+			if tod >= 0.0:
+				sky_e = clampf(0.10 + maxf(0.0, sin(tod * TAU)) * 0.90, 0.10, 1.0)
+			_voxel_sky_energy = sky_e
+
+	var chunks: Array[Vector2i] = _sections.get_column_chunks()
+	if voxel_lighting_enabled:
+		var eng := get_light_engine()
+		var chunk_bounds: Dictionary = {}
+		for ck: Vector2i in chunks:
+			var ys: PackedInt32Array = get_chunk_section_ys(ck)
+			if not ys.is_empty():
+				chunk_bounds[ck] = Vector2i(ys[0] * 16, ys[ys.size() - 1] * 16 + 15)
+		# Re-register all active lamps and fire emitters before precomputing.
+		var tree := get_tree()
+		if tree != null:
+			for dev: Node in tree.get_nodes_in_group("device"):
+				for child: Node in dev.get_children():
+					if child.has_method("_apply_power"):
+						child.call("_apply_power")
+			var wfire := tree.get_first_node_in_group("world_fire")
+			if wfire != null and "burning_cells" in wfire:
+				var bcells: Dictionary = wfire.get("burning_cells")
+				for cell_v: Variant in bcells.keys():
+					if cell_v is Vector3i:
+						eng.call("set_emitter", (cell_v as Vector3i) + Vector3i.UP, 13)
+		eng.call("precompute_chunks", chunk_bounds)
+
+	if _mesher != null:
+		_mesher.voxel_lighting_enabled = voxel_lighting_enabled
+		_mesher.light_engine = get_light_engine() if voxel_lighting_enabled else null
+		_mesher.set_voxel_lighting_uniforms(voxel_lighting_enabled, _voxel_sky_energy)
+		if include_ao:
+			_mesher.set_baked_ao(baked_ao_enabled)
+		_mesher.queue_all()
+
+	return {
+		"chunks": chunks.size(),
+		"voxel_lighting": voxel_lighting_enabled,
+		"ao": baked_ao_enabled,
+		"include_ao": include_ao,
+	}
+
+
 func _emit_blocks_placed(cells: Array[Vector3i], item: int) -> void:
 	if cells.is_empty():
 		return
+	if voxel_lighting_enabled and _light_engine != null and _mesher != null:
+		var light_dirty: Array[Vector2i] = _light_engine.call("on_blocks_changed", cells)
+		for ck: Vector2i in light_dirty:
+			_mesher.queue_chunk(ck)
 	blocks_placed.emit(cells, item)
 	if block_placed.has_connections():
 		for cell: Vector3i in cells:
@@ -3203,6 +3308,10 @@ func _emit_blocks_placed(cells: Array[Vector3i], item: int) -> void:
 func _emit_blocks_removed(cells: Array[Vector3i]) -> void:
 	if cells.is_empty():
 		return
+	if voxel_lighting_enabled and _light_engine != null and _mesher != null:
+		var light_dirty: Array[Vector2i] = _light_engine.call("on_blocks_changed", cells)
+		for ck: Vector2i in light_dirty:
+			_mesher.queue_chunk(ck)
 	blocks_removed.emit(cells)
 	if block_removed.has_connections():
 		for cell: Vector3i in cells:
