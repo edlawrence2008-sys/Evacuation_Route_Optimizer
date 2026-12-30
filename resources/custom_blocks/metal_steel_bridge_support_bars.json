@@ -8,13 +8,13 @@
 	"cbm_post_spacing": 0,
 	"ctm_enabled": true,
 	"ctm_group": "metal_steel_bridge_support_bars",
-	"ctm_source_texture": "res://textures/auto_connecting_blocks/metal_steel_bridge_support_bars.png",
+	"ctm_source_texture": "res://textures/connecting_blocks/metal_steel_bridge_support_bars.png",
 	"directional_kind": -1,
-	"display_name": "metal_steel_bridge_support_bars",
+	"display_name": "Metal Steel Bridge Support Bars",
 	"faces": {
 		"+x": {
 			"rot": 0,
-			"texture": "res://textures/auto_connecting_blocks/metal_steel_bridge_support_bars.png",
+			"texture": "res://textures/connecting_blocks/metal_steel_bridge_support_bars.png",
 			"tint": true
 		},
 		"+y": {
@@ -24,12 +24,12 @@
 		},
 		"+z": {
 			"rot": 0,
-			"texture": "res://textures/auto_connecting_blocks/metal_steel_bridge_support_bars.png",
+			"texture": "res://textures/connecting_blocks/metal_steel_bridge_support_bars.png",
 			"tint": true
 		},
 		"-x": {
 			"rot": 0,
-			"texture": "res://textures/auto_connecting_blocks/metal_steel_bridge_support_bars.png",
+			"texture": "res://textures/connecting_blocks/metal_steel_bridge_support_bars.png",
 			"tint": true
 		},
 		"-y": {
@@ -39,7 +39,7 @@
 		},
 		"-z": {
 			"rot": 0,
-			"texture": "res://textures/auto_connecting_blocks/metal_steel_bridge_support_bars.png",
+			"texture": "res://textures/connecting_blocks/metal_steel_bridge_support_bars.png",
 			"tint": true
 		}
 	},

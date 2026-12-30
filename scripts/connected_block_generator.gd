@@ -247,7 +247,7 @@ static func _add_connected_set(
 		blocks_root.add_child(variant_node)
 		variant_node.owner = blocks_root
 		added.append(variant_name)
-		previews[variant_name] = _make_preview(surface)
+		previews[variant_name] = _make_preview(display)
 
 
 static func _tint_texture(texture: Texture2D, color: Color) -> Texture2D:
@@ -265,8 +265,12 @@ static func _scan_textures() -> Array:
 	for file_name: String in DirAccess.get_files_at(TEXTURES_FOLDER):
 		if not file_name.ends_with(".png"):
 			continue
+		var base := file_name.get_basename()
+		var custom_json := "res://resources/custom_blocks/" + base.to_lower() + ".json"
+		if FileAccess.file_exists(custom_json):
+			continue
 		result.append({
-			"base": file_name.get_basename(),
+			"base": base,
 			"path": TEXTURES_FOLDER + file_name,
 		})
 	return result

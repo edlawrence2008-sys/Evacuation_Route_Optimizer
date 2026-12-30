@@ -8,6 +8,7 @@ extends PoweredComponent
 @export var on_energy: float = 2.0
 @export var off_energy: float = 0.0
 @export_range(1, 15, 1) var voxel_light_level: int = 14
+@export var voxel_light_color: Color = Color(1.0, 0.92, 0.78, 1.0)
 
 var _light: Light3D = null
 var _base_shadow_enabled: bool = false
@@ -72,6 +73,7 @@ func _apply_power() -> void:
 			_clear_voxel_emitter()
 		_emitted_cell = cell
 		_emitted_active = true
-		grid.call("set_voxel_light_emitter", cell, voxel_light_level)
+		var emit_color: Color = _light.light_color if _light != null else voxel_light_color
+		grid.call("set_voxel_light_emitter", cell, voxel_light_level, emit_color)
 	else:
 		_clear_voxel_emitter()

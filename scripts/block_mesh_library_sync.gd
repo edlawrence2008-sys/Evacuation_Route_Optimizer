@@ -155,6 +155,7 @@ static func _make_texture_preview(
 	var auto_base := base.trim_prefix("Connect_")
 	var candidates: Array[String] = [
 		"res://textures/autoblocks/" + base + ".png",
+		"res://textures/connecting_blocks/" + auto_base + ".png",
 		"res://textures/auto_connecting_blocks/" + auto_base + ".png",
 	]
 	var texture: Texture2D = null

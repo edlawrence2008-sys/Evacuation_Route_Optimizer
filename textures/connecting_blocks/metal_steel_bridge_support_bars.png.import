@@ -3,15 +3,15 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://6q6djhakx7vf"
-path="res://.godot/imported/metal_steel_bridge_support_bars.png-b9cbfb298baabbc24e72d299fa4f3290.ctex"
+path="res://.godot/imported/metal_steel_bridge_support_bars.png-3fcc40ba4dc00bffdaf5af8e009628d6.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://textures/auto_connecting_blocks/metal_steel_bridge_support_bars.png"
-dest_files=["res://.godot/imported/metal_steel_bridge_support_bars.png-b9cbfb298baabbc24e72d299fa4f3290.ctex"]
+source_file="res://textures/connecting_blocks/metal_steel_bridge_support_bars.png"
+dest_files=["res://.godot/imported/metal_steel_bridge_support_bars.png-3fcc40ba4dc00bffdaf5af8e009628d6.ctex"]
 
 [params]
 

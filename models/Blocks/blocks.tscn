@@ -29180,42 +29180,6 @@ mesh = SubResource("ArrayMesh_bdqhv")
 [node name="Auto_Connect_Stairs_UpsideDown_hazard_cornered" type="MeshInstance3D" parent="." unique_id=1387377095]
 mesh = SubResource("ArrayMesh_x75fq")
 
-[node name="Auto_Connect_metal_steel_bridge_support_bars" type="MeshInstance3D" parent="." unique_id=184783148]
-mesh = SubResource("ArrayMesh_3d877")
-
-[node name="Auto_Connect_Slab_Top_metal_steel_bridge_support_bars" type="MeshInstance3D" parent="." unique_id=1862058762]
-mesh = SubResource("ArrayMesh_fw4ki")
-
-[node name="Auto_Connect_Slab_Bottom_metal_steel_bridge_support_bars" type="MeshInstance3D" parent="." unique_id=1579054715]
-mesh = SubResource("ArrayMesh_8ipbj")
-
-[node name="Auto_Connect_Slab_Side_metal_steel_bridge_support_bars" type="MeshInstance3D" parent="." unique_id=1717143489]
-mesh = SubResource("ArrayMesh_bsxd4")
-
-[node name="Auto_Connect_Panel_Top_metal_steel_bridge_support_bars" type="MeshInstance3D" parent="." unique_id=110494487]
-mesh = SubResource("ArrayMesh_utmuv")
-
-[node name="Auto_Connect_Panel_Bottom_metal_steel_bridge_support_bars" type="MeshInstance3D" parent="." unique_id=2000479773]
-mesh = SubResource("ArrayMesh_ainpf")
-
-[node name="Auto_Connect_Panel_Side_metal_steel_bridge_support_bars" type="MeshInstance3D" parent="." unique_id=921715510]
-mesh = SubResource("ArrayMesh_17tiq")
-
-[node name="Auto_Connect_Overlay_Top_metal_steel_bridge_support_bars" type="MeshInstance3D" parent="." unique_id=1574343706]
-mesh = SubResource("ArrayMesh_hlmls")
-
-[node name="Auto_Connect_Overlay_Bottom_metal_steel_bridge_support_bars" type="MeshInstance3D" parent="." unique_id=1764314000]
-mesh = SubResource("ArrayMesh_dpydf")
-
-[node name="Auto_Connect_Overlay_Side_metal_steel_bridge_support_bars" type="MeshInstance3D" parent="." unique_id=800899072]
-mesh = SubResource("ArrayMesh_h4ndn")
-
-[node name="Auto_Connect_Stairs_metal_steel_bridge_support_bars" type="MeshInstance3D" parent="." unique_id=870748268]
-mesh = SubResource("ArrayMesh_7bg3v")
-
-[node name="Auto_Connect_Stairs_UpsideDown_metal_steel_bridge_support_bars" type="MeshInstance3D" parent="." unique_id=1615126260]
-mesh = SubResource("ArrayMesh_y63qt")
-
 [node name="Auto_Connect_sheetmetal_clean_colorbase" type="MeshInstance3D" parent="." unique_id=1094276854]
 mesh = SubResource("ArrayMesh_u0bdi")
 

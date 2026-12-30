@@ -16,6 +16,30 @@ static var fade_distance: float = 40.0
 static var mid_fade_distance: float = 30.0
 
 static var _material_cache: Dictionary = {}
+static var _sky_top_color: Color = Color(0.28, 0.42, 0.65, 1.0)
+static var _sky_horizon_color: Color = Color(0.55, 0.66, 0.80, 1.0)
+static var _ground_color: Color = Color(0.18, 0.20, 0.24, 1.0)
+static var _sky_light_energy: float = 1.0
+
+
+static func update_sky_ambient(
+	sky_top: Color,
+	sky_horizon: Color,
+	ground: Color,
+	sky_energy: float = 1.0
+) -> void:
+	_sky_top_color = sky_top
+	_sky_horizon_color = sky_horizon
+	_ground_color = ground
+	_sky_light_energy = clampf(sky_energy, 0.05, 1.0)
+	for key: Variant in _material_cache:
+		var mat := _material_cache[key] as ShaderMaterial
+		if mat == null:
+			continue
+		mat.set_shader_parameter("u_sky_top_color", _sky_top_color)
+		mat.set_shader_parameter("u_sky_horizon_color", _sky_horizon_color)
+		mat.set_shader_parameter("u_ground_color", _ground_color)
+		mat.set_shader_parameter("u_sky_light_energy", _sky_light_energy)
 
 
 static func clear_cache() -> void:
@@ -251,5 +275,9 @@ static func _shared_material(sprite: Sprite3D) -> ShaderMaterial:
 	var fade_margin := minf(fade_distance, maxf(8.0, fade_end * 0.2))
 	material.set_shader_parameter("distance_fade_start", maxf(0.0, fade_end - fade_margin))
 	material.set_shader_parameter("distance_fade_end", fade_end)
+	material.set_shader_parameter("u_sky_top_color", _sky_top_color)
+	material.set_shader_parameter("u_sky_horizon_color", _sky_horizon_color)
+	material.set_shader_parameter("u_ground_color", _ground_color)
+	material.set_shader_parameter("u_sky_light_energy", _sky_light_energy)
 	_material_cache[key] = material
 	return material

@@ -70,6 +70,11 @@ position = Vector3(0, -0.45, 0)
 action = &"lod_settings"
 caption = "LOD Settings"
 
+[node name="LightingSettings" parent="LeftColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, -0.62, 0)
+action = &"lighting_settings"
+caption = "Lighting"
+
 [node name="GraphicsBack" parent="." instance=ExtResource("1_btn")]
 position = Vector3(0, -0.62, 0.035)
 action = &"back_settings"

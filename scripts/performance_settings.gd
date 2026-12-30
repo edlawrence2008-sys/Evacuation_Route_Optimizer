@@ -54,6 +54,11 @@ var shadows: bool = true
 var shadow_distance: float = 60.0
 var ambient_occlusion: bool = false
 var voxel_lighting: bool = true
+var smooth_lighting: bool = true
+var sky_falloff: float = 0.55
+var block_falloff: float = 0.85
+var sky_ambient_strength: float = 0.42
+var min_cave_ambient: float = 0.0
 var mesh_radius: int = 8
 var load_radius: int = 20
 var nav_radius: int = 4
@@ -280,6 +285,16 @@ func apply_all() -> void:
 		grid.baked_ao_enabled = ambient_occlusion
 		if "voxel_lighting_enabled" in grid:
 			grid.voxel_lighting_enabled = voxel_lighting
+		if "smooth_lighting_enabled" in grid:
+			grid.smooth_lighting_enabled = smooth_lighting
+		if grid.has_method("set_lighting_tuning"):
+			grid.call(
+				"set_lighting_tuning",
+				sky_falloff,
+				block_falloff,
+				sky_ambient_strength,
+				min_cave_ambient
+			)
 		if grid.has_method("set_voxel_sky_energy"):
 			var sky_e: float = 1.0
 			if sky_time_of_day >= 0.0:
@@ -619,6 +634,11 @@ func toggle_occlusion() -> void:
 
 func toggle_voxel_lighting() -> void:
 	voxel_lighting = not voxel_lighting
+	_commit()
+
+
+func toggle_smooth_lighting() -> void:
+	smooth_lighting = not smooth_lighting
 	_commit()
 
 
@@ -981,6 +1001,10 @@ func voxel_lighting_name() -> String:
 	return "On" if voxel_lighting else "Off"
 
 
+func smooth_lighting_name() -> String:
+	return "On" if smooth_lighting else "Off"
+
+
 func clouds_name() -> String:
 	return "On" if clouds else "Off"
 
@@ -1042,6 +1066,10 @@ const _SLIDER_ACTIONS: Array[String] = [
 	"sky_speed",
 	"sky_storm_power",
 	"sky_fog_offset",
+	"sky_falloff",
+	"block_falloff",
+	"sky_ambient",
+	"min_cave_light",
 	"cloud_speed",
 	"cloud_coverage",
 	"lod1_extra",
@@ -1142,6 +1170,14 @@ func get_slider_ratio(action: String) -> float:
 			return float(clampi(storm_strength_index, 0, STORM_STRENGTHS.size() - 1)) / float(STORM_STRENGTHS.size() - 1)
 		"sky_fog_offset":
 			return _ratio_from_float_steps(FOG_OFFSETS, fog_distance_offset)
+		"sky_falloff":
+			return clampf((sky_falloff - 0.30) / 2.20, 0.0, 1.0)
+		"block_falloff":
+			return clampf((block_falloff - 0.30) / 2.20, 0.0, 1.0)
+		"sky_ambient":
+			return clampf(sky_ambient_strength / 1.0, 0.0, 1.0)
+		"min_cave_light":
+			return clampf(min_cave_ambient / 0.10, 0.0, 1.0)
 		"cloud_speed":
 			return float(clampi(cloud_speed_index, 0, CLOUD_SPEEDS.size() - 1)) / float(CLOUD_SPEEDS.size() - 1)
 		"cloud_coverage":
@@ -1225,6 +1261,26 @@ func set_slider_ratio(action: String, ratio: float) -> void:
 			var v := _float_from_ratio(FOG_OFFSETS, r)
 			if not is_equal_approx(v, fog_distance_offset):
 				fog_distance_offset = v
+				_commit()
+		"sky_falloff":
+			var v_sf: float = snappedf(lerpf(0.30, 2.50, r), 0.05)
+			if not is_equal_approx(v_sf, sky_falloff):
+				sky_falloff = v_sf
+				_commit()
+		"block_falloff":
+			var v_bf: float = snappedf(lerpf(0.30, 2.50, r), 0.05)
+			if not is_equal_approx(v_bf, block_falloff):
+				block_falloff = v_bf
+				_commit()
+		"sky_ambient":
+			var v_sa: float = snappedf(lerpf(0.0, 1.0, r), 0.02)
+			if not is_equal_approx(v_sa, sky_ambient_strength):
+				sky_ambient_strength = v_sa
+				_commit()
+		"min_cave_light":
+			var v_mc: float = snappedf(lerpf(0.0, 0.10, r), 0.005)
+			if not is_equal_approx(v_mc, min_cave_ambient):
+				min_cave_ambient = v_mc
 				_commit()
 		"cloud_speed":
 			var idx := _index_from_ratio(CLOUD_SPEEDS.size(), r)
@@ -1439,6 +1495,11 @@ func save_settings() -> void:
 	config.set_value("graphics", "shadow_distance", shadow_distance)
 	config.set_value("graphics", "ambient_occlusion", ambient_occlusion)
 	config.set_value("graphics", "voxel_lighting", voxel_lighting)
+	config.set_value("graphics", "smooth_lighting", smooth_lighting)
+	config.set_value("graphics", "sky_falloff", sky_falloff)
+	config.set_value("graphics", "block_falloff", block_falloff)
+	config.set_value("graphics", "sky_ambient_strength", sky_ambient_strength)
+	config.set_value("graphics", "min_cave_ambient", min_cave_ambient)
 	config.set_value("graphics", "foliage_scale", foliage_scale)
 	config.set_value("graphics", "mesh_radius", mesh_radius)
 	config.set_value("graphics", "load_radius", load_radius)
@@ -1516,6 +1577,11 @@ func load_settings() -> void:
 	shadow_distance = float(config.get_value("graphics", "shadow_distance", 60.0))
 	ambient_occlusion = bool(config.get_value("graphics", "ambient_occlusion", false))
 	voxel_lighting = bool(config.get_value("graphics", "voxel_lighting", true))
+	smooth_lighting = bool(config.get_value("graphics", "smooth_lighting", true))
+	sky_falloff = clampf(float(config.get_value("graphics", "sky_falloff", 0.55)), 0.30, 2.50)
+	block_falloff = clampf(float(config.get_value("graphics", "block_falloff", 0.85)), 0.30, 2.50)
+	sky_ambient_strength = clampf(float(config.get_value("graphics", "sky_ambient_strength", 0.42)), 0.0, 1.0)
+	min_cave_ambient = clampf(float(config.get_value("graphics", "min_cave_ambient", 0.0)), 0.0, 0.10)
 	foliage_scale = float(config.get_value("graphics", "foliage_scale", 1.0))
 	mesh_radius = int(config.get_value("graphics", "mesh_radius", 8))
 	load_radius = int(config.get_value("graphics", "load_radius", 20))

@@ -192,7 +192,7 @@ func ignite_cell(cell: Vector3i) -> bool:
 		burn_fuel if flammability >= SUSTAINED_FLAMMABILITY else SURFACE_FUEL
 	)
 	if host != null and host.has_method("set_voxel_light_emitter"):
-		host.call("set_voxel_light_emitter", cell + Vector3i.UP, 13)
+		host.call("set_voxel_light_emitter", cell + Vector3i.UP, 13, Color(1.0, 0.56, 0.18, 1.0))
 	_notify_hazard_fire_changed()
 	_refresh_visual()
 	return true

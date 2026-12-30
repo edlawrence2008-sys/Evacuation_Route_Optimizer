@@ -30,6 +30,7 @@ const UI_SOUND_ACCEPT := preload("res://sounds/ui/accept.wav")
 @onready var _graphics_panel: Node3D = $Panel/GraphicsPanel
 @onready var _sky_clouds_panel: Node3D = $Panel/SkyCloudsPanel
 @onready var _lod_panel: Node3D = $Panel/LodPanel
+@onready var _lighting_panel: Node3D = $Panel/LightingPanel
 @onready var _gameplay_panel: Node3D = $Panel/GameplayPanel
 @onready var _audio_panel: Node3D = $Panel/AudioPanel
 @onready var _saves_overlay: Node3D = $Camera3D/SavesOverlay
@@ -144,6 +145,7 @@ func _show_view(view: String, refresh: bool = true, animate: bool = true) -> voi
 	_graphics_panel.visible = view == "graphics"
 	_sky_clouds_panel.visible = view == "sky_clouds"
 	_lod_panel.visible = view == "lod"
+	_lighting_panel.visible = view == "lighting"
 	_gameplay_panel.visible = view == "gameplay"
 	_audio_panel.visible = view == "audio"
 
@@ -181,6 +183,7 @@ func _show_view(view: String, refresh: bool = true, animate: bool = true) -> voi
 	_set_panel_buttons_active(_graphics_panel, view == "graphics")
 	_set_panel_buttons_active(_sky_clouds_panel, view == "sky_clouds")
 	_set_panel_buttons_active(_lod_panel, view == "lod")
+	_set_panel_buttons_active(_lighting_panel, view == "lighting")
 	_set_panel_buttons_active(_gameplay_panel, view == "gameplay")
 	_set_panel_buttons_active(_audio_panel, view == "audio")
 	_set_hover(null)
@@ -237,6 +240,8 @@ func _animate_view(view: String) -> void:
 			_play_buttons_intro(_sky_clouds_panel)
 		"lod":
 			_play_buttons_intro(_lod_panel)
+		"lighting":
+			_play_buttons_intro(_lighting_panel)
 		"gameplay":
 			_play_buttons_intro(_gameplay_panel)
 		"audio":
@@ -510,6 +515,8 @@ func _click_at(screen_position: Vector2) -> void:
 			_show_view("sky_clouds")
 		"lod_settings":
 			_show_view("lod")
+		"lighting_settings":
+			_show_view("lighting")
 		"back_graphics":
 			_show_view("graphics")
 		"settings_gameplay":
@@ -582,6 +589,12 @@ func _click_at(screen_position: Vector2) -> void:
 		"voxel_lighting":
 			PerformanceSettings.toggle_voxel_lighting()
 			_refresh_labels()
+		"smooth_lighting":
+			PerformanceSettings.toggle_smooth_lighting()
+			_refresh_labels()
+		"sky_falloff", "block_falloff", "sky_ambient", "min_cave_light":
+			_dragging_slider = button
+			_apply_slider_at(button, screen_position)
 		"clouds":
 			PerformanceSettings.toggle_clouds()
 			_refresh_labels()
@@ -696,6 +709,7 @@ func _open_saves() -> void:
 	_set_panel_buttons_active(_graphics_panel, false)
 	_set_panel_buttons_active(_sky_clouds_panel, false)
 	_set_panel_buttons_active(_lod_panel, false)
+	_set_panel_buttons_active(_lighting_panel, false)
 	_set_panel_buttons_active(_gameplay_panel, false)
 	_set_panel_buttons_active(_audio_panel, false)
 	_set_hover(null)
@@ -810,6 +824,16 @@ func _dynamic_caption(action: String) -> String:
 			return "AO: " + PerformanceSettings.occlusion_name()
 		"voxel_lighting":
 			return "Voxel Lighting: " + PerformanceSettings.voxel_lighting_name()
+		"smooth_lighting":
+			return "Smooth Lighting: " + PerformanceSettings.smooth_lighting_name()
+		"sky_falloff":
+			return "Sky Falloff: %.2f" % PerformanceSettings.sky_falloff
+		"block_falloff":
+			return "Block Falloff: %.2f" % PerformanceSettings.block_falloff
+		"sky_ambient":
+			return "Sky Ambient: %.0f%%" % (PerformanceSettings.sky_ambient_strength * 100.0)
+		"min_cave_light":
+			return "Min Cave: %.3f" % PerformanceSettings.min_cave_ambient
 		"clouds":
 			return "Clouds: " + PerformanceSettings.clouds_name()
 		"sky_time":
@@ -840,6 +864,8 @@ func _dynamic_caption(action: String) -> String:
 			return "Coverage: " + PerformanceSettings.cloud_coverage_name()
 		"lod_settings":
 			return "LOD: " + PerformanceSettings.lod_enabled_name()
+		"lighting_settings":
+			return "Lighting: " + PerformanceSettings.voxel_lighting_name()
 		"lod_enabled":
 			return "Distance LOD: " + PerformanceSettings.lod_enabled_name()
 		"lod1_extra":

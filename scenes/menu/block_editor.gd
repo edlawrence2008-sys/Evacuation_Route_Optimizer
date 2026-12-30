@@ -10,6 +10,7 @@ const BLOCK_MATERIALS := preload("res://scripts/block_materials.gd")
 const MAIN_MENU_SCENE := "res://scenes/menu/main_menu.tscn"
 const BLOCKS_TEX_DIR := "res://textures/blocks/"
 const AUTOBLOCKS_DIR := "res://textures/autoblocks/"
+const CONNECTING_BLOCKS_TEX_DIR := "res://textures/connecting_blocks/"
 const CTM_TEXTURES_DIR := "res://textures/auto_connecting_blocks/"
 const CUSTOM_TEXTURES_DIR := "user://custom_textures/"
 
@@ -65,6 +66,9 @@ var _roughness_spin: SpinBox
 var _metallic_spin: SpinBox
 var _specular_spin: SpinBox
 var _unshaded_cb: CheckBox
+var _light_level_spin: SpinBox
+var _light_color_btn: ColorPickerButton
+var _self_lit_cb: CheckBox
 var _ctm_enabled_cb: CheckBox
 var _ctm_source_label: Label
 var _ctm_group_edit: LineEdit
@@ -488,6 +492,41 @@ func _build_ui() -> void:
 	)
 	form.add_child(_unshaded_cb)
 
+	_add_form_label(form, "Light Level")
+	_light_level_spin = SpinBox.new()
+	_light_level_spin.min_value = 0
+	_light_level_spin.max_value = 15
+	_light_level_spin.step = 1
+	_light_level_spin.rounded = true
+	_light_level_spin.tooltip_text = "Voxel block-light emission radius (0 = none, 15 = max)."
+	_light_level_spin.value_changed.connect(func(val: float) -> void:
+		if _current != null:
+			_current.set("light_level", clampi(int(val), 0, 15))
+			_refresh_preview()
+	)
+	form.add_child(_light_level_spin)
+
+	_add_form_label(form, "Light Color")
+	_light_color_btn = ColorPickerButton.new()
+	_light_color_btn.edit_alpha = false
+	_light_color_btn.custom_minimum_size = Vector2(0, 26)
+	_light_color_btn.color_changed.connect(func(col: Color) -> void:
+		if _current != null:
+			_current.set("light_color", col)
+			_refresh_preview()
+	)
+	form.add_child(_light_color_btn)
+
+	_add_form_label(form, "Self-Lit Glow")
+	_self_lit_cb = CheckBox.new()
+	_self_lit_cb.text = "Emissive Surface (Glows in Dark)"
+	_self_lit_cb.toggled.connect(func(on: bool) -> void:
+		if _current != null:
+			_current.set("self_lit", on)
+			_refresh_preview()
+	)
+	form.add_child(_self_lit_cb)
+
 	_add_form_label(form, "CTM")
 	_ctm_enabled_cb = CheckBox.new()
 	_ctm_enabled_cb.text = "Connected Texture (CTM)"
@@ -693,7 +732,7 @@ func _populate_materials() -> void:
 
 func _scan_textures() -> void:
 	_all_textures.clear()
-	for folder in [BLOCKS_TEX_DIR, AUTOBLOCKS_DIR, CTM_TEXTURES_DIR, CUSTOM_TEXTURES_DIR]:
+	for folder in [BLOCKS_TEX_DIR, AUTOBLOCKS_DIR, CONNECTING_BLOCKS_TEX_DIR, CTM_TEXTURES_DIR, CUSTOM_TEXTURES_DIR]:
 		if not DirAccess.dir_exists_absolute(folder):
 			continue
 		for file_name: String in DirAccess.get_files_at(folder):
@@ -768,6 +807,13 @@ func _load_definition(def: RefCounted) -> void:
 		_metallic_spin.set_value_no_signal(float(def.get("metallic")))
 	if _unshaded_cb != null:
 		_unshaded_cb.set_pressed_no_signal(bool(def.get("unshaded")))
+	if _light_level_spin != null:
+		_light_level_spin.set_value_no_signal(int(def.get("light_level")))
+	if _light_color_btn != null:
+		var lc_v: Variant = def.get("light_color")
+		_light_color_btn.color = lc_v as Color if lc_v is Color else Color(1.0, 0.92, 0.78, 1.0)
+	if _self_lit_cb != null:
+		_self_lit_cb.set_pressed_no_signal(bool(def.get("self_lit")))
 	if _ctm_enabled_cb != null:
 		_ctm_enabled_cb.set_pressed_no_signal(bool(def.get("ctm_enabled")))
 	if _ctm_group_edit != null:
@@ -1076,12 +1122,46 @@ func _on_save_pressed() -> void:
 		_status_label.text = "Registry unavailable"
 		return
 	var layer := String(_current.get("source_layer"))
+	_migrate_auto_ctm_texture(_current)
 	var err := int(reg.call("save_definition", _current, layer))
 	if err == OK:
 		_status_label.text = "Saved (%s): %s" % [layer, disp]
 		_reload_blocks()
 	else:
 		_status_label.text = "Save failed (%d)" % err
+
+
+func _migrate_auto_ctm_texture(def: RefCounted) -> void:
+	if def == null or not bool(def.get("ctm_enabled")):
+		return
+	var src := String(def.get("ctm_source_texture"))
+	if not src.begins_with(CTM_TEXTURES_DIR):
+		return
+	var file_name := src.get_file()
+	if file_name.is_empty():
+		return
+	var dst := CONNECTING_BLOCKS_TEX_DIR.path_join(file_name)
+	var err := DirAccess.make_dir_recursive_absolute(CONNECTING_BLOCKS_TEX_DIR)
+	if err != OK and err != ERR_ALREADY_EXISTS:
+		return
+	if FileAccess.file_exists(src) and not FileAccess.file_exists(dst):
+		var move_err := DirAccess.rename_absolute(
+			ProjectSettings.globalize_path(src),
+			ProjectSettings.globalize_path(dst)
+		)
+		if move_err != OK:
+			return
+		var src_imp := src + ".import"
+		var dst_imp := dst + ".import"
+		if FileAccess.file_exists(src_imp):
+			DirAccess.rename_absolute(
+				ProjectSettings.globalize_path(src_imp),
+				ProjectSettings.globalize_path(dst_imp)
+			)
+	def.set("ctm_source_texture", dst)
+	for fk: String in DEF_SCRIPT.FACE_KEYS:
+		if String(def.call("get_face_texture", fk)) == src:
+			def.call("set_face", fk, dst, int(def.call("get_face_rot", fk)))
 
 
 func _on_promote_pressed() -> void:
@@ -1376,7 +1456,8 @@ func _populate_promote_source_list() -> void:
 
 	for folder_spec: Array in [
 		[AUTOBLOCKS_DIR, false, "[Auto] "],
-		[CTM_TEXTURES_DIR, true, "[CTM] "],
+		[CONNECTING_BLOCKS_TEX_DIR, true, "[CTM] "],
+		[CTM_TEXTURES_DIR, true, "[Auto CTM] "],
 	]:
 		var folder := String(folder_spec[0])
 		var is_ctm := bool(folder_spec[1])

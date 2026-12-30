@@ -134,6 +134,14 @@ const COLLAPSE_SUBLEVEL: int = 3
 			_mesher.light_engine = get_light_engine() if value else null
 			_mesher.set_voxel_lighting_uniforms(value, _voxel_sky_energy)
 			_mesher.queue_all()
+@export var smooth_lighting_enabled: bool = true:
+	set(value):
+		if smooth_lighting_enabled == value:
+			return
+		smooth_lighting_enabled = value
+		if _mesher != null:
+			_mesher.smooth_lighting_enabled = value
+			_mesher.queue_all()
 
 @export_group("Block Library")
 ## Stair items are generated from the full block set on first load. The
@@ -492,6 +500,8 @@ func _sync_structural_settings() -> void:
 		stability_debug = bool(settings.stability_debug)
 	if "voxel_lighting" in settings:
 		voxel_lighting_enabled = bool(settings.voxel_lighting)
+	if "smooth_lighting" in settings:
+		smooth_lighting_enabled = bool(settings.smooth_lighting)
 
 
 func _ready() -> void:
@@ -528,6 +538,7 @@ func _ready() -> void:
 		_mesher.debug_colors = debug_greedy_colors
 		_mesher.baked_ao_enabled = baked_ao_enabled
 		_mesher.voxel_lighting_enabled = voxel_lighting_enabled
+		_mesher.smooth_lighting_enabled = smooth_lighting_enabled
 		_mesher.light_engine = get_light_engine() if voxel_lighting_enabled else null
 		_mesher.start()
 		_mesher.set_voxel_lighting_uniforms(voxel_lighting_enabled, _voxel_sky_energy)
@@ -2767,10 +2778,16 @@ func _build_ctm_items() -> void:
 		var material: Material = base_materials.get(base_name)
 		if material == null:
 			var source_path := (
-				"res://textures/auto_connecting_blocks/"
+				"res://textures/connecting_blocks/"
 				+ base_name
 				+ ".png"
 			)
+			if not FileAccess.file_exists(source_path):
+				source_path = (
+					"res://textures/auto_connecting_blocks/"
+					+ base_name
+					+ ".png"
+				)
 			if not FileAccess.file_exists(source_path):
 				continue
 			material = CTM_BUILDER.build_material(source_path)
@@ -3216,10 +3233,14 @@ func get_light_engine() -> RefCounted:
 	return _light_engine
 
 
-func set_voxel_light_emitter(cell: Vector3i, level: int) -> void:
+func set_voxel_light_emitter(
+	cell: Vector3i,
+	level: int,
+	color: Color = Color(1.0, 0.90, 0.72, 1.0)
+) -> void:
 	if not voxel_lighting_enabled:
 		return
-	var dirty: Array[Vector2i] = get_light_engine().call("set_emitter", cell, level)
+	var dirty: Array[Vector2i] = get_light_engine().call("set_emitter", cell, level, color)
 	if _mesher != null:
 		for ck: Vector2i in dirty:
 			_mesher.queue_chunk(ck)
@@ -3238,6 +3259,16 @@ func set_voxel_sky_energy(energy: float) -> void:
 	_voxel_sky_energy = clampf(energy, 0.08, 1.0)
 	if _mesher != null:
 		_mesher.set_voxel_lighting_uniforms(voxel_lighting_enabled, _voxel_sky_energy)
+
+
+func set_lighting_tuning(
+	sky_falloff: float,
+	block_falloff: float,
+	sky_ambient: float,
+	min_cave: float
+) -> void:
+	if _mesher != null and _mesher.has_method("set_lighting_tuning_uniforms"):
+		_mesher.set_lighting_tuning_uniforms(sky_falloff, block_falloff, sky_ambient, min_cave)
 
 
 ## Recomputes all voxel lighting (skylight, lamps, fire) and marks every loaded

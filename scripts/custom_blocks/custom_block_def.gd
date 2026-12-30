@@ -37,6 +37,9 @@ var roughness: float = 1.0
 var metallic: float = 0.0
 var metallic_specular: float = 0.5
 var unshaded: bool = false
+var light_level: int = 0
+var light_color: Color = Color(1.0, 0.92, 0.78, 1.0)
+var self_lit: bool = false
 var ctm_enabled: bool = false
 var ctm_source_texture: String = ""
 var ctm_group: String = ""
@@ -330,6 +333,9 @@ func to_dict() -> Dictionary:
 		"metallic": metallic,
 		"metallic_specular": metallic_specular,
 		"unshaded": unshaded,
+		"light_level": light_level,
+		"light_color": "#" + light_color.to_html(false),
+		"self_lit": self_lit,
 		"ctm_enabled": ctm_enabled,
 		"ctm_source_texture": ctm_source_texture,
 		"ctm_group": ctm_group,
@@ -361,6 +367,13 @@ static func from_dict(d: Dictionary) -> RefCounted:
 	def.metallic = clampf(float(d.get("metallic", 0.0)), 0.0, 1.0)
 	def.metallic_specular = clampf(float(d.get("metallic_specular", 0.5)), 0.0, 1.0)
 	def.unshaded = bool(d.get("unshaded", false))
+	def.light_level = clampi(int(d.get("light_level", 0)), 0, 15)
+	var raw_lc: Variant = d.get("light_color", "#ffebc7")
+	if raw_lc is Color:
+		def.light_color = raw_lc as Color
+	else:
+		def.light_color = Color.html(String(raw_lc)) if Color.html_is_valid(String(raw_lc)) else Color(1.0, 0.92, 0.78, 1.0)
+	def.self_lit = bool(d.get("self_lit", false))
 	def.ctm_enabled = bool(d.get("ctm_enabled", false))
 	def.ctm_source_texture = String(d.get("ctm_source_texture", ""))
 	def.ctm_group = String(d.get("ctm_group", ""))

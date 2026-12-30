@@ -1,0 +1,47 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" uid="uid://dth7evi1dnfpi" path="res://scenes/menu/pause_button_3d.tscn" id="1_btn"]
+
+[node name="LightingPanel" type="Node3D"]
+visible = false
+
+[node name="LeftColumn" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.68, 0, 0.035)
+
+[node name="VoxelLighting" parent="LeftColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, 0.27, 0)
+action = &"voxel_lighting"
+caption = "Voxel Lighting"
+
+[node name="SkyFalloff" parent="LeftColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, 0.0, 0)
+action = &"sky_falloff"
+caption = "Sky Falloff"
+
+[node name="SkyAmbient" parent="LeftColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, -0.27, 0)
+action = &"sky_ambient"
+caption = "Sky Ambient"
+
+[node name="RightColumn" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.68, 0, 0.035)
+
+[node name="SmoothLighting" parent="RightColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, 0.27, 0)
+action = &"smooth_lighting"
+caption = "Smooth Lighting"
+
+[node name="BlockFalloff" parent="RightColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, 0.0, 0)
+action = &"block_falloff"
+caption = "Block Falloff"
+
+[node name="MinCaveLight" parent="RightColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, -0.27, 0)
+action = &"min_cave_light"
+caption = "Min Cave Light"
+
+[node name="LightingBack" parent="." instance=ExtResource("1_btn")]
+position = Vector3(0, -0.62, 0.035)
+action = &"back_graphics"
+caption = "Back"

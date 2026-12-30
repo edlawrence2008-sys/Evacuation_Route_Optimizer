@@ -112,11 +112,16 @@ var debug_colors: bool = false
 var baked_ao_enabled: bool = true
 ## Dual-channel (sky + block) voxel lighting baked into ARRAY_CUSTOM0 (RG8).
 var voxel_lighting_enabled: bool = false
+var smooth_lighting_enabled: bool = true
 var light_engine: RefCounted = null
 var _voxel_sky_energy: float = 1.0
 var _voxel_sky_top: Color = Color(0.28, 0.42, 0.65, 1.0)
 var _voxel_sky_horizon: Color = Color(0.55, 0.66, 0.80, 1.0)
 var _voxel_ground_color: Color = Color(0.18, 0.20, 0.24, 1.0)
+var _voxel_sky_falloff: float = 0.55
+var _voxel_block_falloff: float = 0.85
+var _voxel_sky_ambient_strength: float = 0.42
+var _voxel_min_cave_ambient: float = 0.0
 
 var _grid: NavGridMap
 var _root: Node3D
@@ -233,6 +238,7 @@ class ChunkBuildJob:
 	var suppress_ao: bool = false
 	var baked_ao: bool = false
 	var voxel_lighting: bool = false
+	var smooth_lighting: bool = true
 	var use_vlight_materials: bool = false
 	var voxel_sky_energy: float = 1.0
 	var light_chunks: Dictionary = {}
@@ -841,6 +847,8 @@ func _build_item_info() -> void:
 	_box_bounds_cache.clear()
 	_item_ao_material_cache.clear()
 	_item_lit_material_cache.clear()
+	if light_engine != null and light_engine.has_method("invalidate_items"):
+		light_engine.call("invalidate_items")
 
 	var library: MeshLibrary = _grid.mesh_library
 	var expected_size: Vector3 = _grid.cell_size * _grid.cell_scale
@@ -1080,6 +1088,8 @@ func _build_item_info() -> void:
 				next_array_mat.set_shader_parameter(&"u_sky_light_energy", _voxel_sky_energy)
 
 	_item_opaque_cube_flags = next_opaque_cube_flags
+	if light_engine != null and light_engine.has_method("set_opaque_cube_flags"):
+		light_engine.call("set_opaque_cube_flags", _item_opaque_cube_flags)
 	_item_cube_flags = next_cube_flags
 	_item_opaque_flags = next_opaque_flags
 	_item_array_layers = next_array_layers
@@ -1409,6 +1419,7 @@ func _prepare_chunk_job(chunk: Vector2i, generation: int) -> ChunkBuildJob:
 	job.array_material = _chunk_array_material if use_texture_array_batching else null
 	var use_vlight: bool = voxel_lighting_enabled and light_engine != null and not job.debug_colors
 	job.use_vlight_materials = use_vlight
+	job.smooth_lighting = smooth_lighting_enabled
 	job.voxel_sky_energy = _voxel_sky_energy
 	var needs_per_vertex_vlight: bool = false
 	if use_vlight and not section_ys.is_empty():
@@ -1893,7 +1904,9 @@ static func _execute_job(job: ChunkBuildJob) -> void:
 			job.build_occluders,
 			separate_collision,
 			QUAD_SEAM_EPSILON,
-			snap_light
+			snap_light,
+			job.smooth_lighting,
+			job.use_vlight_materials and not job.voxel_lighting
 		)
 		if not native_res.is_empty():
 			var arr_verts: PackedVector3Array = native_res.get("array_vertices", PackedVector3Array())
@@ -2323,17 +2336,17 @@ static func _greedy_emit_cubes_visual(
 			cell_low_check[v_axis] += v
 			var base_lb: int = 0
 			var l_uniform: bool = true
-			var cached_light_bytes: Array[Vector2i] = []
+			var cached_light_bytes: Array[Vector4i] = []
 			if job.voxel_lighting:
 				var out_check: Vector3i = cell_low_check
 				out_check[axis] += _sign
-				base_lb = _job_light_byte(job, out_check)
+				base_lb = _job_light_u16(job, out_check)
 				# Only allow greedy merging when all 4 corners have uniform light
 				# (e.g. open sunlit ground/walls where sky=15, block=0).
-				var c00: Vector2i = _corner_light_job(job, out_check, u_axis, v_axis, -1, -1)
-				var c10: Vector2i = _corner_light_job(job, out_check, u_axis, v_axis, 1, -1)
-				var c11: Vector2i = _corner_light_job(job, out_check, u_axis, v_axis, 1, 1)
-				var c01: Vector2i = _corner_light_job(job, out_check, u_axis, v_axis, -1, 1)
+				var c00: Vector4i = _corner_light_job(job, out_check, u_axis, v_axis, -1, -1)
+				var c10: Vector4i = _corner_light_job(job, out_check, u_axis, v_axis, 1, -1)
+				var c11: Vector4i = _corner_light_job(job, out_check, u_axis, v_axis, 1, 1)
+				var c01: Vector4i = _corner_light_job(job, out_check, u_axis, v_axis, -1, 1)
 				cached_light_bytes = [c00, c10, c11, c01]
 				l_uniform = (c00 == c10 and c00 == c11 and c00 == c01)
 			var can_merge_u: bool = l_uniform and ((not use_ao) or (ao00 == ao10 and ao01 == ao11))
@@ -2350,7 +2363,7 @@ static func _greedy_emit_cubes_visual(
 						var next_out: Vector3i = cell_low_check
 						next_out[axis] += _sign
 						next_out[u_axis] += width
-						if _job_light_byte(job, next_out) != base_lb:
+						if _job_light_u16(job, next_out) != base_lb:
 							break
 					width += 1
 			if can_merge_v:
@@ -2365,7 +2378,7 @@ static func _greedy_emit_cubes_visual(
 							row_out[axis] += _sign
 							row_out[u_axis] += k
 							row_out[v_axis] += height
-							if _job_light_byte(job, row_out) != base_lb:
+							if _job_light_u16(job, row_out) != base_lb:
 								can_grow = false
 								break
 					if can_grow:
@@ -2439,7 +2452,11 @@ static func _greedy_emit_cubes_visual(
 				if use_array
 				else Vector2(-1.0, 0.0)
 			)
-			var light_bytes: Array[Vector2i] = cached_light_bytes if (job.voxel_lighting and not job.debug_colors) else []
+			var light_bytes: Array[Vector4i] = []
+			if job.voxel_lighting and not job.debug_colors:
+				light_bytes = cached_light_bytes
+			elif job.use_vlight_materials and not job.debug_colors:
+				light_bytes = [Vector4i(0, 0, 0, 255), Vector4i(0, 0, 0, 255), Vector4i(0, 0, 0, 255), Vector4i(0, 0, 0, 255)]
 			_emit_quad_into(
 				surface, axis, _sign, u_axis, v_axis, base, span_u, span_v,
 				job.cell_size, color, include_colors or use_array, job.debug_colors, ao_colors,
@@ -2548,15 +2565,15 @@ static func _greedy_emit_box_visual(
 			cell_low_check[v_axis] += v
 			var base_lb: int = 0
 			var l_uniform: bool = true
-			var cached_light_bytes: Array[Vector2i] = []
+			var cached_light_bytes: Array[Vector4i] = []
 			if job.voxel_lighting and not job.debug_colors:
 				var out_check: Vector3i = cell_low_check
 				out_check[axis] += _sign
-				base_lb = _job_light_byte(job, out_check)
-				var c00: Vector2i = _corner_light_job(job, out_check, u_axis, v_axis, -1, -1)
-				var c10: Vector2i = _corner_light_job(job, out_check, u_axis, v_axis, 1, -1)
-				var c11: Vector2i = _corner_light_job(job, out_check, u_axis, v_axis, 1, 1)
-				var c01: Vector2i = _corner_light_job(job, out_check, u_axis, v_axis, -1, 1)
+				base_lb = _job_light_u16(job, out_check)
+				var c00: Vector4i = _corner_light_job(job, out_check, u_axis, v_axis, -1, -1)
+				var c10: Vector4i = _corner_light_job(job, out_check, u_axis, v_axis, 1, -1)
+				var c11: Vector4i = _corner_light_job(job, out_check, u_axis, v_axis, 1, 1)
+				var c01: Vector4i = _corner_light_job(job, out_check, u_axis, v_axis, -1, 1)
 				cached_light_bytes = [c00, c10, c11, c01]
 				l_uniform = (c00 == c10 and c00 == c11 and c00 == c01)
 			var can_merge_u: bool = full_u and l_uniform and ((not use_ao) or (ao00 == ao10 and ao01 == ao11))
@@ -2572,7 +2589,7 @@ static func _greedy_emit_box_visual(
 						var next_out: Vector3i = cell_low_check
 						next_out[axis] += _sign
 						next_out[u_axis] += width
-						if _job_light_byte(job, next_out) != base_lb:
+						if _job_light_u16(job, next_out) != base_lb:
 							break
 					width += 1
 
@@ -2589,7 +2606,7 @@ static func _greedy_emit_box_visual(
 							row_out[axis] += _sign
 							row_out[u_axis] += k
 							row_out[v_axis] += height
-							if _job_light_byte(job, row_out) != base_lb:
+							if _job_light_u16(job, row_out) != base_lb:
 								can_grow = false
 								break
 					if can_grow:
@@ -2666,7 +2683,11 @@ static func _greedy_emit_box_visual(
 				if use_array
 				else Vector2(-1.0, 0.0)
 			)
-			var light_bytes: Array[Vector2i] = cached_light_bytes if (job.voxel_lighting and not job.debug_colors) else []
+			var light_bytes: Array[Vector4i] = []
+			if job.voxel_lighting and not job.debug_colors:
+				light_bytes = cached_light_bytes
+			elif job.use_vlight_materials and not job.debug_colors:
+				light_bytes = [Vector4i(0, 0, 0, 255), Vector4i(0, 0, 0, 255), Vector4i(0, 0, 0, 255), Vector4i(0, 0, 0, 255)]
 			_emit_quad_into(
 				surface, axis, _sign, u_axis, v_axis, base, span_u, span_v,
 				job.cell_size, color, include_colors or use_array, job.debug_colors, ao_colors,
@@ -2809,7 +2830,7 @@ static func _emit_quad_into(
 	ao_colors: Array[Color],
 	seam_pad: float = 0.0,
 	uv2_val: Vector2 = Vector2(-1.0, 0.0),
-	light_bytes: Array[Vector2i] = []
+	light_bytes: Array[Vector4i] = []
 ) -> void:
 	var p00: Vector3 = base
 	if seam_pad > 0.0:
@@ -2841,11 +2862,11 @@ static func _emit_quad_into(
 		if include_colors:
 			surface.colors.append(color if is_debug else ao_colors[index])
 		if emit_vlight:
-			var lb: Vector2i = light_bytes[index]
+			var lb: Vector4i = light_bytes[index]
 			surface.custom0.append(lb.x)
 			surface.custom0.append(lb.y)
-			surface.custom0.append(0)
-			surface.custom0.append(255)
+			surface.custom0.append(lb.z)
+			surface.custom0.append(lb.w)
 
 	if _sign > 0:
 		surface.indices.append_array(PackedInt32Array([
@@ -2886,7 +2907,9 @@ func _emit_quad(
 	)
 
 
-static func _job_light_byte(job: ChunkBuildJob, cell: Vector3i) -> int:
+## Returns packed 16-bit voxel light: (byte0 << 8) | byte1 where
+## byte0 = (sky<<4)|r and byte1 = (g<<4)|b.
+static func _job_light_u16(job: ChunkBuildJob, cell: Vector3i) -> int:
 	var ck := Vector2i(
 		floori(float(cell.x) / 16.0),
 		floori(float(cell.z) / 16.0)
@@ -2895,11 +2918,9 @@ static func _job_light_byte(job: ChunkBuildJob, cell: Vector3i) -> int:
 	var lx: int = posmod(cell.x, 16)
 	var lz: int = posmod(cell.z, 16)
 	if entry == null:
-		# Clamp into the center chunk's border instead of defaulting to 0xF0 so
-		# missing neighbor chunks never inject daylight strips inside dark rooms.
 		entry = job.light_chunks.get(job.chunk, null)
 		if entry == null:
-			return 0xF0
+			return 0xF000
 		var base_x: int = job.chunk.x * 16
 		var base_z: int = job.chunk.y * 16
 		lx = clampi(cell.x - base_x, 0, 15)
@@ -2908,18 +2929,20 @@ static func _job_light_byte(job: ChunkBuildJob, cell: Vector3i) -> int:
 	var min_y: int = int(d["min_y"])
 	var max_y: int = int(d["max_y"])
 	if cell.y > max_y:
-		return 0xF0
+		return 0xF000
 	if cell.y < min_y:
 		return 0
 	var data: PackedByteArray = d["data"]
-	var idx: int = ((cell.y - min_y) * 16 + lz) * 16 + lx
-	return int(data[idx]) if idx >= 0 and idx < data.size() else 0xF0
+	var off: int = (((cell.y - min_y) * 16 + lz) * 16 + lx) * 2
+	if off >= 0 and off + 1 < data.size():
+		return (int(data[off]) << 8) | int(data[off + 1])
+	return 0xF000
 
 
 static func _build_job_snap_light(job: ChunkBuildJob) -> PackedByteArray:
 	var total: int = job.snap_dims.x * job.snap_dims.y * job.snap_dims.z
 	var out := PackedByteArray()
-	out.resize(total)
+	out.resize(total * 2)
 	var ox: int = job.snap_origin.x
 	var oy: int = job.snap_origin.y
 	var oz: int = job.snap_origin.z
@@ -2934,8 +2957,83 @@ static func _build_job_snap_light(job: ChunkBuildJob) -> PackedByteArray:
 			var wz: int = oz + lz
 			var row_base: int = y_base + lz * sx
 			for lx in sx:
-				out[row_base + lx] = _job_light_byte(job, Vector3i(ox + lx, wy, wz))
+				var u16: int = _job_light_u16(job, Vector3i(ox + lx, wy, wz))
+				var dst: int = (row_base + lx) * 2
+				out[dst] = (u16 >> 8) & 0xFF
+				out[dst + 1] = u16 & 0xFF
 	return out
+
+
+static func _append_vlight_custom0_smooth(
+	surface: MeshSurface,
+	job: ChunkBuildJob,
+	cell: Vector3i,
+	local_vertex: Vector3,
+	local_normal: Vector3,
+	force_outer: bool = false
+) -> void:
+	if not job.voxel_lighting:
+		surface.custom0.append(0)
+		surface.custom0.append(0)
+		surface.custom0.append(0)
+		surface.custom0.append(255)
+		return
+
+	var abs_normal := Vector3(
+		absf(local_normal.x),
+		absf(local_normal.y),
+		absf(local_normal.z)
+	)
+	var axis: int = 1
+	if abs_normal.x >= abs_normal.y and abs_normal.x >= abs_normal.z:
+		axis = 0
+	elif abs_normal.z >= abs_normal.y:
+		axis = 2
+
+	var sign_value: float = local_normal[axis]
+	if is_zero_approx(sign_value):
+		var pc0: int = _job_light_u16(job, cell)
+		surface.custom0.append(((pc0 >> 8) & 0x0F) * 17)
+		surface.custom0.append(((pc0 >> 4) & 0x0F) * 17)
+		surface.custom0.append((pc0 & 0x0F) * 17)
+		surface.custom0.append(((pc0 >> 12) & 0x0F) * 17)
+		return
+
+	var u_axis: int = (axis + 1) % 3
+	var v_axis: int = (axis + 2) % 3
+	var cell_min: Vector3 = _job_cell_min(job, cell)
+	var local_axis: float = local_vertex[axis] - cell_min[axis]
+	var on_outer: bool = force_outer or (
+		local_axis >= job.cell_size[axis] - 0.02
+		if sign_value > 0.0
+		else local_axis <= 0.02
+	)
+	var outside: Vector3i = cell
+	if on_outer:
+		outside[axis] += 1 if sign_value > 0.0 else -1
+		if not force_outer and _is_ao_solid_job(job, outside):
+			outside = cell
+
+	if not job.smooth_lighting:
+		var p: int = _job_light_u16(job, outside)
+		var pc: int = _job_light_u16(job, cell)
+		var sky_n: int = maxi((p >> 12) & 0x0F, (pc >> 12) & 0x0F) if not force_outer else ((p >> 12) & 0x0F)
+		var r_n: int = maxi((p >> 8) & 0x0F, (pc >> 8) & 0x0F) if not force_outer else ((p >> 8) & 0x0F)
+		var g_n: int = maxi((p >> 4) & 0x0F, (pc >> 4) & 0x0F) if not force_outer else ((p >> 4) & 0x0F)
+		var b_n: int = maxi(p & 0x0F, pc & 0x0F) if not force_outer else (p & 0x0F)
+		surface.custom0.append(r_n * 17)
+		surface.custom0.append(g_n * 17)
+		surface.custom0.append(b_n * 17)
+		surface.custom0.append(sky_n * 17)
+		return
+
+	var du: int = _ao_axis_dir(local_vertex[u_axis] - cell_min[u_axis], job.cell_size[u_axis])
+	var dv: int = _ao_axis_dir(local_vertex[v_axis] - cell_min[v_axis], job.cell_size[v_axis])
+	var cl: Vector4i = _corner_light_job(job, outside, u_axis, v_axis, du, dv)
+	surface.custom0.append(cl.x)
+	surface.custom0.append(cl.y)
+	surface.custom0.append(cl.z)
+	surface.custom0.append(cl.w)
 
 
 static func _append_vlight_custom0(
@@ -2944,14 +3042,22 @@ static func _append_vlight_custom0(
 	cell: Vector3i,
 	sample_cell: Vector3i
 ) -> void:
-	var b: int = _job_light_byte(job, sample_cell)
-	var bc: int = _job_light_byte(job, cell)
-	var sky_n: int = maxi((b >> 4) & 0x0F, (bc >> 4) & 0x0F)
-	var blk_n: int = maxi(b & 0x0F, bc & 0x0F)
+	if not job.voxel_lighting:
+		surface.custom0.append(0)
+		surface.custom0.append(0)
+		surface.custom0.append(0)
+		surface.custom0.append(255)
+		return
+	var p: int = _job_light_u16(job, sample_cell)
+	var pc: int = _job_light_u16(job, cell)
+	var sky_n: int = maxi((p >> 12) & 0x0F, (pc >> 12) & 0x0F)
+	var r_n: int = maxi((p >> 8) & 0x0F, (pc >> 8) & 0x0F)
+	var g_n: int = maxi((p >> 4) & 0x0F, (pc >> 4) & 0x0F)
+	var b_n: int = maxi(p & 0x0F, pc & 0x0F)
+	surface.custom0.append(r_n * 17)
+	surface.custom0.append(g_n * 17)
+	surface.custom0.append(b_n * 17)
 	surface.custom0.append(sky_n * 17)
-	surface.custom0.append(blk_n * 17)
-	surface.custom0.append(0)
-	surface.custom0.append(255)
 
 
 static func _corner_light_job(
@@ -2961,10 +3067,14 @@ static func _corner_light_job(
 	v_axis: int,
 	du: int,
 	dv: int
-) -> Vector2i:
-	var b0: int = _job_light_byte(job, outside)
-	var sky_sum: int = (b0 >> 4) & 0x0F
-	var blk_sum: int = b0 & 0x0F
+) -> Vector4i:
+	var p0: int = _job_light_u16(job, outside)
+	var sky_sum: int = (p0 >> 12) & 0x0F
+	var r_sum: int = (p0 >> 8) & 0x0F
+	var g_sum: int = (p0 >> 4) & 0x0F
+	var b_sum: int = p0 & 0x0F
+	if not job.smooth_lighting:
+		return Vector4i(r_sum * 17, g_sum * 17, b_sum * 17, sky_sum * 17)
 	var count: int = 1
 
 	var side_u: Vector3i = outside
@@ -2975,28 +3085,38 @@ static func _corner_light_job(
 	var v_open: bool = not _is_ao_solid_job(job, side_v)
 
 	if u_open:
-		var bu: int = _job_light_byte(job, side_u)
-		sky_sum += (bu >> 4) & 0x0F
-		blk_sum += bu & 0x0F
+		var pu: int = _job_light_u16(job, side_u)
+		sky_sum += (pu >> 12) & 0x0F
+		r_sum += (pu >> 8) & 0x0F
+		g_sum += (pu >> 4) & 0x0F
+		b_sum += pu & 0x0F
 		count += 1
 	if v_open:
-		var bv: int = _job_light_byte(job, side_v)
-		sky_sum += (bv >> 4) & 0x0F
-		blk_sum += bv & 0x0F
+		var pv: int = _job_light_u16(job, side_v)
+		sky_sum += (pv >> 12) & 0x0F
+		r_sum += (pv >> 8) & 0x0F
+		g_sum += (pv >> 4) & 0x0F
+		b_sum += pv & 0x0F
 		count += 1
 	if u_open or v_open:
 		var diag: Vector3i = outside
 		diag[u_axis] += du
 		diag[v_axis] += dv
 		if not _is_ao_solid_job(job, diag):
-			var bd: int = _job_light_byte(job, diag)
-			sky_sum += (bd >> 4) & 0x0F
-			blk_sum += bd & 0x0F
+			var pd: int = _job_light_u16(job, diag)
+			sky_sum += (pd >> 12) & 0x0F
+			r_sum += (pd >> 8) & 0x0F
+			g_sum += (pd >> 4) & 0x0F
+			b_sum += pd & 0x0F
 			count += 1
 
-	var sky_byte: int = clampi(int(roundf((float(sky_sum) / float(count)) * (255.0 / 15.0))), 0, 255)
-	var blk_byte: int = clampi(int(roundf((float(blk_sum) / float(count)) * (255.0 / 15.0))), 0, 255)
-	return Vector2i(sky_byte, blk_byte)
+	var scale: float = (255.0 / 15.0) / float(count)
+	return Vector4i(
+		clampi(int(roundf(float(r_sum) * scale)), 0, 255),
+		clampi(int(roundf(float(g_sum) * scale)), 0, 255),
+		clampi(int(roundf(float(b_sum) * scale)), 0, 255),
+		clampi(int(roundf(float(sky_sum) * scale)), 0, 255)
+	)
 
 
 static func _corner_ao_level_job(
@@ -3295,7 +3415,7 @@ static func _emit_item_mesh_job(
 	var use_ao: bool = (
 		job.baked_ao and not job.debug_colors and not job.suppress_ao
 	)
-	var use_vlight: bool = job.voxel_lighting and not job.debug_colors
+	var use_vlight: bool = job.use_vlight_materials and not job.debug_colors
 	var include_colors: bool = job.debug_colors or use_ao or job.has_colored_cells
 	var color_code: int = _job_snap_color_code(job, cell)
 	var tint: Color = _job_color_tint(job, color_code)
@@ -3352,12 +3472,7 @@ static func _emit_item_mesh_job(
 					surface.colors.append(c)
 
 			if use_vlight:
-				var sample_c: Vector3i = cell + Vector3i(
-					roundi(local_normal.x),
-					roundi(local_normal.y),
-					roundi(local_normal.z)
-				)
-				_append_vlight_custom0(surface, job, cell, sample_c)
+				_append_vlight_custom0_smooth(surface, job, cell, local_vertex, local_normal)
 
 		if indices.is_empty():
 			for vertex_index: int in vertices.size():
@@ -3451,7 +3566,7 @@ static func _emit_cbm_part_list(
 	var use_ao: bool = (
 		job.baked_ao and not job.debug_colors and not job.suppress_ao
 	)
-	var use_vlight: bool = job.voxel_lighting and not job.debug_colors
+	var use_vlight: bool = job.use_vlight_materials and not job.debug_colors
 	var include_colors: bool = job.debug_colors or use_ao or job.has_colored_cells
 	var color_code: int = _job_snap_color_code(job, cell)
 	var tint: Color = _job_color_tint(job, color_code)
@@ -3500,12 +3615,7 @@ static func _emit_cbm_part_list(
 					surface.colors.append(c)
 
 			if use_vlight:
-				var sample_c: Vector3i = cell + Vector3i(
-					roundi(n.x),
-					roundi(n.y),
-					roundi(n.z)
-				)
-				_append_vlight_custom0(surface, job, cell, sample_c)
+				_append_vlight_custom0_smooth(surface, job, cell, local_vertex, n)
 
 		if indices.is_empty():
 			for vi: int in vertices.size():
@@ -3703,6 +3813,10 @@ func _item_lit_material(material: BaseMaterial3D) -> Material:
 	smat.set_shader_parameter("u_sky_top_color", _voxel_sky_top)
 	smat.set_shader_parameter("u_sky_horizon_color", _voxel_sky_horizon)
 	smat.set_shader_parameter("u_ground_color", _voxel_ground_color)
+	smat.set_shader_parameter("u_sky_falloff", _voxel_sky_falloff)
+	smat.set_shader_parameter("u_block_falloff", _voxel_block_falloff)
+	smat.set_shader_parameter("u_sky_ambient_strength", _voxel_sky_ambient_strength)
+	smat.set_shader_parameter("u_min_cave_ambient", _voxel_min_cave_ambient)
 	smat.render_priority = material.render_priority
 	if material.has_meta("no_tint_face_mask"):
 		smat.set_meta("no_tint_face_mask", material.get_meta("no_tint_face_mask"))
@@ -3925,7 +4039,7 @@ static func _emit_ctm_quad_job(
 				fbit = 32
 			if (nt_mask & fbit) != 0:
 				tint = Color.WHITE
-	var use_vlight_ctm: bool = job.voxel_lighting and not job.debug_colors
+	var use_vlight_ctm: bool = job.use_vlight_materials and not job.debug_colors
 	var out_ctm: Vector3i = cell
 	out_ctm[axis] += face_sign
 
@@ -3952,7 +4066,7 @@ static func _emit_ctm_quad_job(
 			surface.colors.append(tint)
 
 		if use_vlight_ctm:
-			_append_vlight_custom0(surface, job, cell, out_ctm)
+			_append_vlight_custom0_smooth(surface, job, cell, corner, normal, true)
 
 	if face_sign > 0:
 		surface.indices.append_array(PackedInt32Array([
@@ -4004,7 +4118,7 @@ static func _emit_ctm_item_mesh_job(
 	)
 	var color_code: int = _job_snap_color_code(job, cell)
 	var tint: Color = _job_color_tint(job, color_code)
-	var use_vlight: bool = job.voxel_lighting and not job.debug_colors
+	var use_vlight: bool = job.use_vlight_materials and not job.debug_colors
 
 	# The mask only depends on the face axis/sign, so one tile is reused for
 	# every triangle of that face direction (both stair steps, all four sides).
@@ -4122,9 +4236,7 @@ static func _emit_ctm_item_mesh_job(
 						surface.colors.append(c)
 
 				if use_vlight:
-					var sc: Vector3i = cell
-					sc[axis] += face_sign
-					_append_vlight_custom0(surface, job, cell, sc)
+					_append_vlight_custom0_smooth(surface, job, cell, corner, normal)
 
 			surface.indices.append_array(PackedInt32Array([
 				first_index,
@@ -4299,12 +4411,33 @@ func _apply_voxel_sky_colors_to_materials() -> void:
 		_chunk_array_material.set_shader_parameter("u_sky_top_color", _voxel_sky_top)
 		_chunk_array_material.set_shader_parameter("u_sky_horizon_color", _voxel_sky_horizon)
 		_chunk_array_material.set_shader_parameter("u_ground_color", _voxel_ground_color)
+		_chunk_array_material.set_shader_parameter("u_sky_falloff", _voxel_sky_falloff)
+		_chunk_array_material.set_shader_parameter("u_block_falloff", _voxel_block_falloff)
+		_chunk_array_material.set_shader_parameter("u_sky_ambient_strength", _voxel_sky_ambient_strength)
+		_chunk_array_material.set_shader_parameter("u_min_cave_ambient", _voxel_min_cave_ambient)
 	for smat_v: Variant in _item_lit_material_cache.values():
 		if smat_v is ShaderMaterial:
 			var smat := smat_v as ShaderMaterial
 			smat.set_shader_parameter("u_sky_top_color", _voxel_sky_top)
 			smat.set_shader_parameter("u_sky_horizon_color", _voxel_sky_horizon)
 			smat.set_shader_parameter("u_ground_color", _voxel_ground_color)
+			smat.set_shader_parameter("u_sky_falloff", _voxel_sky_falloff)
+			smat.set_shader_parameter("u_block_falloff", _voxel_block_falloff)
+			smat.set_shader_parameter("u_sky_ambient_strength", _voxel_sky_ambient_strength)
+			smat.set_shader_parameter("u_min_cave_ambient", _voxel_min_cave_ambient)
+
+
+func set_lighting_tuning_uniforms(
+	sky_falloff: float,
+	block_falloff: float,
+	sky_ambient: float,
+	min_cave: float
+) -> void:
+	_voxel_sky_falloff = clampf(sky_falloff, 0.25, 3.0)
+	_voxel_block_falloff = clampf(block_falloff, 0.25, 3.0)
+	_voxel_sky_ambient_strength = clampf(sky_ambient, 0.0, 1.5)
+	_voxel_min_cave_ambient = clampf(min_cave, 0.0, 0.25)
+	_apply_voxel_sky_colors_to_materials()
 
 
 func set_voxel_lighting_uniforms(enabled: bool, sky_energy: float) -> void:

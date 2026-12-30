@@ -140,7 +140,9 @@ public:
 			bool build_occluders,
 			bool build_separate_collision,
 			float seam_epsilon,
-			const PackedByteArray &snap_light = PackedByteArray()) const;
+			const PackedByteArray &snap_light = PackedByteArray(),
+			bool smooth_lighting = true,
+			bool emit_uniform_sky = false) const;
 };
 
 } // namespace godot

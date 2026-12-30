@@ -72,7 +72,9 @@ static func make_material(
 	metallic: float = 0.0,
 	metallic_specular: float = 0.5,
 	unshaded: bool = false,
-	no_cell_tint: bool = false
+	no_cell_tint: bool = false,
+	self_lit: bool = false,
+	emission_color: Color = Color(1.0, 0.92, 0.78, 1.0)
 ) -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
 	mat.albedo_texture = texture
@@ -86,6 +88,13 @@ static func make_material(
 		if unshaded
 		else BaseMaterial3D.SHADING_MODE_PER_PIXEL
 	)
+	if self_lit:
+		mat.emission_enabled = true
+		mat.emission = emission_color
+		mat.emission_energy_multiplier = 0.85
+		if texture != null:
+			mat.emission_texture = texture
+			mat.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
 	if no_cell_tint:
 		mat.set_meta("no_cell_tint", true)
 	if transparent:
@@ -146,6 +155,9 @@ static func build_boxes_mesh(
 	var mat_metallic := float(def.get("metallic"))
 	var mat_specular := float(def.get("metallic_specular"))
 	var mat_unshaded := bool(def.get("unshaded"))
+	var mat_self_lit := bool(def.get("self_lit"))
+	var mat_light_col_v: Variant = def.get("light_color")
+	var mat_light_col: Color = mat_light_col_v as Color if mat_light_col_v is Color else Color(1.0, 0.92, 0.78, 1.0)
 	var ctm_on := bool(def.get("ctm_enabled"))
 	var ctm_src := String(def.call("effective_ctm_source")) if ctm_on else ""
 
@@ -178,7 +190,9 @@ static func build_boxes_mesh(
 			mat_metallic,
 			mat_specular,
 			mat_unshaded,
-			bool(g["no_tint"])
+			bool(g["no_tint"]),
+			mat_self_lit,
+			mat_light_col
 		)
 		if use_ctm_tile and tex != null:
 			var tile_img := tex.get_image()

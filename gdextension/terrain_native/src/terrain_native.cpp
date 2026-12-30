@@ -207,9 +207,13 @@ void TerrainNative::_bind_methods() {
 					"build_occluders",
 					"build_separate_collision",
 					"seam_epsilon",
-					"snap_light"),
+					"snap_light",
+					"smooth_lighting",
+					"emit_uniform_sky"),
 			&TerrainNative::mesh_lod0_cubes,
-			DEFVAL(PackedByteArray()));
+			DEFVAL(PackedByteArray()),
+			DEFVAL(true),
+			DEFVAL(false));
 }
 
 PackedInt32Array TerrainNative::generate_chunk_heights(
@@ -1206,7 +1210,9 @@ Dictionary TerrainNative::mesh_lod0_cubes(
 		bool build_occluders,
 		bool build_separate_collision,
 		float seam_epsilon,
-		const PackedByteArray &snap_light) const {
+		const PackedByteArray &snap_light,
+		bool smooth_lighting,
+		bool emit_uniform_sky) const {
 	Dictionary out;
 	if (dims.x <= 0 || dims.y <= 0 || dims.z <= 0) {
 		return out;
@@ -1222,7 +1228,7 @@ Dictionary TerrainNative::mesh_lod0_cubes(
 	const uint8_t *snap_op_ptr = snap_opaque.ptr();
 	const uint8_t *snap_col_ptr = snap_colors.ptr();
 	const int32_t snap_col_size = snap_colors.size();
-	const bool use_vlight = snap_light.size() >= snap_total;
+	const bool use_vlight = snap_light.size() >= snap_total * 2;
 	const uint8_t *snap_light_ptr = use_vlight ? snap_light.ptr() : nullptr;
 
 	const uint8_t *cube_ptr = item_is_cube.ptr();
@@ -1292,20 +1298,31 @@ Dictionary TerrainNative::mesh_lod0_cubes(
 		return 3 - static_cast<int32_t>(solid_u) - static_cast<int32_t>(solid_v) - static_cast<int32_t>(solid_d);
 	};
 
-	auto snap_light_at = [&](int32_t sx, int32_t sy, int32_t sz) -> uint8_t {
+	// Returns packed 16-bit voxel light: [ byte0=(sky<<4)|r, byte1=(g<<4)|b ] -> (byte0 << 8) | byte1
+	auto snap_light_at = [&](int32_t sx, int32_t sy, int32_t sz) -> uint16_t {
 		if (!use_vlight) {
-			return 0xF0;
+			return static_cast<uint16_t>(0xF000);
 		}
 		if (sx < 0 || sy < 0 || sz < 0 || sx >= snap_dims.x || sy >= snap_dims.y || sz >= snap_dims.z) {
-			return (sy >= snap_dims.y) ? static_cast<uint8_t>(0xF0) : static_cast<uint8_t>(0);
+			return (sy >= snap_dims.y) ? static_cast<uint16_t>(0xF000) : static_cast<uint16_t>(0);
 		}
-		return snap_light_ptr[sx + sz * snap_dims.x + sy * snap_slice];
+		const int32_t off = (sx + sz * snap_dims.x + sy * snap_slice) * 2;
+		return static_cast<uint16_t>((static_cast<uint16_t>(snap_light_ptr[off]) << 8) | static_cast<uint16_t>(snap_light_ptr[off + 1]));
 	};
 
-	auto corner_light_packed = [&](int32_t ox, int32_t oy, int32_t oz, int32_t u_axis, int32_t v_axis, int32_t du, int32_t dv) -> uint16_t {
-		const uint8_t b0 = snap_light_at(ox, oy, oz);
-		int32_t sky_sum = (b0 >> 4) & 0x0F;
-		int32_t blk_sum = b0 & 0x0F;
+	auto corner_light_packed = [&](int32_t ox, int32_t oy, int32_t oz, int32_t u_axis, int32_t v_axis, int32_t du, int32_t dv) -> uint32_t {
+		const uint16_t p0 = snap_light_at(ox, oy, oz);
+		int32_t sky_sum = (p0 >> 12) & 0x0F;
+		int32_t r_sum = (p0 >> 8) & 0x0F;
+		int32_t g_sum = (p0 >> 4) & 0x0F;
+		int32_t b_sum = p0 & 0x0F;
+		if (!smooth_lighting) {
+			const uint32_t rb = static_cast<uint32_t>(r_sum * 17);
+			const uint32_t gb = static_cast<uint32_t>(g_sum * 17);
+			const uint32_t bb = static_cast<uint32_t>(b_sum * 17);
+			const uint32_t sb = static_cast<uint32_t>(sky_sum * 17);
+			return (rb << 24) | (gb << 16) | (bb << 8) | sb;
+		}
 		int32_t count = 1;
 
 		int32_t su[3] = { ox, oy, oz };
@@ -1315,15 +1332,19 @@ Dictionary TerrainNative::mesh_lod0_cubes(
 		const bool u_open = !is_ao_solid_snap(su[0], su[1], su[2]);
 		const bool v_open = !is_ao_solid_snap(sv[0], sv[1], sv[2]);
 		if (u_open) {
-			const uint8_t bu = snap_light_at(su[0], su[1], su[2]);
-			sky_sum += (bu >> 4) & 0x0F;
-			blk_sum += bu & 0x0F;
+			const uint16_t pu = snap_light_at(su[0], su[1], su[2]);
+			sky_sum += (pu >> 12) & 0x0F;
+			r_sum += (pu >> 8) & 0x0F;
+			g_sum += (pu >> 4) & 0x0F;
+			b_sum += pu & 0x0F;
 			++count;
 		}
 		if (v_open) {
-			const uint8_t bv = snap_light_at(sv[0], sv[1], sv[2]);
-			sky_sum += (bv >> 4) & 0x0F;
-			blk_sum += bv & 0x0F;
+			const uint16_t pv = snap_light_at(sv[0], sv[1], sv[2]);
+			sky_sum += (pv >> 12) & 0x0F;
+			r_sum += (pv >> 8) & 0x0F;
+			g_sum += (pv >> 4) & 0x0F;
+			b_sum += pv & 0x0F;
 			++count;
 		}
 		if (u_open || v_open) {
@@ -1331,15 +1352,20 @@ Dictionary TerrainNative::mesh_lod0_cubes(
 			sd[u_axis] += du;
 			sd[v_axis] += dv;
 			if (!is_ao_solid_snap(sd[0], sd[1], sd[2])) {
-				const uint8_t bd = snap_light_at(sd[0], sd[1], sd[2]);
-				sky_sum += (bd >> 4) & 0x0F;
-				blk_sum += bd & 0x0F;
+				const uint16_t pd = snap_light_at(sd[0], sd[1], sd[2]);
+				sky_sum += (pd >> 12) & 0x0F;
+				r_sum += (pd >> 8) & 0x0F;
+				g_sum += (pd >> 4) & 0x0F;
+				b_sum += pd & 0x0F;
 				++count;
 			}
 		}
-		const int32_t sky_b = std::clamp(static_cast<int32_t>(std::lround((static_cast<float>(sky_sum) / static_cast<float>(count)) * (255.0f / 15.0f))), 0, 255);
-		const int32_t blk_b = std::clamp(static_cast<int32_t>(std::lround((static_cast<float>(blk_sum) / static_cast<float>(count)) * (255.0f / 15.0f))), 0, 255);
-		return static_cast<uint16_t>((sky_b << 8) | blk_b);
+		const float scale = (255.0f / 15.0f) / static_cast<float>(count);
+		const uint32_t rb = static_cast<uint32_t>(std::clamp(static_cast<int32_t>(std::lround(static_cast<float>(r_sum) * scale)), 0, 255));
+		const uint32_t gb = static_cast<uint32_t>(std::clamp(static_cast<int32_t>(std::lround(static_cast<float>(g_sum) * scale)), 0, 255));
+		const uint32_t bb = static_cast<uint32_t>(std::clamp(static_cast<int32_t>(std::lround(static_cast<float>(b_sum) * scale)), 0, 255));
+		const uint32_t sb = static_cast<uint32_t>(std::clamp(static_cast<int32_t>(std::lround(static_cast<float>(sky_sum) * scale)), 0, 255));
+		return (rb << 24) | (gb << 16) | (bb << 8) | sb;
 	};
 
 	auto face_uv = [&](const Vector3 &pos, int32_t axis, int32_t sign_i) -> Vector2 {
@@ -1397,8 +1423,18 @@ Dictionary TerrainNative::mesh_lod0_cubes(
 	const int32_t off_arr[3] = { off_x, off_y, off_z };
 	const float size_arr[3] = { cell_size.x, cell_size.y, cell_size.z };
 
+	struct FaceLight {
+		uint32_t c[4];
+		bool operator==(const FaceLight &o) const {
+			return c[0] == o.c[0] && c[1] == o.c[1] && c[2] == o.c[2] && c[3] == o.c[3];
+		}
+		bool operator!=(const FaceLight &o) const {
+			return !(*this == o);
+		}
+	};
+
 	std::vector<int32_t> vis_mask;
-	std::vector<uint64_t> light_mask;
+	std::vector<FaceLight> light_mask;
 	std::vector<int8_t> occ_mask;
 
 	for (int32_t dir = 0; dir < 6; ++dir) {
@@ -1465,11 +1501,20 @@ Dictionary TerrainNative::mesh_lod0_cubes(
 						ao_sig = ao00 | (ao10 << 2) | (ao11 << 4) | (ao01 << 6);
 					}
 					if (use_vlight) {
-						const uint64_t l00 = corner_light_packed(ox, oy, oz, u_axis, v_axis, -1, -1);
-						const uint64_t l10 = corner_light_packed(ox, oy, oz, u_axis, v_axis, 1, -1);
-						const uint64_t l11 = corner_light_packed(ox, oy, oz, u_axis, v_axis, 1, 1);
-						const uint64_t l01 = corner_light_packed(ox, oy, oz, u_axis, v_axis, -1, 1);
-						light_mask[v_row + u] = l00 | (l10 << 16) | (l11 << 32) | (l01 << 48);
+						FaceLight fl;
+						if (smooth_lighting) {
+							fl.c[0] = corner_light_packed(ox, oy, oz, u_axis, v_axis, -1, -1);
+							fl.c[1] = corner_light_packed(ox, oy, oz, u_axis, v_axis, 1, -1);
+							fl.c[2] = corner_light_packed(ox, oy, oz, u_axis, v_axis, 1, 1);
+							fl.c[3] = corner_light_packed(ox, oy, oz, u_axis, v_axis, -1, 1);
+						} else {
+							const uint32_t flat_l = corner_light_packed(ox, oy, oz, u_axis, v_axis, 0, 0);
+							fl.c[0] = flat_l;
+							fl.c[1] = flat_l;
+							fl.c[2] = flat_l;
+							fl.c[3] = flat_l;
+						}
+						light_mask[v_row + u] = fl;
 					}
 					vis_mask[v_row + u] = (ao_sig << 23) | (color_code << 16) | (item & 0xFFFF);
 					if (want_shell) {
@@ -1498,13 +1543,9 @@ Dictionary TerrainNative::mesh_lod0_cubes(
 					const int32_t ao10 = (ao_sig >> 2) & 3;
 					const int32_t ao11 = (ao_sig >> 4) & 3;
 					const int32_t ao01 = (ao_sig >> 6) & 3;
-					const uint64_t lsig = use_vlight ? light_mask[u + v * u_dim] : 0;
-					const uint16_t l00 = static_cast<uint16_t>(lsig & 0xFFFF);
-					const uint16_t l10 = static_cast<uint16_t>((lsig >> 16) & 0xFFFF);
-					const uint16_t l11 = static_cast<uint16_t>((lsig >> 32) & 0xFFFF);
-					const uint16_t l01 = static_cast<uint16_t>((lsig >> 48) & 0xFFFF);
-					const bool l_merge_u = (!use_vlight) || (l00 == l10 && l01 == l11);
-					const bool l_merge_v = (!use_vlight) || (l00 == l01 && l10 == l11);
+					const FaceLight lsig = use_vlight ? light_mask[u + v * u_dim] : FaceLight{{ 0, 0, 0, 0 }};
+					const bool l_merge_u = (!use_vlight) || (lsig.c[0] == lsig.c[1] && lsig.c[3] == lsig.c[2]);
+					const bool l_merge_v = (!use_vlight) || (lsig.c[0] == lsig.c[3] && lsig.c[1] == lsig.c[2]);
 					const bool can_merge_u = l_merge_u && ((!use_ao) || (ao00 == ao10 && ao01 == ao11));
 					const bool can_merge_v = l_merge_v && ((!use_ao) || (ao00 == ao01 && ao10 == ao11));
 
@@ -1614,10 +1655,17 @@ Dictionary TerrainNative::mesh_lod0_cubes(
 					arr_cols.push_back(Color(b01 * eff.r, b01 * eff.g, b01 * eff.b, 1.0f));
 
 					if (use_vlight) {
-						const uint16_t lcs[4] = { l00, l10, l11, l01 };
 						for (int32_t ci = 0; ci < 4; ++ci) {
-							arr_custom0.push_back(static_cast<uint8_t>((lcs[ci] >> 8) & 0xFF));
-							arr_custom0.push_back(static_cast<uint8_t>(lcs[ci] & 0xFF));
+							const uint32_t packed_c = lsig.c[ci];
+							arr_custom0.push_back(static_cast<uint8_t>((packed_c >> 24) & 0xFF));
+							arr_custom0.push_back(static_cast<uint8_t>((packed_c >> 16) & 0xFF));
+							arr_custom0.push_back(static_cast<uint8_t>((packed_c >> 8) & 0xFF));
+							arr_custom0.push_back(static_cast<uint8_t>(packed_c & 0xFF));
+						}
+					} else if (emit_uniform_sky) {
+						for (int32_t ci = 0; ci < 4; ++ci) {
+							arr_custom0.push_back(0);
+							arr_custom0.push_back(0);
 							arr_custom0.push_back(0);
 							arr_custom0.push_back(255);
 						}
