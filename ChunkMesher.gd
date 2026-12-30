@@ -4494,7 +4494,8 @@ func _remove_transparent_chunk_node(chunk: Vector2i) -> void:
 func build_store_mesh(
 	store: VoxelSectionStore,
 	vertex_offset: Vector3 = Vector3.ZERO,
-	use_baked_ao: bool = true
+	use_baked_ao: bool = true,
+	local_light_engine: RefCounted = null
 ) -> ArrayMesh:
 	if store == null or _grid == null or _grid.mesh_library == null or store.cell_count() == 0:
 		return null
@@ -4537,6 +4538,27 @@ func build_store_mesh(
 	job.item_array_albedos = _item_array_albedos
 	job.item_array_roughness = _item_array_roughness
 	job.array_material = _chunk_array_material if use_texture_array_batching else null
+	job.use_vlight_materials = voxel_lighting_enabled and not job.debug_colors
+	job.smooth_lighting = smooth_lighting_enabled
+	job.voxel_sky_energy = _voxel_sky_energy
+	if job.use_vlight_materials and local_light_engine != null:
+		var any_non_uniform := false
+		var light_snap: Dictionary = {}
+		var cx0: int = floori(float(min_c.x) / 16.0)
+		var cx1: int = floori(float(max_c.x) / 16.0)
+		var cz0: int = floori(float(min_c.z) / 16.0)
+		var cz1: int = floori(float(max_c.z) / 16.0)
+		for cz in range(cz0, cz1 + 1):
+			for cx in range(cx0, cx1 + 1):
+				var ck := Vector2i(cx, cz)
+				if not bool(local_light_engine.call("is_neighborhood_uniform_sky", ck)):
+					any_non_uniform = true
+				var part_snap: Dictionary = local_light_engine.call("export_chunk_snapshot", ck)
+				for k_s: Variant in part_snap:
+					light_snap[k_s] = part_snap[k_s]
+		if any_non_uniform:
+			job.voxel_lighting = true
+			job.light_chunks = light_snap
 	job.native_mesher = _lod_native_mesher if use_native_lod0_mesher else null
 	job.palette_colors = PackedColorArray(ColorPaletteDBScript.colors())
 	job.needs_unpack = false
@@ -4638,8 +4660,12 @@ func build_store_mesh(
 			arrays[Mesh.ARRAY_TANGENT] = _build_tangents_for_normals(surface.normals)
 		if not surface.colors.is_empty():
 			arrays[Mesh.ARRAY_COLOR] = surface.colors
+		var flags: int = 0
+		if surface.custom0.size() == verts.size() * 4 and not surface.custom0.is_empty():
+			arrays[Mesh.ARRAY_CUSTOM0] = surface.custom0
+			flags |= Mesh.ARRAY_CUSTOM_RGBA8_UNORM << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
 
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, flags)
 		mesh.surface_set_material(mesh.get_surface_count() - 1, surface.material)
 
 	return mesh if mesh.get_surface_count() > 0 else null
@@ -4654,7 +4680,8 @@ func build_store_section_mesh(
 	store: VoxelSectionStore,
 	section_key: Vector3i,
 	vertex_offset: Vector3 = Vector3.ZERO,
-	use_baked_ao: bool = true
+	use_baked_ao: bool = true,
+	local_light_engine: RefCounted = null
 ) -> ArrayMesh:
 	if store == null or _grid == null or _grid.mesh_library == null:
 		return null
@@ -4699,6 +4726,13 @@ func build_store_section_mesh(
 	job.item_array_albedos = _item_array_albedos
 	job.item_array_roughness = _item_array_roughness
 	job.array_material = _chunk_array_material if use_texture_array_batching else null
+	job.use_vlight_materials = voxel_lighting_enabled and not job.debug_colors
+	job.smooth_lighting = smooth_lighting_enabled
+	job.voxel_sky_energy = _voxel_sky_energy
+	if job.use_vlight_materials and local_light_engine != null:
+		if not bool(local_light_engine.call("is_neighborhood_uniform_sky", col)):
+			job.voxel_lighting = true
+			job.light_chunks = local_light_engine.call("export_chunk_snapshot", col)
 	job.native_mesher = _lod_native_mesher if use_native_lod0_mesher else null
 	job.palette_colors = PackedColorArray(ColorPaletteDBScript.colors())
 	job.needs_unpack = false
@@ -4766,7 +4800,6 @@ func build_store_section_mesh(
 			for dy in range(-1, 2):
 				if dx == 0 and dy == 0 and dz == 0:
 					continue
-				var nsy: int = section_key.y + dy
 				var y_start: int = min_c.y - 1 if dy == -1 else (min_c.y + 16 if dy == 1 else min_c.y)
 				var y_end: int = y_start + (1 if dy != 0 else 16)
 				for wy in range(y_start, y_end):
@@ -4837,8 +4870,12 @@ func build_store_section_mesh(
 			arrays[Mesh.ARRAY_TANGENT] = _build_tangents_for_normals(surface.normals)
 		if not surface.colors.is_empty():
 			arrays[Mesh.ARRAY_COLOR] = surface.colors
+		var flags: int = 0
+		if surface.custom0.size() == verts.size() * 4 and not surface.custom0.is_empty():
+			arrays[Mesh.ARRAY_CUSTOM0] = surface.custom0
+			flags |= Mesh.ARRAY_CUSTOM_RGBA8_UNORM << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
 
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, flags)
 		mesh.surface_set_material(mesh.get_surface_count() - 1, surface.material)
 
 	return mesh if mesh.get_surface_count() > 0 else null

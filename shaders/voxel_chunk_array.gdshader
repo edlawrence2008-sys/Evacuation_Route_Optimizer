@@ -17,6 +17,9 @@ uniform float u_sky_falloff = 0.55;
 uniform float u_block_falloff = 0.85;
 uniform float u_block_light_energy = 0.85;
 uniform float u_min_cave_ambient = 0.0;
+// Per-instance world light modulation for moving SubLevels:
+// rgb = world block light floor, a = world sky multiplier (default 0,0,0,1 = unchanged).
+instance uniform vec4 u_instance_vlight = vec4(0.0, 0.0, 0.0, 1.0);
 
 varying flat int v_layer;
 varying float v_roughness;
@@ -41,8 +44,8 @@ void fragment() {
 		: mix(u_sky_horizon_color, u_ground_color, -wn.y);
 	sky_amb *= u_sky_ambient_strength;
 	if (u_voxel_light_enabled > 0.5) {
-		float sky_n = clamp(v_vlight.a, 0.0, 1.0);
-		vec3 blk_n = clamp(v_vlight.rgb, vec3(0.0), vec3(1.0));
+		float sky_n = clamp(v_vlight.a * u_instance_vlight.a, 0.0, 1.0);
+		vec3 blk_n = clamp(max(v_vlight.rgb, u_instance_vlight.rgb), vec3(0.0), vec3(1.0));
 		// Very soft Minecraft-inspired falloff (exact 0.0 when sky=0 / blk=0).
 		float sky = pow(sky_n, u_sky_falloff) * u_sky_light_energy;
 		vec3 blk = pow(blk_n, vec3(u_block_falloff)) * u_block_light_energy;

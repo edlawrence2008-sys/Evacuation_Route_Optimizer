@@ -27,6 +27,7 @@ const COLOR_PALETTE = preload("res://scripts/color_palette_db.gd")
 const ASH_SETTLER = preload("res://scripts/world/ash_settler.gd")
 const WORLD_FIRE = preload("res://scripts/world/world_fire.gd")
 const VOXEL_MESH_BUILDER = preload("res://scripts/world/voxel_mesh_builder.gd")
+const VOXEL_LIGHT_ENGINE = preload("res://scripts/world/voxel_light_engine.gd")
 const MAX_BURNING_CELLS: int = 64
 const ASH_SCAN_LIMIT: int = 32
 const COLLISION_DESTRUCTION_INTERVAL: float = 0.2
@@ -125,6 +126,10 @@ var _using_section_chunking: bool = false
 var _using_trimesh_collision: bool = false
 var _visual_offset: Vector3 = Vector3.ZERO
 var _last_rebuilt_sections_count: int = 0
+## Local VoxelLightEngine for self-contained interior lighting + cached world sample.
+var _local_light_engine: RefCounted = null
+var _last_world_light_cell: Vector3i = Vector3i(2147483647, 2147483647, 2147483647)
+var _world_light_vec: Vector4 = Vector4(0.0, 0.0, 0.0, 1.0)
 
 ## O(1) cached local & world AABB.
 var _local_aabb: AABB = AABB()
@@ -556,7 +561,101 @@ func has_block(cell: Vector3i) -> bool:
 	return store.has_cell(cell)
 
 
+func is_cbm_item(item: int) -> bool:
+	return ctm_grid != null and is_instance_valid(ctm_grid) and ctm_grid.is_cbm_item(item)
+
+
+func set_voxel_light_emitter(
+	cell: Vector3i,
+	level: int,
+	color: Color = Color(1.0, 0.90, 0.72, 1.0)
+) -> void:
+	if _local_light_engine == null:
+		return
+	var dirty: Array[Vector2i] = _local_light_engine.call("set_emitter", cell, level, color)
+	if not dirty.is_empty():
+		_rebuild(false)
+
+
+func remove_voxel_light_emitter(cell: Vector3i) -> void:
+	if _local_light_engine == null:
+		return
+	var dirty: Array[Vector2i] = _local_light_engine.call("remove_emitter", cell)
+	if not dirty.is_empty():
+		_rebuild(false)
+
+
+func _recompute_local_lighting() -> void:
+	if (
+		ctm_grid == null
+		or not is_instance_valid(ctm_grid)
+		or not ctm_grid.voxel_lighting_enabled
+		or store.cell_count() == 0
+	):
+		_local_light_engine = null
+		return
+	if _local_light_engine == null:
+		_local_light_engine = VOXEL_LIGHT_ENGINE.new(self)
+	var mesher: ChunkMesher = ctm_grid.get_mesher()
+	if mesher != null and _local_light_engine.has_method("set_opaque_cube_flags"):
+		_local_light_engine.call("set_opaque_cube_flags", mesher._item_opaque_cube_flags)
+	var chunk_bounds: Dictionary = {}
+	for col: Vector2i in store.get_column_chunks():
+		var sys: PackedInt32Array = store.get_chunk_section_ys(col)
+		if sys.is_empty():
+			continue
+		var min_sy: int = sys[0]
+		var max_sy: int = sys[0]
+		for sy_i: int in sys:
+			min_sy = mini(min_sy, sy_i)
+			max_sy = maxi(max_sy, sy_i)
+		chunk_bounds[col] = Vector2i(min_sy * 16, max_sy * 16 + 15)
+	_local_light_engine.call("precompute_chunks", chunk_bounds)
+
+
+func _apply_instance_vlight_to(mi: MeshInstance3D) -> void:
+	if mi != null and is_instance_valid(mi):
+		mi.set_instance_shader_parameter(&"u_instance_vlight", _world_light_vec)
+
+
+func _apply_instance_vlight_all() -> void:
+	if _visual != null:
+		_apply_instance_vlight_to(_visual)
+	for v: Variant in _section_visuals.values():
+		if v is MeshInstance3D:
+			_apply_instance_vlight_to(v as MeshInstance3D)
+
+
+func _update_world_light_sample(force: bool = false) -> void:
+	if (
+		ctm_grid == null
+		or not is_instance_valid(ctm_grid)
+		or not ctm_grid.voxel_lighting_enabled
+		or not is_inside_tree()
+	):
+		return
+	var center_w: Vector3 = world_aabb().get_center()
+	var wcell: Vector3i = ctm_grid.local_to_map(ctm_grid.to_local(center_w))
+	if not force and wcell == _last_world_light_cell:
+		return
+	_last_world_light_cell = wcell
+	var eng: RefCounted = ctm_grid.get_light_engine()
+	if eng == null:
+		return
+	var rgba: Vector4i = eng.call("get_light_rgba", wcell)
+	var next_vec := Vector4(
+		float(rgba.x) / 15.0,
+		float(rgba.y) / 15.0,
+		float(rgba.z) / 15.0,
+		float(rgba.w) / 15.0
+	)
+	if force or not next_vec.is_equal_approx(_world_light_vec):
+		_world_light_vec = next_vec
+		_apply_instance_vlight_all()
+
+
 func _physics_process(delta: float) -> void:
+	_update_world_light_sample()
 	if contact_damage_enabled:
 		_update_contact_damage(delta)
 	if collision_destruction_enabled:
@@ -1608,7 +1707,8 @@ func _rebuild_section_node(
 		store,
 		sec_key,
 		Vector3.ZERO,
-		use_ao
+		use_ao,
+		_local_light_engine
 	)
 	if sec_mesh == null:
 		return
@@ -1621,6 +1721,7 @@ func _rebuild_section_node(
 	if vis_range > 0.0:
 		mi.visibility_range_end = vis_range
 	add_child(mi)
+	_apply_instance_vlight_to(mi)
 	_section_visuals[sec_key] = mi
 	_section_meshes[sec_key] = sec_mesh
 
@@ -1707,6 +1808,7 @@ func _build_dynamic_collision_all() -> void:
 func _rebuild(sync_store: bool = true) -> void:
 	if sync_store or store.cell_count() != cells.size():
 		store.from_cell_dict(cells)
+	_recompute_local_lighting()
 	_clear_visuals()
 	_pending_sections.clear()
 	_using_trimesh_collision = freeze
@@ -1722,6 +1824,7 @@ func _rebuild(sync_store: bool = true) -> void:
 		for sec_key: Vector3i in sections:
 			_rebuild_section_node(sec_key, mesher, use_ao, vis_range)
 		_sync_primary_visual_ref()
+		_update_world_light_sample(true)
 		if not _using_trimesh_collision:
 			_build_dynamic_collision_all()
 		mass = clampf(float(cells.size()) * 0.15, 1.0, 500.0)
@@ -1744,6 +1847,7 @@ func _rebuild(sync_store: bool = true) -> void:
 	_visual.position = visual_offset
 	_visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	add_child(_visual)
+	_update_world_light_sample(true)
 	_last_rebuilt_sections_count = 1
 
 	if _using_trimesh_collision:
@@ -1813,7 +1917,8 @@ func _build_mesh() -> ArrayMesh:
 			var unified: ArrayMesh = mesher.build_store_mesh(
 				store,
 				Vector3.ZERO,
-				use_ao
+				use_ao,
+				_local_light_engine
 			)
 			if unified != null:
 				unified.set_meta(&"sublevel_visual_offset", -block_size * 0.5)
