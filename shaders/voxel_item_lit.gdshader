@@ -21,6 +21,8 @@ uniform float u_sky_falloff = 0.55;
 uniform float u_block_falloff = 0.85;
 uniform float u_block_light_energy = 0.85;
 uniform float u_min_cave_ambient = 0.0;
+uniform float u_upward_bounce_lift = 0.22;
+uniform vec3 u_bounce_warm_tint : source_color = vec3(1.06, 1.01, 0.93);
 instance uniform vec4 u_instance_vlight = vec4(0.0, 0.0, 0.0, 1.0);
 
 varying vec4 v_vlight;
@@ -39,9 +41,12 @@ void fragment() {
 	vec3 base_col = tex.rgb * u_albedo_color.rgb * COLOR.rgb;
 	ALBEDO = base_col;
 	vec3 wn = normalize(v_world_normal);
+	float up_bounce = clamp(-wn.y, 0.0, 1.0) * 0.75 + (1.0 - abs(wn.y)) * 0.35;
+	vec3 bounce_col = mix(u_ground_color, u_sky_horizon_color, 0.45) * u_bounce_warm_tint;
 	vec3 sky_amb = (wn.y >= 0.0)
 		? mix(u_sky_horizon_color, u_sky_top_color, wn.y)
-		: mix(u_sky_horizon_color, u_ground_color, -wn.y);
+		: mix(u_sky_horizon_color, mix(u_ground_color, bounce_col, 0.65), -wn.y);
+	sky_amb += bounce_col * (up_bounce * u_upward_bounce_lift);
 	sky_amb *= u_sky_ambient_strength;
 	if (u_voxel_light_enabled > 0.5) {
 		float sky_n = clamp(v_vlight.a * u_instance_vlight.a, 0.0, 1.0);

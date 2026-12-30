@@ -23,7 +23,9 @@ func _ready() -> void:
 		_light = _find_light(get_parent())
 	if _light != null:
 		_base_shadow_enabled = _light.shadow_enabled
-	_apply_power()
+	# Defer initial emitter registration so spawners/loaders that call add_child()
+	# before setting global_transform never register a ghost light at (0, 0, 0).
+	_apply_power.call_deferred()
 
 
 func _exit_tree() -> void:

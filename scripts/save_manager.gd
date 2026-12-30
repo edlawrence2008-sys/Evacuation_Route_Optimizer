@@ -1273,19 +1273,25 @@ func _apply_manifest(manifest: Dictionary) -> void:
 				var child_props: Dictionary = group.get("props", {})
 				_apply_saved_props(target, child_props)
 
-			scene_root.add_child(instance)
-			# Keep restored placeables in the same group used by the save scan,
-			# even if a scene forgets to register itself. This keeps them alive
-			# through the next save/load cycle too.
-			instance.add_to_group("placeables")
 			var values: Array = entry.get("xform", [])
+			var restored_xform := Transform3D.IDENTITY
 			if values.size() == 12:
-				instance.global_transform = Transform3D(
+				restored_xform = Transform3D(
 					Vector3(values[0], values[1], values[2]),
 					Vector3(values[3], values[4], values[5]),
 					Vector3(values[6], values[7], values[8]),
 					Vector3(values[9], values[10], values[11])
 				)
+				# Set transform before add_child so _ready() hooks (like LogicLampComponent)
+				# see the saved world position instead of spawning a ghost emitter at (0, 0, 0).
+				instance.transform = restored_xform
+			scene_root.add_child(instance)
+			# Keep restored placeables in the same group used by the save scan,
+			# even if a scene forgets to register itself. This keeps them alive
+			# through the next save/load cycle too.
+			instance.add_to_group("placeables")
+			if values.size() == 12:
+				instance.global_transform = restored_xform
 			restored_placeables.append({
 				"node": instance,
 				"sublevel": int(entry.get("sublevel", -1)),
