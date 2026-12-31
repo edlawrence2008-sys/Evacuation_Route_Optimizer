@@ -9,8 +9,12 @@ extends Node3D
 const CLOUD_SHADER: Shader = preload(
 	"res://shaders/minecraft_clouds.gdshader"
 )
+const VOLUMETRIC_CLOUD_SHADER: Shader = preload(
+	"res://shaders/volumetric_voxel_clouds.gdshader"
+)
 
 @export_group("Common")
+@export var use_volumetric_clouds: bool = true
 @export var sun_path: NodePath = NodePath(
 	"../CycleController/DirectionalLight3D"
 )
@@ -42,20 +46,40 @@ const CLOUD_SHADER: Shader = preload(
 @export var secondary_speed: float = 1.0
 @export var secondary_color: Color = Color(0.92, 0.95, 1.0, 0.55)
 
+@export_group("Volumetric Voxel Clouds")
+@export var volumetric_base_height: float = 128.0
+@export var volumetric_thickness: float = 48.0
+@export var volumetric_voxel_size: float = 16.0
+@export var volumetric_max_distance: float = 1100.0
+@export_range(24, 128) var volumetric_steps: int = 96
+@export_range(0.0005, 0.01, 0.0001) var volumetric_noise_scale: float = 0.0028
+@export_range(0.0, 2.0, 0.01) var volumetric_silver_lining: float = 0.45
+
 var _sun: DirectionalLight3D = null
 var _layers: Array[Dictionary] = []
+var _volumetric_node: MeshInstance3D = null
+var _volumetric_mat: ShaderMaterial = null
+var _wind_offset: Vector2 = Vector2.ZERO
+var _cycle_controller: Node = null
 
 
 func _ready() -> void:
 	add_to_group("minecraft_clouds")
 	_sun = get_node_or_null(sun_path) as DirectionalLight3D
+	_cycle_controller = get_tree().get_first_node_in_group("CycleControllers")
 	_build_layers()
 	_update_colors(1.0)
 
 
-## Rebuilds both cloud layers from the current exported coverage/height/speed
-## values. Called by the Graphics menu when cloud coverage changes.
+## Rebuilds clouds from the current exported values. Called by the Graphics
+## menu when cloud coverage changes (volumetric mode updates uniforms directly).
 func rebuild_layers() -> void:
+	if is_instance_valid(_volumetric_node):
+		remove_child(_volumetric_node)
+		_volumetric_node.queue_free()
+	_volumetric_node = null
+	_volumetric_mat = null
+
 	for layer: Dictionary in _layers:
 		var node: Node3D = layer.get("node") as Node3D
 
@@ -80,6 +104,9 @@ func set_coverage(primary: float, secondary: float) -> void:
 
 	primary_coverage = next_primary
 	secondary_coverage = next_secondary
+	if use_volumetric_clouds and _volumetric_mat != null:
+		_volumetric_mat.set_shader_parameter("u_coverage", primary_coverage)
+		return
 	rebuild_layers()
 
 
@@ -88,6 +115,9 @@ func set_speed_scale(value: float) -> void:
 
 
 func _build_layers() -> void:
+	if use_volumetric_clouds:
+		_build_volumetric_layer()
+		return
 	_add_layer(
 		"PrimaryClouds",
 		primary_height,
@@ -114,7 +144,54 @@ func _build_layers() -> void:
 	)
 
 
+func _build_volumetric_layer() -> void:
+	var box := BoxMesh.new()
+	var span: float = maxf(volumetric_max_distance * 2.1, 512.0)
+	box.size = Vector3(span, maxf(volumetric_thickness + 8.0, 24.0), span)
+
+	_volumetric_mat = ShaderMaterial.new()
+	_volumetric_mat.shader = VOLUMETRIC_CLOUD_SHADER
+	_volumetric_mat.render_priority = RenderOrder.CLOUDS_NEAR
+	_volumetric_mat.set_shader_parameter("u_cloud_base", volumetric_base_height)
+	_volumetric_mat.set_shader_parameter("u_cloud_thickness", volumetric_thickness)
+	_volumetric_mat.set_shader_parameter("u_voxel_size", volumetric_voxel_size)
+	_volumetric_mat.set_shader_parameter("u_noise_scale", volumetric_noise_scale)
+	_volumetric_mat.set_shader_parameter("u_coverage", primary_coverage)
+	_volumetric_mat.set_shader_parameter("u_wind_offset", _wind_offset)
+	_volumetric_mat.set_shader_parameter("u_max_distance", volumetric_max_distance)
+	_volumetric_mat.set_shader_parameter("u_fade_start", volumetric_max_distance * 0.48)
+	_volumetric_mat.set_shader_parameter("u_steps", volumetric_steps)
+	_volumetric_mat.set_shader_parameter("u_silver_lining", volumetric_silver_lining)
+
+	_volumetric_node = MeshInstance3D.new()
+	_volumetric_node.name = "VolumetricCloudProxy"
+	_volumetric_node.mesh = box
+	_volumetric_node.material_override = _volumetric_mat
+	_volumetric_node.position = Vector3(0.0, volumetric_base_height + volumetric_thickness * 0.5, 0.0)
+	_volumetric_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_volumetric_node.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	_volumetric_node.extra_cull_margin = volumetric_max_distance
+	add_child(_volumetric_node)
+
+
 func _process(delta: float) -> void:
+	if use_volumetric_clouds and _volumetric_node != null:
+		_wind_offset.x += primary_speed * speed_scale * delta
+		_wind_offset.y += primary_speed * 0.32 * speed_scale * delta
+		var vp := get_viewport()
+		var cam := vp.get_camera_3d() if vp != null else null
+		if cam != null:
+			_volumetric_node.global_position = Vector3(
+				cam.global_position.x,
+				volumetric_base_height + volumetric_thickness * 0.5,
+				cam.global_position.z
+			)
+		if _volumetric_mat != null:
+			_volumetric_mat.set_shader_parameter("u_wind_offset", _wind_offset)
+		_update_colors(delta)
+		_update_layer_priorities()
+		return
+
 	for layer: Dictionary in _layers:
 		var node: Node3D = layer["node"]
 		var span: float = layer["span"]
@@ -137,13 +214,25 @@ func _process(delta: float) -> void:
 ## - Above a layer: draw after WORLD_TRANSPARENT so clouds blend over water/glass
 ##   below them instead of letting distant water/CTM draw on top of clouds.
 func _update_layer_priorities() -> void:
-	if _layers.size() < 2:
-		return
 	var vp := get_viewport()
 	var cam := vp.get_camera_3d() if vp != null else null
 	if cam == null:
 		return
 	var cam_y: float = cam.global_position.y
+
+	if use_volumetric_clouds and _volumetric_mat != null:
+		var deck_top: float = volumetric_base_height + volumetric_thickness
+		var target_prio: int = (
+			RenderOrder.CLOUDS_ABOVE_NEAR
+			if cam_y > deck_top
+			else RenderOrder.CLOUDS_NEAR
+		)
+		if _volumetric_mat.render_priority != target_prio:
+			_volumetric_mat.render_priority = target_prio
+		return
+
+	if _layers.size() < 2:
+		return
 	var primary_node: Node3D = _layers[0]["node"]
 	var secondary_node: Node3D = _layers[1]["node"]
 	var primary_mat: ShaderMaterial = _layers[0]["material"]
@@ -537,14 +626,50 @@ func _build_cloud_mask(
 func _update_colors(_delta: float) -> void:
 	var day_factor: float = 1.0
 	var sun_tint: Color = Color.WHITE
+	var sun_dir: Vector3 = Vector3(0.45, 0.78, 0.42)
 
 	if is_instance_valid(_sun):
 		day_factor = clampf(_sun.light_energy, 0.0, 1.0)
 		sun_tint = _sun.light_color
+		sun_dir = _sun.global_transform.basis.z.normalized()
 
 	var blend: float = smoothstep(0.0, 0.85, day_factor)
 	var tint: Color = night_tint.lerp(sun_tint, blend)
 	var brightness: float = lerpf(0.32, 1.0, blend)
+
+	if use_volumetric_clouds and _volumetric_mat != null:
+		var horizon_col := Color(0.66, 0.85, 0.98)
+		var storm_flash: float = 0.0
+		var storm_col := Color(0.82, 0.88, 1.0)
+		if is_instance_valid(_cycle_controller):
+			var cc := _cycle_controller
+			if "_sky_horizon" in cc:
+				horizon_col = cc.get("_sky_horizon")
+			if "_storm_flash" in cc:
+				storm_flash = float(cc.get("_storm_flash")) * maxf(float(cc.get("storm_strength")), 0.0)
+			if "storm_flash_color" in cc:
+				storm_col = cc.get("storm_flash_color")
+			if "_sun_dir" in cc:
+				sun_dir = (cc.get("_sun_dir") as Vector3).normalized()
+		else:
+			_cycle_controller = get_tree().get_first_node_in_group("CycleControllers")
+
+		var lit_col := Color(
+			tint.r * brightness * 1.04,
+			tint.g * brightness * 1.02,
+			tint.b * brightness * 1.00,
+			1.0
+		)
+		var shade_day := Color(0.56, 0.66, 0.80, 1.0)
+		var shade_night := Color(0.06, 0.09, 0.19, 1.0)
+		var shade_col := shade_night.lerp(shade_day, blend)
+		_volumetric_mat.set_shader_parameter("u_sun_dir", sun_dir)
+		_volumetric_mat.set_shader_parameter("u_lit_color", lit_col)
+		_volumetric_mat.set_shader_parameter("u_shade_color", shade_col)
+		_volumetric_mat.set_shader_parameter("u_horizon_color", horizon_col)
+		_volumetric_mat.set_shader_parameter("u_storm_flash", storm_flash)
+		_volumetric_mat.set_shader_parameter("u_storm_flash_color", storm_col)
+		return
 
 	for layer: Dictionary in _layers:
 		var material: ShaderMaterial = layer["material"]
