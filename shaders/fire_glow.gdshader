@@ -1,13 +1,14 @@
 shader_type spatial;
 
 // Pixelated additive warm-orange glow halo matching vFire's ENT:Draw glowCalls
-// (`Color(255, 100, 10)`). Snapped to exact 1/16 m world texels with 4x4 ordered
-// Bayer dithering so the halo integrates seamlessly with voxel pixel art.
+// (`Color(255, 100, 10)`). Driven by VFireNode state (2..7; Tiny state 1 skips
+// glow just like vFire) and snapped to exact 1/16 m world texels with 4x4
+// ordered Bayer dithering.
 //
 // INSTANCE_CUSTOM layout:
-//   x : deterministic cell seed (0..1)
-//   y : fire intensity (0.15..1.0)
-//   z : neighbor_heat (0.0..1.0)
+//   x : deterministic fire seed (0..1)
+//   y : normalized fire state magnitude (0.0..1.0 from states 2..7)
+//   z : base_radius (metres)
 //   w : unused
 
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled;
@@ -15,14 +16,13 @@ render_mode unshaded, blend_add, depth_draw_never, cull_disabled;
 uniform sampler2D depth_texture : hint_depth_texture, repeat_disable, filter_nearest;
 
 uniform vec3 glow_color : source_color = vec3(1.00, 0.39, 0.04); // vFire RGB(255, 100, 10)
-uniform float glow_strength : hint_range(0.0, 2.0) = 0.42;
+uniform float glow_strength : hint_range(0.0, 2.0) = 0.40;
 uniform float pixel_density : hint_range(4.0, 32.0) = 16.0; // exact 1/16 m world texels
-uniform float step_fps : hint_range(0.0, 60.0) = 14.0;
 uniform float proximity_fade_distance : hint_range(0.0, 1.5) = 0.25;
 
 varying vec2 v_quad_size;
 varying float v_pulse;
-varying float v_intensity;
+varying float v_mag;
 
 
 float bayer4x4(vec2 cell) {
@@ -40,16 +40,14 @@ float bayer4x4(vec2 cell) {
 
 void vertex() {
 	float seed = INSTANCE_CUSTOM.x;
-	float intensity = clamp(INSTANCE_CUSTOM.y, 0.15, 1.0);
-	float neighbor_heat = clamp(INSTANCE_CUSTOM.z, 0.0, 1.0);
+	float mag = clamp(INSTANCE_CUSTOM.y, 0.0, 1.0);
+	float base_r = max(INSTANCE_CUSTOM.z, 0.25);
 
-	float t = (step_fps > 0.5) ? (floor(TIME * step_fps) / step_fps) : TIME;
-	float pulse = 0.86 + 0.14 * sin(t * 7.5 + seed * 19.3) + 0.07 * sin(t * 15.2 + seed * 7.1);
-
-	float diam = mix(0.85, 1.65, intensity) * mix(1.0, 1.25, neighbor_heat) * pulse;
+	float pulse = 0.86 + 0.14 * sin(TIME * 8.5 + seed * 19.3) + 0.07 * sin(TIME * 17.2 + seed * 7.1);
+	float diam = (base_r * 2.8 + 0.55) * pulse;
 	vec2 qsize = vec2(diam);
 
-	vec3 world_pos = MODEL_MATRIX[3].xyz + vec3(0.0, 0.30 * intensity, 0.0);
+	vec3 world_pos = MODEL_MATRIX[3].xyz + vec3(0.0, base_r * 0.55 + 0.18, 0.0);
 	mat4 bill = mat4(
 		MAIN_CAM_INV_VIEW_MATRIX[0],
 		MAIN_CAM_INV_VIEW_MATRIX[1],
@@ -61,7 +59,7 @@ void vertex() {
 
 	v_quad_size = qsize;
 	v_pulse = pulse;
-	v_intensity = intensity;
+	v_mag = mag;
 	VERTEX.xy = VERTEX.xy * qsize;
 }
 
@@ -78,9 +76,8 @@ void fragment() {
 	}
 
 	float falloff = pow(clamp(1.0 - r, 0.0, 1.0), 2.1);
-	// Ordered 4x4 pixel dithering for crisp pixel-art halo edge
 	float dither = bayer4x4(texel_coord);
-	if (falloff < dither * 0.45) {
+	if (falloff < dither * 0.48) {
 		discard;
 	}
 
@@ -90,11 +87,11 @@ void fragment() {
 	float depth_diff = max(-scene_view.z - (-VERTEX.z), 0.0);
 	float prox = clamp(smoothstep(0.0, max(proximity_fade_distance, 0.01), depth_diff), 0.0, 1.0);
 
-	float strength = falloff * glow_strength * v_intensity * v_pulse * prox;
+	float strength = falloff * glow_strength * v_mag * v_pulse * prox;
 	if (strength <= 0.01) {
 		discard;
 	}
 
-	ALBEDO = glow_color * (1.2 + falloff * 0.8);
-	ALPHA = clamp(strength, 0.0, 0.85);
+	ALBEDO = glow_color * (1.25 + falloff * 0.85);
+	ALPHA = clamp(strength, 0.0, 0.80);
 }

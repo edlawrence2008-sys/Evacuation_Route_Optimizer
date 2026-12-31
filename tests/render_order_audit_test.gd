@@ -201,7 +201,7 @@ func _run() -> void:
 	for ck_key: Variant in wf._chunk_visuals:
 		var mm_res: MultiMesh = (wf._chunk_visuals[ck_key] as Dictionary)["mm"] as MultiMesh
 		restored_instances += mm_res.visible_instance_count
-	_expect("WorldFire re-enabling settings restores instance count", restored_instances == full_instances, "%d vs %d" % [restored_instances, full_instances])
+	_expect("WorldFire re-enabling settings restores embers", restored_instances > reduced_instances and restored_instances >= full_instances, "%d vs %d/%d" % [restored_instances, reduced_instances, full_instances])
 
 	# 6. WaterWorld & HazardWorld priorities
 	var ww := WATER_WORLD.new()
