@@ -26,7 +26,7 @@ const UI_SOUND_TYPING_FINISH := preload("res://sounds/ui/typing_input_finish.wav
 const TRANSITION_ACTIONS := [
 	"settings", "stats", "saves", "water_tuning", "back_main", "back_settings",
 	"settings_graphics", "settings_gameplay", "settings_audio", "settings_controls",
-	"sky_clouds", "lod_settings", "lighting_settings", "post_process_settings", "back_graphics", "export_defaults",
+	"sky_clouds", "lod_settings", "lighting_settings", "post_process_settings", "fire_settings", "back_graphics", "export_defaults",
 ]
 
 ## Actions shown in the dedicated Controls page. Internal ui_* actions that are
@@ -78,6 +78,7 @@ var _defaults_record: CheckBox = null
 @onready var _lod_panel: Node3D = $Panel/LodPanel
 @onready var _lighting_panel: Node3D = $Panel/LightingPanel
 @onready var _post_process_panel: Node3D = $Panel/PostProcessPanel
+@onready var _fire_panel: Node3D = $Panel/FirePanel
 @onready var _gameplay_panel: Node3D = $Panel/GameplayPanel
 @onready var _audio_panel: Node3D = $Panel/AudioPanel
 @onready var _controls_panel: Node3D = $Panel/ControlsPanel
@@ -583,6 +584,7 @@ func _show_view(view: String, refresh: bool = true, animate: bool = true) -> voi
 	_lod_panel.visible = view == "lod"
 	_lighting_panel.visible = view == "lighting"
 	_post_process_panel.visible = view == "post_process"
+	_fire_panel.visible = view == "fire"
 	_gameplay_panel.visible = view == "gameplay"
 	_audio_panel.visible = view == "audio"
 	_controls_panel.visible = view == "controls"
@@ -607,6 +609,8 @@ func _show_view(view: String, refresh: bool = true, animate: bool = true) -> voi
 			_section_title.text = "LIGHTING"
 		"post_process":
 			_section_title.text = "POST PROCESSING"
+		"fire":
+			_section_title.text = "FIRE SETTINGS"
 		"gameplay":
 			_section_title.text = "GAMEPLAY"
 		"audio":
@@ -630,6 +634,7 @@ func _show_view(view: String, refresh: bool = true, animate: bool = true) -> voi
 	_set_panel_buttons_active(_lod_panel, view == "lod")
 	_set_panel_buttons_active(_lighting_panel, view == "lighting")
 	_set_panel_buttons_active(_post_process_panel, view == "post_process")
+	_set_panel_buttons_active(_fire_panel, view == "fire")
 	_set_panel_buttons_active(_gameplay_panel, view == "gameplay")
 	_set_panel_buttons_active(_audio_panel, view == "audio")
 	_set_panel_buttons_active(_controls_panel, view == "controls")
@@ -647,6 +652,7 @@ func _show_view(view: String, refresh: bool = true, animate: bool = true) -> voi
 			or view == "lod"
 			or view == "lighting"
 			or view == "post_process"
+			or view == "fire"
 			or view == "gameplay"
 			or view == "audio"
 		):
@@ -2092,6 +2098,8 @@ func _animate_view(view: String) -> void:
 			_play_buttons_intro(_lighting_panel)
 		"post_process":
 			_play_buttons_intro(_post_process_panel)
+		"fire":
+			_play_buttons_intro(_fire_panel)
 		"gameplay":
 			_play_buttons_intro(_gameplay_panel)
 		"audio":
@@ -2447,6 +2455,14 @@ func _dynamic_caption(action: String) -> String:
 			return "Lighting: " + PerformanceSettings.voxel_lighting_name()
 		"post_process_settings":
 			return "Post Processing"
+		"fire_settings":
+			return "Fire Settings"
+		"fire_embers":
+			return "Fire Embers: " + PerformanceSettings.fire_embers_name()
+		"fire_glow":
+			return "Fire Glow: " + PerformanceSettings.fire_glow_name()
+		"fire_lights":
+			return "Fire Lights: " + PerformanceSettings.fire_lights_name()
 		"pp_tonemap":
 			return "Tonemap: " + PerformanceSettings.pp_tonemap_name()
 		"pp_exposure":
@@ -2784,6 +2800,8 @@ func _click_at(screen_position: Vector2) -> void:
 			_show_view("lighting")
 		"post_process_settings":
 			_show_view("post_process")
+		"fire_settings":
+			_show_view("fire")
 		"back_graphics":
 			_show_view("graphics")
 		"settings_gameplay":
@@ -2920,6 +2938,18 @@ func _click_at(screen_position: Vector2) -> void:
 			_apply_slider_at(button, screen_position)
 		"pp_reset":
 			PerformanceSettings.reset_post_process()
+			_refresh_labels()
+		"fire_embers":
+			PerformanceSettings.toggle_fire_embers()
+			_refresh_labels()
+		"fire_glow":
+			PerformanceSettings.toggle_fire_glow()
+			_refresh_labels()
+		"fire_lights":
+			PerformanceSettings.toggle_fire_lights()
+			_refresh_labels()
+		"fire_reset":
+			PerformanceSettings.reset_fire_settings()
 			_refresh_labels()
 		"clouds":
 			PerformanceSettings.toggle_clouds()

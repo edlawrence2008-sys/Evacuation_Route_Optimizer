@@ -31,6 +31,7 @@ const UI_SOUND_ACCEPT := preload("res://sounds/ui/accept.wav")
 @onready var _sky_clouds_panel: Node3D = $Panel/SkyCloudsPanel
 @onready var _lod_panel: Node3D = $Panel/LodPanel
 @onready var _lighting_panel: Node3D = $Panel/LightingPanel
+@onready var _fire_panel: Node3D = $Panel/FirePanel
 @onready var _gameplay_panel: Node3D = $Panel/GameplayPanel
 @onready var _audio_panel: Node3D = $Panel/AudioPanel
 @onready var _saves_overlay: Node3D = $Camera3D/SavesOverlay
@@ -146,6 +147,7 @@ func _show_view(view: String, refresh: bool = true, animate: bool = true) -> voi
 	_sky_clouds_panel.visible = view == "sky_clouds"
 	_lod_panel.visible = view == "lod"
 	_lighting_panel.visible = view == "lighting"
+	_fire_panel.visible = view == "fire"
 	_gameplay_panel.visible = view == "gameplay"
 	_audio_panel.visible = view == "audio"
 
@@ -172,6 +174,10 @@ func _show_view(view: String, refresh: bool = true, animate: bool = true) -> voi
 			_section_title.text = "SKY & CLOUDS"
 		"lod":
 			_section_title.text = "LOD SETTINGS"
+		"lighting":
+			_section_title.text = "LIGHTING"
+		"fire":
+			_section_title.text = "FIRE SETTINGS"
 		"gameplay":
 			_section_title.text = "GAMEPLAY"
 		"audio":
@@ -184,6 +190,7 @@ func _show_view(view: String, refresh: bool = true, animate: bool = true) -> voi
 	_set_panel_buttons_active(_sky_clouds_panel, view == "sky_clouds")
 	_set_panel_buttons_active(_lod_panel, view == "lod")
 	_set_panel_buttons_active(_lighting_panel, view == "lighting")
+	_set_panel_buttons_active(_fire_panel, view == "fire")
 	_set_panel_buttons_active(_gameplay_panel, view == "gameplay")
 	_set_panel_buttons_active(_audio_panel, view == "audio")
 	_set_hover(null)
@@ -242,6 +249,8 @@ func _animate_view(view: String) -> void:
 			_play_buttons_intro(_lod_panel)
 		"lighting":
 			_play_buttons_intro(_lighting_panel)
+		"fire":
+			_play_buttons_intro(_fire_panel)
 		"gameplay":
 			_play_buttons_intro(_gameplay_panel)
 		"audio":
@@ -517,6 +526,8 @@ func _click_at(screen_position: Vector2) -> void:
 			_show_view("lod")
 		"lighting_settings":
 			_show_view("lighting")
+		"fire_settings":
+			_show_view("fire")
 		"back_graphics":
 			_show_view("graphics")
 		"settings_gameplay":
@@ -679,6 +690,18 @@ func _click_at(screen_position: Vector2) -> void:
 		"lod_reset":
 			PerformanceSettings.reset_lod_settings()
 			_refresh_labels()
+		"fire_embers":
+			PerformanceSettings.toggle_fire_embers()
+			_refresh_labels()
+		"fire_glow":
+			PerformanceSettings.toggle_fire_glow()
+			_refresh_labels()
+		"fire_lights":
+			PerformanceSettings.toggle_fire_lights()
+			_refresh_labels()
+		"fire_reset":
+			PerformanceSettings.reset_fire_settings()
+			_refresh_labels()
 		"fps":
 			PerformanceSettings.cycle_fps()
 			_refresh_labels()
@@ -725,6 +748,7 @@ func _open_saves() -> void:
 	_set_panel_buttons_active(_sky_clouds_panel, false)
 	_set_panel_buttons_active(_lod_panel, false)
 	_set_panel_buttons_active(_lighting_panel, false)
+	_set_panel_buttons_active(_fire_panel, false)
 	_set_panel_buttons_active(_gameplay_panel, false)
 	_set_panel_buttons_active(_audio_panel, false)
 	_set_hover(null)
@@ -891,6 +915,14 @@ func _dynamic_caption(action: String) -> String:
 			return "LOD: " + PerformanceSettings.lod_enabled_name()
 		"lighting_settings":
 			return "Lighting: " + PerformanceSettings.voxel_lighting_name()
+		"fire_settings":
+			return "Fire Settings"
+		"fire_embers":
+			return "Fire Embers: " + PerformanceSettings.fire_embers_name()
+		"fire_glow":
+			return "Fire Glow: " + PerformanceSettings.fire_glow_name()
+		"fire_lights":
+			return "Fire Lights: " + PerformanceSettings.fire_lights_name()
 		"lod_enabled":
 			return "Distance LOD: " + PerformanceSettings.lod_enabled_name()
 		"lod1_extra":

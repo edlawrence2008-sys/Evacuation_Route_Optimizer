@@ -13,6 +13,7 @@
 [ext_resource type="PackedScene" path="res://scenes/menu/settings/sky_clouds_menu.tscn" id="11_sky_clouds"]
 [ext_resource type="PackedScene" path="res://scenes/menu/settings/lod_menu.tscn" id="12_lod"]
 [ext_resource type="PackedScene" path="res://scenes/menu/settings/lighting_menu.tscn" id="13_lighting"]
+[ext_resource type="PackedScene" path="res://scenes/menu/settings/fire_menu.tscn" id="14_fire"]
 
 [sub_resource type="Environment" id="Env_menu"]
 background_mode = 1
@@ -269,6 +270,8 @@ visible = false
 [node name="LodPanel" parent="Panel" instance=ExtResource("12_lod")]
 
 [node name="LightingPanel" parent="Panel" instance=ExtResource("13_lighting")]
+
+[node name="FirePanel" parent="Panel" instance=ExtResource("14_fire")]
 
 [node name="GameplayPanel" parent="Panel" unique_id=1665189672 instance=ExtResource("4_gameplay")]
 

@@ -1,0 +1,39 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" uid="uid://dth7evi1dnfpi" path="res://scenes/menu/pause_button_3d.tscn" id="1_btn"]
+
+[node name="FirePanel" type="Node3D"]
+visible = false
+
+[node name="LeftColumn" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.68, 0, 0.035)
+
+[node name="FireEmbers" parent="LeftColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, 0.24, 0)
+action = &"fire_embers"
+caption = "Fire Embers"
+
+[node name="FireGlow" parent="LeftColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, 0.0, 0)
+action = &"fire_glow"
+caption = "Fire Glow"
+
+[node name="RightColumn" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.68, 0, 0.035)
+
+[node name="FireLights" parent="RightColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, 0.24, 0)
+action = &"fire_lights"
+caption = "Fire Lights"
+
+[node name="FireReset" parent="RightColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, 0.0, 0)
+action = &"fire_reset"
+caption = "Reset Fire"
+
+[node name="FireBack" parent="." instance=ExtResource("1_btn")]
+position = Vector3(0, -0.42, 0.035)
+action = &"back_graphics"
+caption = "Back"
+label_size = 24
+keep_label_aspect = true

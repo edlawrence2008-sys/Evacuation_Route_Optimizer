@@ -12,8 +12,17 @@ extends Node
 
 const BLOCK_MATERIALS = preload("res://scripts/block_materials.gd")
 const FIRE_SHADER = preload("res://shaders/fire_procedural.gdshader")
+const FIRE_GLOW_SHADER = preload("res://shaders/fire_glow.gdshader")
 const MAX_FIRE_LIGHTS: int = 3
 const LIGHT_CLUSTER_DIST_SQ: float = 36.0 # 6.0 m cluster separation
+const TOP_BASE_PUFFS: int = 5
+const TOP_FLAME_TONGUES: int = 4
+const TOP_EMBERS: int = 2
+const SIDE_BASE_PUFFS: int = 2
+const SIDE_FLAME_TONGUES: int = 2
+const SIDE_EMBERS: int = 1
+const MAX_PARTICLES_PER_CELL: int = 20
+const GROWTH_RAMP_SECONDS: float = 1.5
 const NEIGHBOURS_6: Array[Vector3i] = [
 	Vector3i(0, 1, 0),
 	Vector3i(0, -1, 0),
@@ -42,7 +51,7 @@ const SUSTAINED_FLAMMABILITY: float = 0.15
 ## Chance per neighbour per tick = flammability * this.
 const SPREAD_CHANCE_SCALE: float = 0.65
 const MAX_BURNING_CELLS: int = 96
-const MAX_FLAME_INSTANCES: int = MAX_BURNING_CELLS * 4
+const MAX_FLAME_INSTANCES: int = MAX_BURNING_CELLS * MAX_PARTICLES_PER_CELL
 const ASH_PANEL_NAME: String = "Auto_Panel_Bottom_ash"
 const ASH_SCAN_LIMIT: int = 32
 const SMOKE_SAMPLES_PER_TICK: int = 3
@@ -56,16 +65,24 @@ var max_burning_cells: int = MAX_BURNING_CELLS
 var burn_fuel: float = BURN_FUEL
 var damage_radius: float = DAMAGE_RADIUS
 var damage_per_tick: float = DAMAGE_PER_TICK
+## Runtime graphics toggles (all ON by default; synced from PerformanceSettings).
+var embers_enabled: bool = true
+var glow_enabled: bool = true
+var lights_enabled: bool = true
 ## Optional override called with (consumed: Array[Vector3i]) when cells burn out.
 var consume_callback: Callable = Callable()
 
 var _accum: float = 0.0
 var _visual: MultiMeshInstance3D = null
 var _multimesh: MultiMesh = null
+var _glow_visual: MultiMeshInstance3D = null
+var _glow_multimesh: MultiMesh = null
 ## Per-chunk MultiMeshInstance3D buckets for world fire (`visual_parent == null`)
 ## so each chunk's flames have a tight AABB and sort accurately against glass/water.
 var _chunk_visuals: Dictionary = {}
+var _chunk_glow_visuals: Dictionary = {}
 var _material: ShaderMaterial = null
+var _glow_material: ShaderMaterial = null
 var _fire_mesh: QuadMesh = null
 var _light: OmniLight3D = null
 var _lights: Array[OmniLight3D] = []
@@ -73,6 +90,8 @@ var _light_base_energies: PackedFloat32Array = PackedFloat32Array()
 var _base_light_energy: float = 1.5
 static var _shared_fire_noise: NoiseTexture2D = null
 
+## cell -> seconds since ignition for smooth vFire-style growth ramp.
+var _cell_age: Dictionary = {}
 ## item id -> flammability; avoids re-parsing material names every spread roll.
 var _flammability_cache: Dictionary = {}
 var _ash_item: int = -2
@@ -85,6 +104,34 @@ func _ready() -> void:
 	reset_determinism(int(gd.get("rng_seed")) if gd != null else 12345)
 	if gd != null and gd.has_signal("spawning_reset") and not gd.is_connected("spawning_reset", _on_spawning_reset):
 		gd.connect("spawning_reset", _on_spawning_reset)
+	_sync_from_performance_settings()
+
+
+func _sync_from_performance_settings() -> void:
+	if not is_inside_tree():
+		return
+	var ps := get_node_or_null("/root/PerformanceSettings")
+	if ps == null:
+		return
+	if "fire_embers_enabled" in ps:
+		embers_enabled = bool(ps.get("fire_embers_enabled"))
+	if "fire_glow_enabled" in ps:
+		glow_enabled = bool(ps.get("fire_glow_enabled"))
+	if "fire_lights_enabled" in ps:
+		lights_enabled = bool(ps.get("fire_lights_enabled"))
+
+
+func apply_fire_settings(embers: bool, glow: bool, lights: bool) -> void:
+	var changed := (
+		embers_enabled != embers
+		or glow_enabled != glow
+		or lights_enabled != lights
+	)
+	embers_enabled = embers
+	glow_enabled = glow
+	lights_enabled = lights
+	if changed or not burning_cells.is_empty():
+		_refresh_visual()
 
 
 func _on_spawning_reset() -> void:
@@ -191,6 +238,7 @@ func ignite_cell(cell: Vector3i) -> bool:
 	burning_cells[cell] = (
 		burn_fuel if flammability >= SUSTAINED_FLAMMABILITY else SURFACE_FUEL
 	)
+	_cell_age[cell] = 0.0
 	if host != null and host.has_method("set_voxel_light_emitter"):
 		host.call("set_voxel_light_emitter", cell + Vector3i.UP, 13, Color(1.0, 0.56, 0.18, 1.0))
 	_notify_hazard_fire_changed()
@@ -204,6 +252,7 @@ func extinguish_all() -> void:
 		for cell_value: Variant in burning_cells.keys():
 			host.call("remove_voxel_light_emitter", (cell_value as Vector3i) + Vector3i.UP)
 	burning_cells.clear()
+	_cell_age.clear()
 	if had:
 		_notify_hazard_fire_changed()
 	_refresh_visual()
@@ -211,6 +260,7 @@ func extinguish_all() -> void:
 
 func erase_burning_cell(cell: Vector3i) -> void:
 	if burning_cells.erase(cell):
+		_cell_age.erase(cell)
 		if host != null and host.has_method("remove_voxel_light_emitter"):
 			host.call("remove_voxel_light_emitter", cell + Vector3i.UP)
 		_notify_hazard_fire_changed()
@@ -227,6 +277,7 @@ func extinguish_at_world(world_position: Vector3, radius: float) -> int:
 		if _cell_world(cell).distance_squared_to(world_position) > radius_sq:
 			continue
 		burning_cells.erase(cell)
+		_cell_age.erase(cell)
 		if host != null and host.has_method("remove_voxel_light_emitter"):
 			host.call("remove_voxel_light_emitter", cell + Vector3i.UP)
 		removed += 1
@@ -303,6 +354,7 @@ func step_fire(delta: float) -> void:
 					expired.append(cell)
 					continue
 		burning_cells[cell] = float(burning_cells[cell]) - step
+		_cell_age[cell] = float(_cell_age.get(cell, 0.0)) + step
 		damage_centers.append(world_pos)
 
 		if burning_cells.size() + _pending_spread.size() < max_burning_cells:
@@ -320,6 +372,7 @@ func step_fire(delta: float) -> void:
 				break
 			if not burning_cells.has(next_cell):
 				burning_cells[next_cell] = _pending_spread[next_cell]
+				_cell_age[next_cell] = 0.0
 		_pending_spread.clear()
 
 	if not damage_centers.is_empty():
@@ -332,12 +385,14 @@ func step_fire(delta: float) -> void:
 
 	for cell: Vector3i in expired:
 		burning_cells.erase(cell)
+		_cell_age.erase(cell)
 
 	_inject_smoke(burning)
 
 	if not consumed.is_empty():
 		for cell: Vector3i in consumed:
 			burning_cells.erase(cell)
+			_cell_age.erase(cell)
 		_notify_hazard_fire_changed()
 		if consume_callback.is_valid():
 			consume_callback.call(consumed)
@@ -442,6 +497,7 @@ func _consume_cells(cells: Array[Vector3i]) -> void:
 			burning_cells[support] = (
 				burn_fuel * 0.6 if flammability >= SUSTAINED_FLAMMABILITY else SURFACE_FUEL
 			)
+			_cell_age[support] = 0.0
 
 
 ## First empty cell above a solid block in this column, or null when the column
@@ -553,11 +609,18 @@ func _refresh_visual() -> void:
 	if burning_cells.is_empty() or not _host_valid():
 		if is_instance_valid(_visual):
 			_visual.visible = false
+		if is_instance_valid(_glow_visual):
+			_glow_visual.visible = false
 		for key: Variant in _chunk_visuals:
 			var entry: Dictionary = _chunk_visuals[key]
 			var node: MultiMeshInstance3D = entry.get("node") as MultiMeshInstance3D
 			if is_instance_valid(node):
 				node.visible = false
+		for key: Variant in _chunk_glow_visuals:
+			var gentry: Dictionary = _chunk_glow_visuals[key]
+			var gnode: MultiMeshInstance3D = gentry.get("node") as MultiMeshInstance3D
+			if is_instance_valid(gnode):
+				gnode.visible = false
 		for l in _lights:
 			if is_instance_valid(l):
 				l.visible = false
@@ -572,8 +635,9 @@ func _refresh_visual() -> void:
 
 	if attached_local:
 		_ensure_fire_visual()
-		var max_instances := max_burning_cells * 4
+		var max_instances := max_burning_cells * MAX_PARTICLES_PER_CELL
 		var instance_idx := 0
+		var glow_idx := 0
 		var minimum := Vector3.INF
 		var maximum := -Vector3.INF
 		for cell_value: Variant in burning_cells:
@@ -589,15 +653,25 @@ func _refresh_visual() -> void:
 			instance_idx = _append_flame_instances_into(
 				_multimesh, cell, pos, phase, instance_idx, max_instances
 			)
+			if glow_enabled and _glow_multimesh != null and glow_idx < max_burning_cells:
+				glow_idx = _append_glow_instance_into(
+					_glow_multimesh, cell, pos, phase, glow_idx, max_burning_cells
+				)
 			if instance_idx >= max_instances:
 				break
 		_multimesh.visible_instance_count = instance_idx
 		_visual.visible = instance_idx > 0
+		var local_aabb := AABB(
+			minimum - Vector3(2.0, 1.0, 2.0),
+			(maximum - minimum) + Vector3(4.0, 4.5, 4.0)
+		)
 		if _visual.visible:
-			_visual.custom_aabb = AABB(
-				minimum - Vector3(2.0, 1.0, 2.0),
-				(maximum - minimum) + Vector3(4.0, 4.0, 4.0)
-			)
+			_visual.custom_aabb = local_aabb
+		if is_instance_valid(_glow_visual) and _glow_multimesh != null:
+			_glow_multimesh.visible_instance_count = glow_idx if glow_enabled else 0
+			_glow_visual.visible = glow_enabled and glow_idx > 0
+			if _glow_visual.visible:
+				_glow_visual.custom_aabb = local_aabb
 		total_instances = instance_idx
 	else:
 		# Bucket world flames by 16x16 chunk so each bucket has a tight AABB
@@ -616,15 +690,33 @@ func _refresh_visual() -> void:
 				var snode: MultiMeshInstance3D = stale.get("node") as MultiMeshInstance3D
 				if is_instance_valid(snode):
 					snode.visible = false
+		for ck_var: Variant in _chunk_glow_visuals.keys():
+			if not glow_enabled or not buckets.has(ck_var):
+				var gstale: Dictionary = _chunk_glow_visuals[ck_var]
+				var gsnode: MultiMeshInstance3D = gstale.get("node") as MultiMeshInstance3D
+				if is_instance_valid(gsnode):
+					gsnode.visible = false
 
 		for ck_var: Variant in buckets:
 			var ck: Vector2i = ck_var
 			var bcells: Array = buckets[ck]
-			var entry: Dictionary = _ensure_chunk_fire_visual(ck, bcells.size() * 4)
+			var entry: Dictionary = _ensure_chunk_fire_visual(
+				ck, bcells.size() * MAX_PARTICLES_PER_CELL
+			)
 			var bnode: MultiMeshInstance3D = entry["node"] as MultiMeshInstance3D
 			var bmm: MultiMesh = entry["mm"] as MultiMesh
 			var cap: int = bmm.instance_count
 			var bidx := 0
+			var gnode: MultiMeshInstance3D = null
+			var gmm: MultiMesh = null
+			var gcap := 0
+			var gidx := 0
+			if glow_enabled:
+				var gentry: Dictionary = _ensure_chunk_glow_visual(ck, bcells.size())
+				gnode = gentry["node"] as MultiMeshInstance3D
+				gmm = gentry["mm"] as MultiMesh
+				gcap = gmm.instance_count
+
 			var bmin := Vector3.INF
 			var bmax := -Vector3.INF
 			for cell_value: Variant in bcells:
@@ -638,24 +730,47 @@ func _refresh_visual() -> void:
 					1.0
 				)
 				bidx = _append_flame_instances_into(bmm, cell, pos, phase, bidx, cap)
+				if glow_enabled and gmm != null and gidx < gcap:
+					gidx = _append_glow_instance_into(gmm, cell, pos, phase, gidx, gcap)
 				if bidx >= cap:
 					break
 			bmm.visible_instance_count = bidx
 			bnode.visible = bidx > 0
+			var chunk_aabb := AABB(
+				bmin - Vector3(1.5, 0.75, 1.5),
+				(bmax - bmin) + Vector3(3.0, 3.8, 3.0)
+			)
 			if bnode.visible:
 				if _visual == null or not is_instance_valid(_visual):
 					_visual = bnode
-				bnode.custom_aabb = AABB(
-					bmin - Vector3(1.5, 0.75, 1.5),
-					(bmax - bmin) + Vector3(3.0, 3.0, 3.0)
-				)
+				bnode.custom_aabb = chunk_aabb
+			if gnode != null and gmm != null:
+				gmm.visible_instance_count = gidx
+				gnode.visible = gidx > 0
+				if gnode.visible:
+					gnode.custom_aabb = chunk_aabb
 			total_instances += bidx
 
 	_update_cluster_lights(all_positions, total_instances, attached_local)
 
 
-## Places an upright flame on the top face when exposed upward, or on exposed
-## side faces when covered. Returns the updated MultiMesh instance index.
+func _cell_visual_metrics(cell: Vector3i) -> Vector2:
+	var fuel_val := float(burning_cells.get(cell, SURFACE_FUEL))
+	var fuel_ratio := clampf(fuel_val / maxf(burn_fuel, 0.01), 0.18, 1.0)
+	var age := float(_cell_age.get(cell, GROWTH_RAMP_SECONDS))
+	var growth := clampf(lerpf(0.35, 1.0, age / GROWTH_RAMP_SECONDS), 0.35, 1.0)
+	var intensity := clampf(fuel_ratio * growth, 0.15, 1.0)
+	var burning_neighbors := 0
+	for dir: Vector3i in SIDE_DIRS:
+		if burning_cells.has(cell + dir):
+			burning_neighbors += 1
+	var neighbor_heat := float(burning_neighbors) * 0.25
+	return Vector2(intensity, neighbor_heat)
+
+
+## Emits a multi-layer pixelated vFire particle cloud (base ring puffs, buoyant
+## rising flame tongues, and optional rising pixel embers) on the top face when
+## exposed upward, or on exposed side faces when covered.
 func _append_flame_instances_into(
 	target_mm: MultiMesh,
 	cell: Vector3i,
@@ -667,46 +782,115 @@ func _append_flame_instances_into(
 	if not _host_valid() or not host.has_cell(cell) or start_idx >= max_instances:
 		return start_idx
 	var size: Vector3 = host.cell_size()
-	var fuel_val := float(burning_cells.get(cell, SURFACE_FUEL))
-	var intensity := clampf(fuel_val / maxf(burn_fuel, 0.01), 0.14, 1.0)
-	var flammability := clampf(_cell_flammability(cell), 0.05, 1.0)
-	var burning_neighbors := 0
-	for dir: Vector3i in SIDE_DIRS:
-		if burning_cells.has(cell + dir):
-			burning_neighbors += 1
-	var neighbor_heat := float(burning_neighbors) * 0.25
+	var metrics := _cell_visual_metrics(cell)
+	var intensity := metrics.x
+	var neighbor_heat := metrics.y
+	var idx := start_idx
 
 	if not host.has_cell(cell + Vector3i(0, 1, 0)):
 		var top_pos := center + Vector3.UP * (size.y * 0.48)
-		target_mm.set_instance_transform(
-			start_idx,
-			Transform3D(Basis.IDENTITY, top_pos)
-		)
-		target_mm.set_instance_custom_data(
-			start_idx,
-			Color(phase, intensity, neighbor_heat, flammability)
-		)
-		return start_idx + 1
+		var xform := Transform3D(Basis.IDENTITY, top_pos)
+		# Layer 0: vFire_Base rolling ring puffs
+		for i in TOP_BASE_PUFFS:
+			if idx >= max_instances:
+				return idx
+			var seed := fposmod(phase + float(i) * 0.193 + 0.07, 1.0)
+			var slot := (float(i) + 0.5) / float(TOP_BASE_PUFFS)
+			target_mm.set_instance_transform(idx, xform)
+			target_mm.set_instance_custom_data(
+				idx, Color(seed, intensity, neighbor_heat, slot)
+			)
+			idx += 1
+		# Layer 1: vFire_Flames rising turbulent tongues
+		for i in TOP_FLAME_TONGUES:
+			if idx >= max_instances:
+				return idx
+			var seed := fposmod(phase + float(i) * 0.271 + 0.41, 1.0)
+			var slot := (float(i) + 0.5) / float(TOP_FLAME_TONGUES)
+			target_mm.set_instance_transform(idx, xform)
+			target_mm.set_instance_custom_data(
+				idx, Color(seed, intensity, neighbor_heat, 1.0 + slot)
+			)
+			idx += 1
+		# Layer 2: Rising 1/16 m pixel embers (optional via Fire Settings)
+		if embers_enabled:
+			for i in TOP_EMBERS:
+				if idx >= max_instances:
+					return idx
+				var seed := fposmod(phase + float(i) * 0.389 + 0.73, 1.0)
+				var slot := (float(i) + 0.5) / float(TOP_EMBERS)
+				target_mm.set_instance_transform(idx, xform)
+				target_mm.set_instance_custom_data(
+					idx, Color(seed, intensity, neighbor_heat, 2.0 + slot)
+				)
+				idx += 1
+		return idx
 
-	var idx := start_idx
-	var side_basis := Basis.from_scale(Vector3(0.75, 0.8, 0.75))
-	for dir: Vector3i in SIDE_DIRS:
+	for side_i in SIDE_DIRS.size():
 		if idx >= max_instances:
 			break
+		var dir: Vector3i = SIDE_DIRS[side_i]
 		if host.has_cell(cell + dir):
 			continue
 		var side_pos := (
 			center
 			+ Vector3(dir) * (size * 0.52)
-			- Vector3.UP * (size.y * 0.35)
+			- Vector3.UP * (size.y * 0.12)
 		)
-		target_mm.set_instance_transform(idx, Transform3D(side_basis, side_pos))
-		target_mm.set_instance_custom_data(
-			idx,
-			Color(fposmod(phase + float(idx) * 0.13, 1.0), intensity, neighbor_heat, -flammability)
-		)
-		idx += 1
+		var sxform := Transform3D(Basis.IDENTITY, side_pos)
+		var side_off := float(side_i) * 0.17
+		for i in SIDE_BASE_PUFFS:
+			if idx >= max_instances:
+				return idx
+			var seed := fposmod(phase + side_off + float(i) * 0.31, 1.0)
+			var slot := (float(i) + 0.5) / float(SIDE_BASE_PUFFS)
+			target_mm.set_instance_transform(idx, sxform)
+			target_mm.set_instance_custom_data(
+				idx, Color(seed, intensity, neighbor_heat, -slot)
+			)
+			idx += 1
+		for i in SIDE_FLAME_TONGUES:
+			if idx >= max_instances:
+				return idx
+			var seed := fposmod(phase + side_off + float(i) * 0.43 + 0.23, 1.0)
+			var slot := (float(i) + 0.5) / float(SIDE_FLAME_TONGUES)
+			target_mm.set_instance_transform(idx, sxform)
+			target_mm.set_instance_custom_data(
+				idx, Color(seed, intensity, neighbor_heat, -(1.0 + slot))
+			)
+			idx += 1
+		if embers_enabled:
+			for i in SIDE_EMBERS:
+				if idx >= max_instances:
+					return idx
+				var seed := fposmod(phase + side_off + float(i) * 0.57 + 0.61, 1.0)
+				var slot := (float(i) + 0.5) / float(SIDE_EMBERS)
+				target_mm.set_instance_transform(idx, sxform)
+				target_mm.set_instance_custom_data(
+					idx, Color(seed, intensity, neighbor_heat, -(2.0 + slot))
+				)
+				idx += 1
 	return idx
+
+
+func _append_glow_instance_into(
+	target_mm: MultiMesh,
+	cell: Vector3i,
+	center: Vector3,
+	phase: float,
+	start_idx: int,
+	max_instances: int
+) -> int:
+	if not _host_valid() or not host.has_cell(cell) or start_idx >= max_instances:
+		return start_idx
+	var size: Vector3 = host.cell_size()
+	var metrics := _cell_visual_metrics(cell)
+	var glow_pos := center + Vector3.UP * (size.y * 0.48)
+	target_mm.set_instance_transform(start_idx, Transform3D(Basis.IDENTITY, glow_pos))
+	target_mm.set_instance_custom_data(
+		start_idx, Color(phase, metrics.x, metrics.y, 0.0)
+	)
+	return start_idx + 1
 
 
 ## Builds a single runtime-generated 64x64 seamless ridged noise texture
@@ -746,7 +930,7 @@ func _update_cluster_lights(
 	if _lights.is_empty():
 		set_process(false)
 		return
-	if total_instances <= 0 or positions.is_empty():
+	if not lights_enabled or total_instances <= 0 or positions.is_empty():
 		for l in _lights:
 			if is_instance_valid(l):
 				l.visible = false
@@ -814,12 +998,16 @@ func _ensure_fire_material_and_light() -> void:
 		_material.shader = FIRE_SHADER
 		_material.render_priority = RenderOrder.WORLD_TRANSPARENT
 		_material.set_shader_parameter("noise_texture", _get_or_create_fire_noise())
+	if _glow_material == null:
+		_glow_material = ShaderMaterial.new()
+		_glow_material.shader = FIRE_GLOW_SHADER
+		_glow_material.render_priority = RenderOrder.WORLD_TRANSPARENT
 	if _lights.is_empty():
 		_light_base_energies.resize(MAX_FIRE_LIGHTS)
 		for i in MAX_FIRE_LIGHTS:
 			var l := OmniLight3D.new()
 			l.name = "FireClusterLight_%d" % i
-			l.light_color = Color(1.0, 0.46, 0.12, 1.0)
+			l.light_color = Color(1.0, 0.40, 0.06, 1.0)
 			l.light_energy = _base_light_energy
 			l.omni_range = 4.5
 			l.shadow_enabled = false
@@ -837,7 +1025,7 @@ func _ensure_chunk_fire_visual(ck: Vector2i, min_capacity: int) -> Dictionary:
 		var emm: MultiMesh = (existing as Dictionary).get("mm") as MultiMesh
 		if is_instance_valid(enode) and emm != null:
 			if emm.instance_count < min_capacity:
-				emm.instance_count = maxi(min_capacity, 64)
+				emm.instance_count = maxi(min_capacity, 128)
 			return existing as Dictionary
 
 	var node := MultiMeshInstance3D.new()
@@ -848,7 +1036,7 @@ func _ensure_chunk_fire_visual(ck: Vector2i, min_capacity: int) -> Dictionary:
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_custom_data = true
 	mm.mesh = _fire_mesh
-	mm.instance_count = maxi(min_capacity, 64)
+	mm.instance_count = maxi(min_capacity, 128)
 	mm.visible_instance_count = 0
 	node.multimesh = mm
 	node.material_override = _material
@@ -858,25 +1046,65 @@ func _ensure_chunk_fire_visual(ck: Vector2i, min_capacity: int) -> Dictionary:
 	return rec
 
 
+func _ensure_chunk_glow_visual(ck: Vector2i, min_capacity: int) -> Dictionary:
+	var existing: Variant = _chunk_glow_visuals.get(ck)
+	if existing is Dictionary:
+		var enode: MultiMeshInstance3D = (existing as Dictionary).get("node") as MultiMeshInstance3D
+		var emm: MultiMesh = (existing as Dictionary).get("mm") as MultiMesh
+		if is_instance_valid(enode) and emm != null:
+			if emm.instance_count < min_capacity:
+				emm.instance_count = maxi(min_capacity, 32)
+			return existing as Dictionary
+
+	var node := MultiMeshInstance3D.new()
+	node.name = "WorldFireGlow_%d_%d" % [ck.x, ck.y]
+	node.top_level = true
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	mm.mesh = _fire_mesh
+	mm.instance_count = maxi(min_capacity, 32)
+	mm.visible_instance_count = 0
+	node.multimesh = mm
+	node.material_override = _glow_material
+	_attach_visual(node)
+	var rec := {"node": node, "mm": mm}
+	_chunk_glow_visuals[ck] = rec
+	return rec
+
+
 func _ensure_fire_visual() -> void:
 	_ensure_fire_material_and_light()
-	if _visual != null and is_instance_valid(_visual):
-		return
-
 	var attached_local := visual_parent != null and is_instance_valid(visual_parent)
-	_visual = MultiMeshInstance3D.new()
-	_visual.name = "SubLevelFire" if attached_local else "WorldFire"
-	_visual.top_level = not attached_local
-	_visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_multimesh = MultiMesh.new()
-	_multimesh.transform_format = MultiMesh.TRANSFORM_3D
-	_multimesh.use_custom_data = true
-	_multimesh.mesh = _fire_mesh
-	_multimesh.instance_count = max_burning_cells * 4
-	_multimesh.visible_instance_count = 0
-	_visual.multimesh = _multimesh
-	_visual.material_override = _material
-	_attach_visual(_visual)
+	if _visual == null or not is_instance_valid(_visual):
+		_visual = MultiMeshInstance3D.new()
+		_visual.name = "SubLevelFire" if attached_local else "WorldFire"
+		_visual.top_level = not attached_local
+		_visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_multimesh = MultiMesh.new()
+		_multimesh.transform_format = MultiMesh.TRANSFORM_3D
+		_multimesh.use_custom_data = true
+		_multimesh.mesh = _fire_mesh
+		_multimesh.instance_count = max_burning_cells * MAX_PARTICLES_PER_CELL
+		_multimesh.visible_instance_count = 0
+		_visual.multimesh = _multimesh
+		_visual.material_override = _material
+		_attach_visual(_visual)
+	if _glow_visual == null or not is_instance_valid(_glow_visual):
+		_glow_visual = MultiMeshInstance3D.new()
+		_glow_visual.name = "SubLevelFireGlow" if attached_local else "WorldFireGlow"
+		_glow_visual.top_level = not attached_local
+		_glow_visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_glow_multimesh = MultiMesh.new()
+		_glow_multimesh.transform_format = MultiMesh.TRANSFORM_3D
+		_glow_multimesh.use_custom_data = true
+		_glow_multimesh.mesh = _fire_mesh
+		_glow_multimesh.instance_count = max_burning_cells
+		_glow_multimesh.visible_instance_count = 0
+		_glow_visual.multimesh = _glow_multimesh
+		_glow_visual.material_override = _glow_material
+		_attach_visual(_glow_visual)
 
 
 func _attach_visual(node: Node) -> void:
@@ -901,9 +1129,18 @@ func _exit_tree() -> void:
 				freed_visual = true
 			node.queue_free()
 	_chunk_visuals.clear()
+	for key: Variant in _chunk_glow_visuals:
+		var gentry: Dictionary = _chunk_glow_visuals[key]
+		var gnode: MultiMeshInstance3D = gentry.get("node") as MultiMeshInstance3D
+		if is_instance_valid(gnode):
+			gnode.queue_free()
+	_chunk_glow_visuals.clear()
 	if not freed_visual and is_instance_valid(_visual):
 		_visual.queue_free()
 	_visual = null
+	if is_instance_valid(_glow_visual):
+		_glow_visual.queue_free()
+	_glow_visual = null
 	for l in _lights:
 		if is_instance_valid(l):
 			l.queue_free()

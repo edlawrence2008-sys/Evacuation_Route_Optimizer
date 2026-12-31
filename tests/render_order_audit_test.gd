@@ -166,6 +166,42 @@ func _run() -> void:
 	wf.refresh_visual()
 	_expect("WorldFire buckets flames per chunk (2 chunks -> 2 buckets)", wf._chunk_visuals.size() == 2, str(wf._chunk_visuals.size()))
 	_expect("WorldFire material priority == WORLD_TRANSPARENT", wf._material != null and wf._material.render_priority == RenderOrder.WORLD_TRANSPARENT)
+	_expect("WorldFire glow material priority == WORLD_TRANSPARENT", wf._glow_material != null and wf._glow_material.render_priority == RenderOrder.WORLD_TRANSPARENT)
+	var full_instances := 0
+	for ck_key: Variant in wf._chunk_visuals:
+		var mm_full: MultiMesh = (wf._chunk_visuals[ck_key] as Dictionary)["mm"] as MultiMesh
+		full_instances += mm_full.visible_instance_count
+	var glow_visible_on := 0
+	for ck_key: Variant in wf._chunk_glow_visuals:
+		var gnode_on: MultiMeshInstance3D = (wf._chunk_glow_visuals[ck_key] as Dictionary)["node"] as MultiMeshInstance3D
+		if is_instance_valid(gnode_on) and gnode_on.visible:
+			glow_visible_on += 1
+	_expect("WorldFire glow chunks visible when enabled", glow_visible_on == 2, str(glow_visible_on))
+
+	wf.apply_fire_settings(false, false, false)
+	var reduced_instances := 0
+	for ck_key: Variant in wf._chunk_visuals:
+		var mm_red: MultiMesh = (wf._chunk_visuals[ck_key] as Dictionary)["mm"] as MultiMesh
+		reduced_instances += mm_red.visible_instance_count
+	var glow_visible_off := 0
+	for ck_key: Variant in wf._chunk_glow_visuals:
+		var gnode_off: MultiMeshInstance3D = (wf._chunk_glow_visuals[ck_key] as Dictionary)["node"] as MultiMeshInstance3D
+		if is_instance_valid(gnode_off) and gnode_off.visible:
+			glow_visible_off += 1
+	var lights_visible_off := 0
+	for l in wf._lights:
+		if is_instance_valid(l) and l.visible:
+			lights_visible_off += 1
+	_expect("WorldFire disabling embers reduces instance count", reduced_instances < full_instances, "%d vs %d" % [reduced_instances, full_instances])
+	_expect("WorldFire disabling glow hides glow nodes", glow_visible_off == 0, str(glow_visible_off))
+	_expect("WorldFire disabling lights hides cluster lights", lights_visible_off == 0, str(lights_visible_off))
+
+	wf.apply_fire_settings(true, true, true)
+	var restored_instances := 0
+	for ck_key: Variant in wf._chunk_visuals:
+		var mm_res: MultiMesh = (wf._chunk_visuals[ck_key] as Dictionary)["mm"] as MultiMesh
+		restored_instances += mm_res.visible_instance_count
+	_expect("WorldFire re-enabling settings restores instance count", restored_instances == full_instances, "%d vs %d" % [restored_instances, full_instances])
 
 	# 6. WaterWorld & HazardWorld priorities
 	var ww := WATER_WORLD.new()

@@ -50,6 +50,7 @@ func _run() -> void:
 
 	root.free()
 	_test_lod_settings_ui()
+	_test_fire_settings_ui_and_persistence()
 	_test_fog_anchor_ui_and_math()
 	_finish()
 
@@ -86,6 +87,60 @@ func _test_lod_settings_ui() -> void:
 			if n != null:
 				_expect("lod: %s action" % path, String(n.get("action")) == String(expected[path]), String(n.get("action")))
 		lod_root.free()
+
+
+func _test_fire_settings_ui_and_persistence() -> void:
+	var gfx_packed: PackedScene = load("res://scenes/menu/settings/graphics_menu.tscn")
+	_expect("graphics menu loads for fire settings", gfx_packed != null)
+	if gfx_packed != null:
+		var gfx := gfx_packed.instantiate()
+		var fire_btn := gfx.get_node_or_null("LeftColumn/FireSettings")
+		_expect("graphics: LeftColumn/FireSettings exists", fire_btn != null)
+		if fire_btn != null:
+			_expect("graphics: FireSettings action", String(fire_btn.get("action")) == "fire_settings", String(fire_btn.get("action")))
+		gfx.free()
+
+	var fire_packed: PackedScene = load("res://scenes/menu/settings/fire_menu.tscn")
+	_expect("fire menu loads", fire_packed != null)
+	if fire_packed != null:
+		var fire_root := fire_packed.instantiate()
+		var expected := {
+			"LeftColumn/FireEmbers": "fire_embers",
+			"LeftColumn/FireGlow": "fire_glow",
+			"RightColumn/FireLights": "fire_lights",
+			"RightColumn/FireReset": "fire_reset",
+			"FireBack": "back_graphics",
+		}
+		for path: String in expected:
+			var n := fire_root.get_node_or_null(path)
+			_expect("fire: %s exists" % path, n != null)
+			if n != null:
+				_expect("fire: %s action" % path, String(n.get("action")) == String(expected[path]), String(n.get("action")))
+		fire_root.free()
+
+	var ps_script: GDScript = load("res://scripts/performance_settings.gd")
+	_expect("performance_settings script loads for fire", ps_script != null)
+	if ps_script != null:
+		var ps: Node = ps_script.new()
+		_expect("fire defaults all ON", ps.fire_embers_enabled and ps.fire_glow_enabled and ps.fire_lights_enabled)
+		_expect("fire default labels On", ps.fire_embers_name() == "On" and ps.fire_glow_name() == "On" and ps.fire_lights_name() == "On")
+
+		ps.fire_embers_enabled = false
+		ps.fire_glow_enabled = false
+		ps.fire_lights_enabled = false
+		_expect("fire off labels Off", ps.fire_embers_name() == "Off" and ps.fire_glow_name() == "Off" and ps.fire_lights_name() == "Off")
+
+		ps.fire_embers_enabled = not ps.fire_embers_enabled
+		ps.fire_glow_enabled = not ps.fire_glow_enabled
+		ps.fire_lights_enabled = not ps.fire_lights_enabled
+		_expect("fire toggles back to ON", ps.fire_embers_enabled and ps.fire_glow_enabled and ps.fire_lights_enabled)
+
+		ps.fire_embers_enabled = false
+		ps.fire_glow_enabled = false
+		ps.fire_lights_enabled = false
+		ps.reset_fire_settings(false)
+		_expect("reset_fire_settings restores all ON", ps.fire_embers_enabled and ps.fire_glow_enabled and ps.fire_lights_enabled)
+		ps.free()
 
 
 func _test_fog_anchor_ui_and_math() -> void:

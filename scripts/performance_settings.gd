@@ -85,6 +85,10 @@ var lod2_cast_shadows: bool = false
 var agent_cap: int = 120
 var clouds: bool = true
 var water_effects: bool = true
+# Pixelated vFire visual toggles (all ON by default).
+var fire_embers_enabled: bool = true
+var fire_glow_enabled: bool = true
+var fire_lights_enabled: bool = true
 var master_volume: float = 0.8
 ## Background-music level, applied by MusicManager on top of its base volume.
 var music_volume: float = 0.75
@@ -492,6 +496,15 @@ func apply_all() -> void:
 			node.shadow_enabled = shadows
 			node.directional_shadow_max_distance = shadow_distance
 
+	for fire_node in tree.get_nodes_in_group("voxel_fire"):
+		if is_instance_valid(fire_node) and fire_node.has_method("apply_fire_settings"):
+			fire_node.call(
+				"apply_fire_settings",
+				fire_embers_enabled,
+				fire_glow_enabled,
+				fire_lights_enabled
+			)
+
 	settings_changed.emit()
 
 
@@ -735,6 +748,41 @@ func toggle_smooth_lighting() -> void:
 func toggle_clouds() -> void:
 	clouds = not clouds
 	_commit()
+
+
+func toggle_fire_embers() -> void:
+	fire_embers_enabled = not fire_embers_enabled
+	_commit()
+
+
+func toggle_fire_glow() -> void:
+	fire_glow_enabled = not fire_glow_enabled
+	_commit()
+
+
+func toggle_fire_lights() -> void:
+	fire_lights_enabled = not fire_lights_enabled
+	_commit()
+
+
+func reset_fire_settings(save: bool = true) -> void:
+	fire_embers_enabled = true
+	fire_glow_enabled = true
+	fire_lights_enabled = true
+	if save:
+		_commit()
+
+
+func fire_embers_name() -> String:
+	return "On" if fire_embers_enabled else "Off"
+
+
+func fire_glow_name() -> String:
+	return "On" if fire_glow_enabled else "Off"
+
+
+func fire_lights_name() -> String:
+	return "On" if fire_lights_enabled else "Off"
 
 
 func cycle_sky_time() -> void:
@@ -1721,6 +1769,9 @@ func save_settings() -> void:
 	config.set_value("graphics", "nav_radius", nav_radius)
 	config.set_value("graphics", "clouds", clouds)
 	config.set_value("graphics", "water_effects", water_effects)
+	config.set_value("fire", "embers", fire_embers_enabled)
+	config.set_value("fire", "glow", fire_glow_enabled)
+	config.set_value("fire", "lights", fire_lights_enabled)
 	config.set_value("lod", "enabled", lod_enabled)
 	config.set_value("lod", "lod1_extra", lod1_extra_chunks)
 	config.set_value("lod", "lod2_extra", lod2_extra_chunks)
@@ -1812,6 +1863,9 @@ func load_settings() -> void:
 	nav_radius = int(config.get_value("graphics", "nav_radius", 4))
 	clouds = bool(config.get_value("graphics", "clouds", true))
 	water_effects = bool(config.get_value("graphics", "water_effects", true))
+	fire_embers_enabled = bool(config.get_value("fire", "embers", true))
+	fire_glow_enabled = bool(config.get_value("fire", "glow", true))
+	fire_lights_enabled = bool(config.get_value("fire", "lights", true))
 	lod_enabled = bool(config.get_value("lod", "enabled", false))
 	lod1_extra_chunks = maxi(0, int(config.get_value("lod", "lod1_extra", 6)))
 	lod2_extra_chunks = maxi(0, int(config.get_value("lod", "lod2_extra", 10)))
