@@ -31,15 +31,15 @@ const MAX_FIRE_BALLS: int = 24
 const MAX_SCORCH_MARKS: int = 128
 
 const TICK_INTERVAL: float = 0.5
-const BURN_FUEL: float = 6.0
-const SURFACE_FUEL: float = 1.4
+const BURN_FUEL: float = 14.0
+const SURFACE_FUEL: float = 3.2
 const DAMAGE_RADIUS: float = 2.0
 const DAMAGE_PER_TICK: float = 5.0
 const MIN_FLAMMABILITY: float = 0.04
 const SUSTAINED_FLAMMABILITY: float = 0.15
 const MERGE_DIST: float = 0.58
 const MERGE_DIST_SQ: float = MERGE_DIST * MERGE_DIST
-const DECAY_RATE: float = 0.08
+const DECAY_RATE: float = 0.045
 const ASH_PANEL_NAME: String = "Auto_Panel_Bottom_ash"
 const ASH_SCAN_LIMIT: int = 32
 const SMOKE_SAMPLES_PER_TICK: int = 3
@@ -1365,7 +1365,7 @@ func _ensure_fire_material_and_light() -> void:
 	if _scorch_material == null:
 		_scorch_material = ShaderMaterial.new()
 		_scorch_material.shader = FIRE_SCORCH_SHADER
-		_scorch_material.render_priority = RenderOrder.WORLD_TRANSPARENT
+		_scorch_material.render_priority = RenderOrder.UNDERWATER_CAUSTICS
 		_scorch_material.set_shader_parameter("noise_texture", _get_or_create_fire_noise())
 	if _lights.is_empty():
 		_light_base_energies.resize(MAX_FIRE_LIGHTS)
@@ -1484,6 +1484,7 @@ func _ensure_scorch_visual() -> void:
 	_scorch_visual.name = "SubLevelFireScorch" if attached_local else "WorldFireScorch"
 	_scorch_visual.top_level = not attached_local
 	_scorch_visual.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	_scorch_visual.sorting_offset = -0.5
 	_scorch_visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_scorch_multimesh = MultiMesh.new()
 	_scorch_multimesh.transform_format = MultiMesh.TRANSFORM_3D

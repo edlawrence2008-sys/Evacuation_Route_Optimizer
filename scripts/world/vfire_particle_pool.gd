@@ -87,7 +87,7 @@ func emit_from_node(
 	var n := node.normal.normalized()
 	var eff_dt := dt * clampf(rate_scale, 0.15, 1.0)
 
-	# Layer 0: vFire_Base — cohesive ground-hugging ring pulled smoothly inward
+	# Layer 0: vFire_Base — cohesive irregular flame bed pulled smoothly inward
 	node.emit_accum_base += VFireNode.BASE_EMIT_RATES[s_idx] * eff_dt
 	var base_spawns := mini(int(node.emit_accum_base), 6)
 	node.emit_accum_base -= float(base_spawns)
@@ -95,23 +95,24 @@ func emit_from_node(
 	for _i in base_spawns:
 		if count >= MAX_PARTICLES:
 			break
-		var ang := rng.randf() * TAU
-		var rad := rng.randf_range(0.15, 0.72) * base_r
-		var ring_off := (right * cos(ang) + bitan * sin(ang)) * rad
-		var sp := node.local_pos + ring_off + n * 0.04
+		# Slightly irregular box-weighted scatter instead of a uniform ring
+		var ox := rng.randf_range(-0.78, 0.78) * base_r
+		var oz := rng.randf_range(-0.78, 0.78) * base_r
+		var ring_off := right * ox + bitan * oz
+		var sp := node.local_pos + ring_off + n * 0.03
 		var sv := Vector3(
 			rng.randf_range(-0.14, 0.14),
-			rng.randf_range(0.24, 0.48),
+			rng.randf_range(0.22, 0.44),
 			rng.randf_range(-0.14, 0.14)
-		) + n * 0.08
-		var w := clampf(base_r * rng.randf_range(0.85, 1.25), 0.34, 1.75)
-		var h := w * rng.randf_range(0.95, 1.22)
+		) + n * 0.06
+		var w := clampf(base_r * rng.randf_range(0.90, 1.32), 0.36, 1.80)
+		var h := w * rng.randf_range(0.72, 1.02)
 		_spawn_particle(
 			sp, sv, pull_pt,
 			rng.randf_range(0.70, 0.95),
 			w, h,
-			rng.randf_range(-0.45, 0.45),
-			rng.randf_range(-0.35, 0.35),
+			rng.randf_range(-0.20, 0.20),
+			rng.randf_range(-0.18, 0.18),
 			rng.randf_range(0.01, 0.99),
 			rng.randf_range(0.78, 1.0),
 			0.65,
@@ -122,7 +123,7 @@ func emit_from_node(
 			1 if rng.randf() < 0.5 else 0
 		)
 
-	# Layer 1: vFire_Flames — unified rising licking tongues flowing together
+	# Layer 1: vFire_Flames — broad rising tongues, naturally denser near the core
 	node.emit_accum_flame += VFireNode.FLAME_EMIT_RATES[s_idx] * eff_dt
 	var flame_spawns := mini(int(node.emit_accum_flame), 5)
 	node.emit_accum_flame -= float(flame_spawns)
@@ -130,19 +131,20 @@ func emit_from_node(
 		if count >= MAX_PARTICLES:
 			break
 		var ang := rng.randf() * TAU
-		var rad := rng.randf_range(0.0, 0.42) * base_r
+		# Bias slightly inward (pow 0.72) while still covering most of the fire base
+		var rad := pow(rng.randf(), 0.72) * 0.78 * base_r
 		var off := (right * cos(ang) + bitan * sin(ang)) * rad
 		var sp := node.local_pos + off + n * 0.08
 		var sv := Vector3(
-			rng.randf_range(-0.28, 0.28),
+			rng.randf_range(-0.34, 0.34),
 			rng.randf_range(0.65, 1.20) + flame_h * 0.25,
-			rng.randf_range(-0.28, 0.28)
+			rng.randf_range(-0.34, 0.34)
 		) + n * 0.22
 		var w := clampf(base_r * rng.randf_range(0.68, 1.05), 0.30, 1.45)
 		var h := clampf(flame_h * rng.randf_range(0.48, 0.78), 0.44, 2.25)
 		_spawn_particle(
 			sp, sv, node.local_pos,
-			rng.randf_range(0.62, 0.90),
+			rng.randf_range(0.72, 1.05),
 			w, h,
 			rng.randf_range(-0.22, 0.22),
 			rng.randf_range(-0.22, 0.22),
@@ -173,10 +175,13 @@ func emit_from_node(
 				rng.randf_range(1.4, 2.4) + flame_h * 0.22,
 				rng.randf_range(-0.45, 0.45)
 			)
+			# 1x1 pixel (0.0625 m) most of the time, or 1x2 pixel streak (~30%)
+			var ew := 0.0625
+			var eh := 0.125 if rng.randf() < 0.30 else 0.0625
 			_spawn_particle(
 				sp, sv, node.local_pos,
 				rng.randf_range(1.0, 1.65),
-				0.125, 0.125,
+				ew, eh,
 				0.0, 0.0,
 				rng.randf_range(0.01, 0.99),
 				1.0,
@@ -344,9 +349,10 @@ func step(
 			var jitter := (s - 0.5) * 0.45
 			var sway_x := sin(flow_ph) * 1.15 + sin(flow_ph * 1.9 + 1.2) * 0.45 + jitter
 			var sway_z := cos(flow_ph * 0.87 + 0.9) * 1.15 + cos(flow_ph * 1.7 + 2.1) * 0.45 - jitter
-			# Gentle inward pinch toward the column axis so tongues stay unified
-			var pinch_x := (pull_target[i].x - p.x) * 0.95
-			var pinch_z := (pull_target[i].z - p.z) * 0.95
+			# Mild inward pull so bigger fires stay naturally denser in the center
+			# without collapsing all tongues into a single skinny column.
+			var pinch_x := (pull_target[i].x - p.x) * 0.30
+			var pinch_z := (pull_target[i].z - p.z) * 0.30
 			v.x += (sway_x + pinch_x + wx * ww) * clamped_dt
 			v.z += (sway_z + pinch_z + wz * ww) * clamped_dt
 			v *= maxf(0.0, 1.0 - 1.05 * clamped_dt)
@@ -406,11 +412,11 @@ func write_to_multimesh(mm: MultiMesh, mm_idx: int, idx: int) -> void:
 		cur_w *= maxf(s_mul, 0.28)
 		cur_h *= maxf(s_mul, 0.28)
 	elif lyr == LAYER_FLAME:
-		# Expand then narrow into a whipping tip
-		var w_mul := smoothstep(0.0, 0.14, age_norm) * lerpf(1.0, 0.45, smoothstep(0.45, 1.0, age_norm))
-		var h_mul := smoothstep(0.0, 0.12, age_norm) * lerpf(1.0, 1.18, smoothstep(0.20, 0.75, age_norm)) * lerpf(1.0, 0.55, smoothstep(0.75, 1.0, age_norm))
-		cur_w *= maxf(w_mul, 0.24)
-		cur_h *= maxf(h_mul, 0.30)
+		# Peak near launch, then shorten & narrow as the flame rises and flies away
+		var w_mul := smoothstep(0.0, 0.12, age_norm) * lerpf(1.0, 0.38, smoothstep(0.32, 1.0, age_norm))
+		var h_mul := smoothstep(0.0, 0.12, age_norm) * lerpf(1.0, 0.30, smoothstep(0.24, 1.0, age_norm))
+		cur_w *= maxf(w_mul, 0.22)
+		cur_h *= maxf(h_mul, 0.24)
 
 	var rel_h := clampf((pos[idx].y - base_y[idx]) / maxf(target_h[idx], 0.4), 0.0, 1.0)
 	mm.set_instance_transform(

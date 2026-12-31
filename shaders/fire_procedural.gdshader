@@ -104,15 +104,15 @@ void fragment() {
 	vec2 uv_up = vec2(UV.x, 1.0 - UV.y); // 0 bottom, 1 top
 	vec2 snapped_uv = (floor(uv_up * texel_grid) + 0.5) / texel_grid;
 
-	// Layer 2: Rising 1/16 m pixel ember spark
+	// Layer 2: Rising 1/16 m pixel ember spark (1x1 or 1x2 pixels)
 	if (v_layer > 1.5) {
 		float flicker = step(0.18, hash12(vec2(v_seed * 73.0, floor(TIME * 14.0))));
 		if (v_age > 0.96 || flicker < 0.5) {
 			discard;
 		}
-		if (v_age > 0.55) {
-			vec2 ep = snapped_uv - 0.5;
-			if (abs(ep.x) > 0.26 || abs(ep.y) > 0.26) {
+		// Collapse 1x2 ember down to a single 1x1 pixel as it cools
+		if (texel_grid.y > 1.5 && v_age > 0.45) {
+			if (snapped_uv.y > 0.5) {
 				discard;
 			}
 		}
@@ -136,36 +136,48 @@ void fragment() {
 		float core_focus = 0.0;
 
 		if (v_layer < 0.5) {
-			// Layer 0: vFire_Base — cohesive billowing flame pillow (slightly taller teardrop)
+			// Layer 0: vFire_Base — grounded, multi-lobed flame bed (no circular disc!)
 			float y_norm = clamp((rp.y + 1.0) * 0.5, 0.0, 1.0);
-			float n = texture(noise_texture, rp * 0.30 + seed_off + vec2(0.0, -TIME * 0.32)).r;
-			// Soft organic radial teardrop
-			float width_env = mix(0.95, 0.42, pow(y_norm, 1.25));
-			vec2 sp = vec2(rp.x / max(width_env, 0.2), (rp.y + 0.12) * 0.92);
-			float r = length(sp);
-			float env = 1.0 - smoothstep(0.12, 0.96, r);
-			float fade_in = smoothstep(0.0, 0.16, v_age);
-			float fade_out = 1.0 - smoothstep(0.56, 1.0, v_age);
-			density = (env * 1.22 - (1.0 - n) * mix(0.18, 0.48, v_age)) * fade_in * fade_out;
-			core_focus = clamp(1.0 - r * 1.15, 0.0, 1.0);
+			float n = texture(noise_texture, vec2(rp.x * 0.36 + seed_off.x, y_norm * 0.36 - TIME * 0.36 + seed_off.y)).r;
+			// Broad flat-ish bottom seated on the surface, irregular jagged lobes along the top
+			float lobe_wave = 0.5 + 0.5 * sin(rp.x * 4.4 + v_seed * 6.283 + TIME * 3.8);
+			float lobe_wave2 = 0.5 + 0.5 * cos(rp.x * 7.2 - v_seed * 4.1 + TIME * 5.1);
+			float top_edge = mix(0.42, 0.96, n * 0.55 + lobe_wave * 0.28 + lobe_wave2 * 0.17);
+			float x_edge = 1.0 - smoothstep(0.55, 1.0, abs(rp.x) + (1.0 - n) * 0.16);
+			float base_seat = smoothstep(0.0, 0.14, y_norm);
+			float crown = 1.0 - smoothstep(top_edge * 0.45, max(top_edge, 0.25), y_norm);
+			float fade_in = smoothstep(0.0, 0.14, v_age);
+			float fade_out = 1.0 - smoothstep(0.58, 1.0, v_age);
+			density = (x_edge * crown * base_seat * 1.28 - (1.0 - n) * mix(0.14, 0.42, v_age)) * fade_in * fade_out;
+			core_focus = clamp((1.0 - abs(rp.x) * 0.95) * (1.0 - y_norm * 0.85), 0.0, 1.0);
 		} else {
-			// Layer 1: vFire_Flames — clean, cohesive S-curved licking flame tongue
+			// Layer 1: vFire_Flames — grounded tongue near base that pinches off
+			// and breaks apart into cohesive trailing wisps as it rises.
 			float y_norm = clamp((rp.y + 1.0) * 0.5, 0.0, 1.0); // 0 bottom, 1 tip
-			float n = texture(noise_texture, vec2(rp.x * 0.28 + seed_off.x, y_norm * 0.42 - TIME * 0.52 + seed_off.y)).r;
-			// Single smooth S-curl along the tongue
-			float curl = (sin(y_norm * 4.2 - TIME * 5.2 + v_seed * 6.283) * 0.18 + (n - 0.5) * 0.28) * y_norm;
+			float rise = clamp(v_age * 0.65 + v_rel_height * 0.55, 0.0, 1.0);
+
+			float n = texture(noise_texture, vec2(rp.x * 0.30 + seed_off.x, y_norm * 0.45 - TIME * 0.55 + seed_off.y)).r;
+			float n_break = texture(noise_texture, vec2(rp.x * 0.52 + seed_off.y, y_norm * 0.72 - TIME * 0.78 + seed_off.x)).r;
+
+			// Smooth S-curl that whips more strongly as the flame rises
+			float curl = (sin(y_norm * 4.2 - TIME * 5.2 + v_seed * 6.283) * mix(0.14, 0.26, rise) + (n - 0.5) * 0.26) * y_norm;
 			float dx = abs(rp.x + curl);
 
-			// Bold rounded base tapering smoothly to a pointed licking tip
-			float base_round = smoothstep(0.0, 0.22, y_norm);
-			float taper = mix(0.84, 0.08, pow(y_norm, 0.78)) * base_round;
+			// Grounded base when young/low; as it rises, pinch and erode the thick bottom away
+			float base_cut = smoothstep(0.0, mix(0.18, 0.58, rise), y_norm);
+			float base_w = mix(0.84, 0.46, rise);
+			float taper = mix(base_w, 0.08, pow(y_norm, 0.76)) * base_cut;
 			float body = 1.0 - smoothstep(taper * 0.22, max(taper, 0.04), dx);
-			float vert = 1.0 - smoothstep(0.62, 1.0, y_norm);
+			float vert = 1.0 - smoothstep(mix(0.66, 0.52, rise), 1.0, y_norm);
 
-			float fade_in = smoothstep(0.0, 0.14, v_age);
-			float fade_out = 1.0 - smoothstep(0.52, 1.0, v_age);
-			density = (body * vert * 1.28 - (1.0 - n) * mix(0.16, 0.54, clamp(y_norm * 0.55 + v_age * 0.45, 0.0, 1.0))) * fade_in * fade_out;
-			core_focus = clamp((1.0 - dx / max(taper, 0.1)) * (1.0 - y_norm * 0.65), 0.0, 1.0);
+			// Break apart into 2-3 cohesive glowing pixel wisps as the flame rises
+			float breakup = smoothstep(0.16, 0.92, rise) * (1.0 - n_break) * 0.72;
+			float base_erode = mix(0.14, 0.46, clamp(y_norm * 0.5 + rise * 0.5, 0.0, 1.0));
+
+			float fade_in = smoothstep(0.0, 0.12, v_age);
+			float fade_out = 1.0 - smoothstep(0.56, 1.0, v_age);
+			density = (body * vert * 1.28 - (1.0 - n) * base_erode - breakup) * fade_in * fade_out;
+			core_focus = clamp((1.0 - dx / max(taper, 0.1)) * (1.0 - y_norm * 0.65) * (1.0 - rise * 0.45), 0.0, 1.0);
 		}
 
 		if (density <= 0.06) {
