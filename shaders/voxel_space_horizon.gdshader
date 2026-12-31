@@ -7,6 +7,12 @@ render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert, specular_s
 //   - color_tex (RGBA8): representative biome/block/water albedo color
 // Matches lod_terrain.gdshader's Bayer 4x4 dither fade, quantized micro-noise,
 // aerial-perspective distance fog, and valley height fog.
+#include "res://shaders/cloud_density.gdshaderinc"
+
+global uniform vec4 cloud_shadow_params;
+global uniform vec2 cloud_shadow_wind;
+global uniform vec3 cloud_shadow_sun_dir;
+global uniform float cloud_shadow_strength;
 
 uniform sampler2D height_tex : filter_nearest, repeat_disable;
 uniform sampler2D color_tex : source_color, filter_nearest, repeat_disable;
@@ -142,6 +148,15 @@ void fragment() {
 	if (noise_enabled && noise_intensity > 0.0) {
 		base_col = apply_micro_noise(base_col, dist);
 	}
+	// Analytical cloud shadow on distant horizon terrain (matches sky clouds 1:1).
+	float hor_cf = cloud_shadow_factor(
+		v_world_pos,
+		cloud_shadow_wind,
+		cloud_shadow_params,
+		normalize(cloud_shadow_sun_dir),
+		cloud_shadow_strength
+	);
+	base_col *= hor_cf;
 
 	// Match Godot WorldEnvironment FOG_MODE_DEPTH (curve 1.5) since fog_disabled
 	// is set to avoid double-fogging with compressed DEPTH.

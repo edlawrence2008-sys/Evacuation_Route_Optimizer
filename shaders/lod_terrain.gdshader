@@ -5,6 +5,12 @@ render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_sc
 // - Distance-based Bayer 4x4 dither fade-in for smooth real-chunk/LOD transitions
 // - Quantized world-space micro-noise to break up flat untextured polygons
 // - Combined aerial-perspective distance fog + valley height fog
+#include "res://shaders/cloud_density.gdshaderinc"
+
+global uniform vec4 cloud_shadow_params;
+global uniform vec2 cloud_shadow_wind;
+global uniform vec3 cloud_shadow_sun_dir;
+global uniform float cloud_shadow_strength;
 
 uniform vec3 sun_direction = vec3(0.45, 0.78, 0.42);
 uniform vec3 sun_fog_color : source_color = vec3(0.95, 0.80, 0.62);
@@ -123,4 +129,19 @@ void fragment() {
 	ALBEDO = mix(base_col, fog_col, clamp(fog_t, 0.0, 1.0) * fog_strength);
 	ROUGHNESS = roughness_val;
 	METALLIC = 0.0;
+}
+
+void light() {
+	float c_mask = 1.0;
+	if (LIGHT_IS_DIRECTIONAL) {
+		c_mask = cloud_shadow_factor(
+			v_world_pos,
+			cloud_shadow_wind,
+			cloud_shadow_params,
+			normalize(cloud_shadow_sun_dir),
+			cloud_shadow_strength
+		);
+	}
+	float ndotl = max(dot(NORMAL, LIGHT), 0.0);
+	DIFFUSE_LIGHT += ndotl * ATTENUATION * LIGHT_COLOR / PI * c_mask;
 }

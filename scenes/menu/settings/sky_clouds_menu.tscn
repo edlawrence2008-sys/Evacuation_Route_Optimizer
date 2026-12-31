@@ -108,8 +108,13 @@ position = Vector3(0, -0.97, 0)
 action = &"sky_star_brightness"
 caption = "Star Bright"
 
+[node name="CloudShadows" parent="RightColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, -1.15, 0)
+action = &"sky_cloud_shadows"
+caption = "Cloud Shadows"
+
 [node name="SkyCloudsBack" parent="." instance=ExtResource("1_btn")]
-transform = Transform3D(1.9, 0, 0, 0, 1.2, 0, 0, 0, 1, 0, -1.15, 0.035)
+transform = Transform3D(1.9, 0, 0, 0, 1.2, 0, 0, 0, 1, 0, -1.33, 0.035)
 action = &"back_graphics"
 caption = "Back"
 label_size = 24

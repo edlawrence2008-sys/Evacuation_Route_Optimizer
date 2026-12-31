@@ -106,6 +106,7 @@ func _test_fog_anchor_ui_and_math() -> void:
 			["RightColumn/Constellations", "sky_constellations"],
 			["LeftColumn/StarDensity", "sky_star_density"],
 			["RightColumn/StarBrightness", "sky_star_brightness"],
+			["RightColumn/CloudShadows", "sky_cloud_shadows"],
 		]:
 			var sb := sky_root.get_node_or_null(pair[0])
 			_expect("sky: %s exists" % pair[0], sb != null)

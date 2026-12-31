@@ -992,6 +992,22 @@ occlusion_culling/use_occlusion_culling=true
 
 [shader_globals]
 
+cloud_shadow_params={
+"type": "vec4",
+"value": Vector4(128, 16, 0.26, 0.0028)
+}
+cloud_shadow_wind={
+"type": "vec2",
+"value": Vector2(0, 0)
+}
+cloud_shadow_sun_dir={
+"type": "vec3",
+"value": Vector3(0.45, 0.78, 0.42)
+}
+cloud_shadow_strength={
+"type": "float",
+"value": 0.42
+}
 psx_affine_strength={
 "type": "float",
 "value": 1.0

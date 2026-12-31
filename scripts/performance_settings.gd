@@ -109,6 +109,7 @@ var storm_strength_index: int = 2
 var fog_enabled: bool = false
 var cloud_speed_index: int = 2
 var cloud_coverage_index: int = 2
+var cloud_shadows: bool = true
 var irl_stars: bool = true
 var constellation_lines: bool = false
 var star_mag_limit_index: int = 1
@@ -456,6 +457,9 @@ func apply_all() -> void:
 			]
 			cloud_layer.call("set_coverage", coverage, coverage * 0.72)
 
+		if "cloud_shadows_enabled" in cloud_layer:
+			cloud_layer.set("cloud_shadows_enabled", cloud_shadows)
+
 	# Foliage lives inside the streamed chunk ring. Scale its cutoff with the
 	# actual chunk draw distance so foliage cannot outlive its ground.
 	var foliage_distance: float = maxf(
@@ -783,6 +787,15 @@ func cycle_cloud_coverage() -> void:
 	_commit()
 
 
+func toggle_cloud_shadows() -> void:
+	cloud_shadows = not cloud_shadows
+	_commit()
+
+
+func cloud_shadows_name() -> String:
+	return "On" if cloud_shadows else "Off"
+
+
 func toggle_irl_stars() -> void:
 	irl_stars = not irl_stars
 	_commit()
@@ -832,6 +845,7 @@ func reset_world_sky_settings(apply_now: bool = false) -> void:
 	fog_enabled = false
 	cloud_speed_index = 2
 	cloud_coverage_index = 2
+	cloud_shadows = true
 	irl_stars = true
 	constellation_lines = false
 	star_mag_limit_index = 1
@@ -854,6 +868,7 @@ func get_world_sky_settings() -> Dictionary:
 		"fog": fog_enabled,
 		"cloud_speed_index": cloud_speed_index,
 		"cloud_coverage_index": cloud_coverage_index,
+		"cloud_shadows": cloud_shadows,
 		"irl_stars": irl_stars,
 		"constellation_lines": constellation_lines,
 		"star_mag_limit_index": star_mag_limit_index,
@@ -897,6 +912,7 @@ func apply_world_sky_settings(data: Dictionary, apply_now: bool = false) -> void
 			0,
 			CLOUD_SPEEDS.size() - 1
 		)
+		cloud_shadows = bool(data.get("cloud_shadows", cloud_shadows))
 		irl_stars = bool(data.get("irl_stars", irl_stars))
 		constellation_lines = bool(data.get("constellation_lines", constellation_lines))
 		star_mag_limit_index = clampi(

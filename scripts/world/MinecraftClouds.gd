@@ -54,6 +54,8 @@ const VOLUMETRIC_CLOUD_SHADER: Shader = preload(
 @export_range(24, 128) var volumetric_steps: int = 96
 @export_range(0.0005, 0.01, 0.0001) var volumetric_noise_scale: float = 0.0028
 @export_range(0.0, 2.0, 0.01) var volumetric_silver_lining: float = 0.45
+@export var cloud_shadows_enabled: bool = true
+@export_range(0.0, 0.85, 0.01) var cloud_shadow_strength: float = 0.42
 
 var _sun: DirectionalLight3D = null
 var _layers: Array[Dictionary] = []
@@ -350,6 +352,22 @@ func _add_layer(
 		"speed": speed,
 		"base_color": base_color,
 	})
+
+
+func _sync_cloud_shadow_globals(sun_dir: Vector3, day_blend: float) -> void:
+	var active: bool = visible and use_volumetric_clouds and cloud_shadows_enabled
+	var eff_strength: float = cloud_shadow_strength * day_blend if active else 0.0
+	RenderingServer.global_shader_parameter_set(
+		"cloud_shadow_params",
+		Vector4(volumetric_base_height, volumetric_voxel_size, primary_coverage, volumetric_noise_scale)
+	)
+	RenderingServer.global_shader_parameter_set("cloud_shadow_wind", _wind_offset)
+	RenderingServer.global_shader_parameter_set("cloud_shadow_sun_dir", sun_dir)
+	RenderingServer.global_shader_parameter_set("cloud_shadow_strength", eff_strength)
+
+
+func _exit_tree() -> void:
+	RenderingServer.global_shader_parameter_set("cloud_shadow_strength", 0.0)
 
 
 func _add_side_faces(
@@ -669,6 +687,7 @@ func _update_colors(_delta: float) -> void:
 		_volumetric_mat.set_shader_parameter("u_horizon_color", horizon_col)
 		_volumetric_mat.set_shader_parameter("u_storm_flash", storm_flash)
 		_volumetric_mat.set_shader_parameter("u_storm_flash_color", storm_col)
+		_sync_cloud_shadow_globals(sun_dir, blend)
 		return
 
 	for layer: Dictionary in _layers:

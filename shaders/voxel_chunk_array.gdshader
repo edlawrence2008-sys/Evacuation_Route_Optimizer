@@ -6,6 +6,13 @@ render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert, specular_s
 // COLOR.rgb carries albedo_color.srgb_to_linear() * cell_tint * baked_ao.
 // CUSTOM0.rg (RG8_UNORM) carries (sky_light, block_light) in [0, 1] when voxel
 // lighting is enabled.
+#include "res://shaders/cloud_density.gdshaderinc"
+
+global uniform vec4 cloud_shadow_params;
+global uniform vec2 cloud_shadow_wind;
+global uniform vec3 cloud_shadow_sun_dir;
+global uniform float cloud_shadow_strength;
+
 uniform sampler2DArray albedo_array : source_color, filter_nearest, repeat_enable;
 uniform float u_voxel_light_enabled = 0.0;
 uniform float u_sky_light_energy = 1.0;
@@ -27,6 +34,7 @@ varying flat int v_layer;
 varying float v_roughness;
 varying vec4 v_vlight;
 varying vec3 v_world_normal;
+varying vec3 v_world_pos;
 
 void vertex() {
 	v_layer = int(round(UV2.x));
@@ -34,6 +42,7 @@ void vertex() {
 	// CUSTOM0.rgba (RGBA8_UNORM) encodes (blk_r, blk_g, blk_b, sky) in [0, 1].
 	v_vlight = CUSTOM0;
 	v_world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
 void fragment() {
@@ -62,4 +71,25 @@ void fragment() {
 	}
 	ROUGHNESS = v_roughness;
 	METALLIC = 0.0;
+}
+
+void light() {
+	// PlanetSmith-style: dim only direct directional sunlight under clouds,
+	// leaving sky ambient (EMISSION) and local block lights untouched.
+	float c_mask = 1.0;
+	if (LIGHT_IS_DIRECTIONAL) {
+		float sky_open = (u_voxel_light_enabled > 0.5)
+			? smoothstep(0.65, 0.95, v_vlight.a * u_instance_vlight.a)
+			: 1.0;
+		float cf = cloud_shadow_factor(
+			v_world_pos,
+			cloud_shadow_wind,
+			cloud_shadow_params,
+			normalize(cloud_shadow_sun_dir),
+			cloud_shadow_strength
+		);
+		c_mask = mix(1.0, cf, sky_open);
+	}
+	float ndotl = max(dot(NORMAL, LIGHT), 0.0);
+	DIFFUSE_LIGHT += ndotl * ATTENUATION * LIGHT_COLOR / PI * c_mask;
 }

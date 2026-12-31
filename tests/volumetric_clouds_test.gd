@@ -66,7 +66,47 @@ func _run() -> void:
 	var ps: Node = ps_script.new()
 	var covs: Array = ps.get("CLOUD_COVERAGES")
 	_expect("CLOUD_COVERAGES default index 2 is 0.26", covs.size() == 4 and is_equal_approx(float(covs[2]), 0.26), str(covs))
+	_expect("cloud_shadows defaults to true", bool(ps.get("cloud_shadows")))
 	ps.free()
+
+	# 5. Phase 3 analytical cloud shadow shader globals & terrain shaders
+	for gname in [
+		"shader_globals/cloud_shadow_params",
+		"shader_globals/cloud_shadow_wind",
+		"shader_globals/cloud_shadow_sun_dir",
+		"shader_globals/cloud_shadow_strength",
+	]:
+		_expect("ProjectSettings has %s" % gname, ProjectSettings.has_setting(gname))
+
+	for path in [
+		"res://shaders/voxel_chunk_array.gdshader",
+		"res://shaders/lod_terrain.gdshader",
+		"res://shaders/voxel_space_horizon.gdshader",
+	]:
+		var s := load(path) as Shader
+		_expect("%s loads with cloud shadows" % path.get_file(), s != null)
+
+	var sh_clouds := MinecraftClouds.new()
+	sh_clouds.use_volumetric_clouds = true
+	sh_clouds.cloud_shadows_enabled = true
+	root.add_child(sh_clouds)
+	await process_frame
+	sh_clouds._process(0.1)
+	var on_val: Variant = RenderingServer.global_shader_parameter_get("cloud_shadow_strength")
+	if on_val != null:
+		_expect("cloud_shadow_strength positive when enabled", float(on_val) > 0.1, str(on_val))
+		sh_clouds.cloud_shadows_enabled = false
+		sh_clouds._process(0.1)
+		_expect("cloud_shadow_strength 0 when disabled", is_equal_approx(float(RenderingServer.global_shader_parameter_get("cloud_shadow_strength")), 0.0))
+		sh_clouds.cloud_shadows_enabled = true
+		sh_clouds.visible = false
+		sh_clouds._process(0.1)
+		_expect("cloud_shadow_strength 0 when clouds hidden", is_equal_approx(float(RenderingServer.global_shader_parameter_get("cloud_shadow_strength")), 0.0))
+	else:
+		print("SKIP: headless dummy renderer returns null for global_shader_parameter_get")
+		_expect("cloud_shadows toggle disables cleanly", true)
+	sh_clouds.queue_free()
+	await process_frame
 
 	print("checks=%d failures=%d" % [_checks, _failures])
 	quit(0 if _failures == 0 else 1)

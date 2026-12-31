@@ -98,3 +98,33 @@ float cloud_column_density(
 	}
 	return clamp(float(bounds.y - bounds.x) / 6.0, 0.0, 1.0);
 }
+
+// PlanetSmith-style analytical cloud shadow factor in [0.15..1.0] (1.0 = full sun).
+// Projects `world_pos` along `sun_dir` up to `cloud_base` and averages 4 sub-voxel
+// offset taps for softly feathered moving shadows.
+float cloud_shadow_factor(
+	vec3 world_pos,
+	vec2 wind_offset,
+	vec4 params,
+	vec3 sun_dir,
+	float strength
+) {
+	float cloud_base = params.x;
+	if (strength <= 0.001 || sun_dir.y <= 0.04 || world_pos.y >= cloud_base) {
+		return 1.0;
+	}
+	float voxel_size = max(params.y, 1.0);
+	float coverage = params.z;
+	float noise_scale = params.w;
+	float t = (cloud_base - world_pos.y) / max(sun_dir.y, 0.18);
+	vec2 proj_xz = world_pos.xz + sun_dir.xz * min(t, 1200.0);
+	float r = voxel_size * 0.45;
+	float s = (
+		cloud_column_density(proj_xz + vec2(-r, -r), wind_offset, voxel_size, coverage, noise_scale) +
+		cloud_column_density(proj_xz + vec2( r, -r), wind_offset, voxel_size, coverage, noise_scale) +
+		cloud_column_density(proj_xz + vec2(-r,  r), wind_offset, voxel_size, coverage, noise_scale) +
+		cloud_column_density(proj_xz + vec2( r,  r), wind_offset, voxel_size, coverage, noise_scale)
+	) * 0.25;
+	float sun_fade = smoothstep(0.04, 0.22, sun_dir.y);
+	return 1.0 - smoothstep(0.05, 0.65, s) * clamp(strength, 0.0, 0.85) * sun_fade;
+}

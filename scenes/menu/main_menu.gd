@@ -625,6 +625,9 @@ func _click_at(screen_position: Vector2) -> void:
 		"sky_star_brightness":
 			PerformanceSettings.cycle_star_brightness()
 			_refresh_labels()
+		"sky_cloud_shadows":
+			PerformanceSettings.toggle_cloud_shadows()
+			_refresh_labels()
 		"sky_storm":
 			PerformanceSettings.toggle_storm_flashes()
 			_refresh_labels()
@@ -866,6 +869,8 @@ func _dynamic_caption(action: String) -> String:
 			return "Star Limit: " + PerformanceSettings.star_mag_limit_name()
 		"sky_star_brightness":
 			return "Star Bright: " + PerformanceSettings.star_brightness_name()
+		"sky_cloud_shadows":
+			return "Cloud Shadows: " + PerformanceSettings.cloud_shadows_name()
 		"sky_storm":
 			return "Storms: " + PerformanceSettings.storm_flashes_name()
 		"sky_storm_power":
