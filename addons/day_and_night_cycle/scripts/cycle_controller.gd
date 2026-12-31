@@ -31,6 +31,20 @@ enum TimeMode { CYCLE, DAWN, DAY, DUSK, NIGHT, CUSTOM }
 @export var shadow_purple_color: Color = Color(0.072, 0.024, 0.12, 1.0)
 ## How strongly the purple shadow tint blends into the ambient/horizon lighting (0.0 to 1.0).
 @export_range(0, 1, 0.01) var shadow_tint_strength: float = 0.1
+## Scales purple shadow tinting at midday so clear skies stay crisp and vibrant.
+@export_range(0, 1, 0.01) var purple_shadow_day_scale: float = 0.1
+
+@export_group("Night Sky")
+@export_range(0.0, 2.0, 0.01) var star_intensity: float = 1.0
+@export_range(0.0, 2.0, 0.01) var milky_way_intensity: float = 0.85
+@export_range(0.0, 1.0, 0.01) var dust_rift_strength: float = 0.65
+@export_range(64.0, 320.0, 1.0) var star_pixel_density: float = 160.0
+
+@export_group("IRL Stars")
+@export var irl_stars_enabled: bool = true
+@export var constellation_lines_enabled: bool = false
+@export_range(0.0, 1.0, 0.01) var constellation_line_opacity: float = 0.22
+@export_range(3.0, 6.5, 0.1) var star_mag_limit: float = 5.5
 
 @export_group("Look / Color Grade")
 ## Master switch for the look overrides. Neutral values preserve the existing
@@ -139,7 +153,10 @@ var _sun_sprite: Sprite3D
 var _sun_glow_sprite: Sprite3D
 var _moon_sprite: Sprite3D
 var _moon_glow_sprite: Sprite3D
+const REAL_STARS_SCRIPT := preload("res://scripts/world/real_stars_layer.gd")
+
 var _rainbow_sprite: Sprite3D
+var _real_stars: Node3D
 var _default_sun_texture: Texture2D
 var _default_sun_glow_texture: Texture2D
 var _default_moon_texture: Texture2D
@@ -156,6 +173,11 @@ var _last_lod_horizon: Color = Color(0.58, 0.74, 0.94, 1.0)
 var _last_lod_zenith: Color = Color(0.28, 0.42, 0.65, 1.0)
 var _last_lod_sun_col: Color = Color(0.95, 0.80, 0.62, 1.0)
 var _lod_atmo_frame_skip: int = 0
+var _sky_zenith: Color = Color(0.12, 0.38, 0.78, 1.0)
+var _sky_mid: Color = Color(0.28, 0.62, 0.94, 1.0)
+var _sky_horizon: Color = Color(0.66, 0.85, 0.98, 1.0)
+var _sky_ground: Color = Color(0.22, 0.32, 0.42, 1.0)
+var _sky_sun_glow: Color = Color(1.0, 0.86, 0.60, 1.0)
 
 
 func _ready():
@@ -248,7 +270,9 @@ func _process(delta):
 	)
 
 	_update_solar_position(day_progress, night_progress)
-	_night_weight = 1.0 - smoothstep(-4.0, 2.0, _sun_elevation)
+	# Smooth 20-degree twilight window from golden hour (+6°) through nautical
+	# twilight (-14°) into full StarStruck night.
+	_night_weight = 1.0 - smoothstep(-14.0, 6.0, _sun_elevation)
 	_night_weight = clampf(_night_weight, 0.0, 1.0)
 	_sunset_blend = (
 		1.0 - smoothstep(0.0, sunset_fade_end_elevation, absf(_sun_elevation))
@@ -474,23 +498,39 @@ func _update_sky_colors(day_progress: float, night_progress: float) -> void:
 			_sunset_blend * 0.25
 		)
 
-	# Apply dark purple shadow tinting to ambient light colour.
+	# Apply dark purple shadow tinting, scaled down at midday so clear skies stay sunny.
 	var effective_ambient: Color = ambient_light_color
 
 	if enable_purple_shadows:
+		var purple_weight: float = shadow_tint_strength * lerpf(
+			purple_shadow_day_scale,
+			1.0,
+			maxf(_night_weight, clampf(_sunset_blend, 0.0, 1.0))
+		)
 		effective_ambient = effective_ambient.lerp(
 			shadow_purple_color,
-			shadow_tint_strength
+			purple_weight
 		)
-		horizon = horizon.lerp(shadow_purple_color, shadow_tint_strength * 0.5)
+		horizon = horizon.lerp(shadow_purple_color, purple_weight * 0.5)
 		ground_horizon = ground_horizon.lerp(
 			shadow_purple_color,
-			shadow_tint_strength * 0.5
+			purple_weight * 0.5
 		)
 		ground_bottom = ground_bottom.lerp(
 			shadow_purple_color,
-			shadow_tint_strength * 0.5
+			purple_weight * 0.5
 		)
+
+	var mid_sky: Color = horizon.lerp(zenith, 0.42)
+	var sun_glow_col: Color = Color(1.0, 0.90, 0.68).lerp(
+		sunset_horizon_color,
+		clampf(_sunset_blend * 0.75, 0.0, 1.0)
+	)
+	_sky_zenith = zenith
+	_sky_mid = mid_sky
+	_sky_horizon = horizon
+	_sky_ground = ground_bottom
+	_sky_sun_glow = sun_glow_col
 
 	environment.ambient_light_color = effective_ambient
 	# Match distance fog to the exact horizon colour so far terrain fades
@@ -517,8 +557,9 @@ func _update_sky_colors(day_progress: float, night_progress: float) -> void:
 			procedural.energy_multiplier,
 			0.0
 		)
-
-	_update_sky_cover(sky_material, day_progress, night_progress)
+		_update_sky_cover(sky_material, day_progress, night_progress)
+	elif sky_material is ShaderMaterial:
+		_update_sky_shader(sky_material as ShaderMaterial)
 
 
 func lower_sky_colors_present() -> bool:
@@ -708,10 +749,18 @@ func _apply_fog_state() -> void:
 const FOLIAGE_SWAY := preload("res://scripts/foliage_sway.gd")
 
 func _sync_lod_atmosphere() -> void:
+	# Decouple terrain/foliage shadow ambient from the saturated sky dome so
+	# clear cobalt skies keep both the pre-overhaul top > horizon > ground
+	# hierarchy and a gentle near-neutral cool tint. Distance fog continues
+	# using the exact un-desaturated horizon color.
+	var h_lum: float = _last_lod_horizon.get_luminance()
+	var amb_zenith: Color = _last_lod_horizon.lerp(Color(h_lum, h_lum, h_lum, 1.0), 0.72)
+	var amb_horizon: Color = amb_zenith.darkened(0.10)
+	var amb_ground: Color = amb_zenith.darkened(0.60)
 	FOLIAGE_SWAY.update_sky_ambient(
-		_last_lod_zenith,
-		_last_lod_horizon,
-		_last_lod_horizon.darkened(0.55)
+		amb_zenith,
+		amb_horizon,
+		amb_ground
 	)
 	if not is_inside_tree() or world_environment == null or world_environment.environment == null:
 		return
@@ -735,7 +784,9 @@ func _sync_lod_atmosphere() -> void:
 		f_start,
 		f_end,
 		f_strength,
-		_last_lod_zenith
+		amb_zenith,
+		amb_horizon,
+		amb_ground
 	)
 
 
@@ -766,6 +817,22 @@ func apply_sky_settings(settings: Dictionary) -> void:
 		sun_azimuth_offset = clampf(float(settings["sun_azimuth"]), -180.0, 180.0)
 		_process(0.0)
 		sky_param_changed.emit(&"sun_azimuth_offset")
+	if settings.has("irl_stars"):
+		irl_stars_enabled = bool(settings["irl_stars"])
+		sky_param_changed.emit(&"irl_stars")
+	if settings.has("constellation_lines"):
+		constellation_lines_enabled = bool(settings["constellation_lines"])
+		if _real_stars != null:
+			_real_stars.set_constellations_visible(constellation_lines_enabled)
+		sky_param_changed.emit(&"constellation_lines")
+	if settings.has("star_brightness"):
+		star_intensity = maxf(float(settings["star_brightness"]), 0.0)
+		sky_param_changed.emit(&"star_brightness")
+	if settings.has("star_mag_limit"):
+		star_mag_limit = clampf(float(settings["star_mag_limit"]), 3.0, 6.5)
+		if _real_stars != null:
+			_real_stars.set_mag_limit(star_mag_limit)
+		sky_param_changed.emit(&"star_mag_limit")
 
 
 ## Uses the project's 32x32 pixel-art sun/moon textures when present. The
@@ -834,6 +901,14 @@ func _setup_sky_sprites() -> void:
 		-3
 	)
 	_set_sky_sprite_color(_rainbow_sprite, Color(1, 1, 1, 0))
+
+	_real_stars = REAL_STARS_SCRIPT.new()
+	_real_stars.name = "RealStarsLayer"
+	_real_stars.sphere_radius = maxf(sky_disc_distance - 10.0, 50.0)
+	_real_stars.set_mag_limit(star_mag_limit)
+	_real_stars.set_constellations_visible(constellation_lines_enabled)
+	_real_stars.set_constellation_opacity(constellation_line_opacity)
+	add_child(_real_stars)
 
 	_refresh_disc_textures()
 
@@ -1134,6 +1209,26 @@ func _update_sky_bodies() -> void:
 		)
 		_set_sky_sprite_color(_rainbow_sprite, Color(1, 1, 1, rainbow_alpha))
 
+	if _real_stars != null:
+		var use_real: bool = irl_stars_enabled and _real_stars.is_loaded()
+		_real_stars.visible = use_real
+		if use_real:
+			var star_fade: float = smoothstep(0.35, 0.95, _night_weight)
+			var lst_deg: float = REAL_STARS_SCRIPT.compute_lst_deg(
+				day_of_year,
+				get_cycle_progress(),
+				sun_azimuth_offset
+			)
+			_real_stars.set_constellations_visible(constellation_lines_enabled)
+			_real_stars.set_constellation_opacity(constellation_line_opacity)
+			_real_stars.update_sky(
+				camera_position,
+				lst_deg,
+				latitude,
+				star_fade,
+				star_intensity
+			)
+
 
 func _update_storm(delta: float) -> void:
 	if not storm_flashes_enabled:
@@ -1175,6 +1270,13 @@ func _apply_storm_flash() -> void:
 		environment.background_energy_multiplier = (
 			_base_background_energy + flash * 2.0
 		)
+		if (
+			environment.sky != null
+			and environment.sky.sky_material is ShaderMaterial
+		):
+			var sm := environment.sky.sky_material as ShaderMaterial
+			sm.set_shader_parameter("storm_flash", flash)
+			sm.set_shader_parameter("storm_flash_color", storm_flash_color)
 
 
 ## Applies the inspector's Look multipliers to the child WorldEnvironment and
@@ -1245,6 +1347,40 @@ func _apply_look() -> void:
 		sky.sky_horizon_color = _grade_sky_color(sky.sky_horizon_color)
 		sky.ground_horizon_color = _grade_sky_color(sky.ground_horizon_color)
 		sky.ground_bottom_color = _grade_sky_color(sky.ground_bottom_color)
+	elif (
+		environment.sky != null
+		and environment.sky.sky_material is ShaderMaterial
+	):
+		var sm := environment.sky.sky_material as ShaderMaterial
+		sm.set_shader_parameter("zenith_color", _grade_sky_color(_sky_zenith))
+		sm.set_shader_parameter("mid_sky_color", _grade_sky_color(_sky_mid))
+		sm.set_shader_parameter("horizon_color", _grade_sky_color(_sky_horizon))
+		sm.set_shader_parameter("ground_color", _grade_sky_color(_sky_ground))
+		sm.set_shader_parameter("storm_flash", 0.0)
+
+
+func _update_sky_shader(sm: ShaderMaterial) -> void:
+	sm.set_shader_parameter("zenith_color", _sky_zenith)
+	sm.set_shader_parameter("mid_sky_color", _sky_mid)
+	sm.set_shader_parameter("horizon_color", _sky_horizon)
+	sm.set_shader_parameter("ground_color", _sky_ground)
+	sm.set_shader_parameter("sun_direction", _sun_dir)
+	sm.set_shader_parameter("sun_glow_color", _sky_sun_glow)
+	sm.set_shader_parameter("sunset_blend", clampf(_sunset_blend, 0.0, 1.0))
+	sm.set_shader_parameter("moon_direction", _moon_dir)
+	sm.set_shader_parameter("night_weight", _night_weight)
+	sm.set_shader_parameter("celestial_rotation", get_cycle_progress() * TAU)
+	sm.set_shader_parameter("star_intensity", star_intensity)
+	sm.set_shader_parameter("star_pixel_density", star_pixel_density)
+	sm.set_shader_parameter("milky_way_intensity", milky_way_intensity)
+	sm.set_shader_parameter("dust_rift_strength", dust_rift_strength)
+	var use_real: bool = irl_stars_enabled and _real_stars != null and _real_stars.is_loaded()
+	sm.set_shader_parameter("procedural_stars_enabled", 0.0 if use_real else 1.0)
+	# Real North Galactic Pole (J2000): RA 192.8595 deg, Dec +27.1283 deg
+	var gal_eq := REAL_STARS_SCRIPT.equatorial_to_vec3(192.8595, 27.1283)
+	var lst_deg := REAL_STARS_SCRIPT.compute_lst_deg(day_of_year, get_cycle_progress(), sun_azimuth_offset)
+	var gal_world := REAL_STARS_SCRIPT.build_celestial_basis(lst_deg, latitude) * gal_eq
+	sm.set_shader_parameter("galactic_pole_dir", gal_world)
 
 
 func _grade_sky_color(color: Color) -> Color:

@@ -613,6 +613,18 @@ func _click_at(screen_position: Vector2) -> void:
 		"sky_rainbow":
 			PerformanceSettings.toggle_rainbows()
 			_refresh_labels()
+		"sky_irl_stars":
+			PerformanceSettings.toggle_irl_stars()
+			_refresh_labels()
+		"sky_constellations":
+			PerformanceSettings.toggle_constellation_lines()
+			_refresh_labels()
+		"sky_star_density":
+			PerformanceSettings.cycle_star_mag_limit()
+			_refresh_labels()
+		"sky_star_brightness":
+			PerformanceSettings.cycle_star_brightness()
+			_refresh_labels()
 		"sky_storm":
 			PerformanceSettings.toggle_storm_flashes()
 			_refresh_labels()
@@ -846,6 +858,14 @@ func _dynamic_caption(action: String) -> String:
 			return "Moon: " + PerformanceSettings.moon_disc_name()
 		"sky_rainbow":
 			return "Rainbow: " + PerformanceSettings.rainbows_name()
+		"sky_irl_stars":
+			return "IRL Stars: " + PerformanceSettings.irl_stars_name()
+		"sky_constellations":
+			return "Constellations: " + PerformanceSettings.constellation_lines_name()
+		"sky_star_density":
+			return "Star Limit: " + PerformanceSettings.star_mag_limit_name()
+		"sky_star_brightness":
+			return "Star Bright: " + PerformanceSettings.star_brightness_name()
 		"sky_storm":
 			return "Storms: " + PerformanceSettings.storm_flashes_name()
 		"sky_storm_power":

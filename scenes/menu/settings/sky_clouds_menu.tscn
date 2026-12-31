@@ -50,6 +50,16 @@ position = Vector3(0, -0.61, 0)
 action = &"sky_fog_offset"
 caption = "Fog Offset"
 
+[node name="IrlStars" parent="LeftColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, -0.79, 0)
+action = &"sky_irl_stars"
+caption = "IRL Stars"
+
+[node name="StarDensity" parent="LeftColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, -0.97, 0)
+action = &"sky_star_density"
+caption = "Star Limit"
+
 [node name="RightColumn" type="Node3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.68, 0, 0.035)
 
@@ -88,8 +98,18 @@ position = Vector3(0, -0.61, 0)
 action = &"sky_fog_anchor"
 caption = "Fog Anchor"
 
+[node name="Constellations" parent="RightColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, -0.79, 0)
+action = &"sky_constellations"
+caption = "Constellations"
+
+[node name="StarBrightness" parent="RightColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, -0.97, 0)
+action = &"sky_star_brightness"
+caption = "Star Bright"
+
 [node name="SkyCloudsBack" parent="." instance=ExtResource("1_btn")]
-transform = Transform3D(1.9, 0, 0, 0, 1.2, 0, 0, 0, 1, 0, -0.79, 0.035)
+transform = Transform3D(1.9, 0, 0, 0, 1.2, 0, 0, 0, 1, 0, -1.15, 0.035)
 action = &"back_graphics"
 caption = "Back"
 label_size = 24

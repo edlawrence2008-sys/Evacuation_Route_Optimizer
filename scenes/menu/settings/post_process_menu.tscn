@@ -1,0 +1,67 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" uid="uid://dth7evi1dnfpi" path="res://scenes/menu/pause_button_3d.tscn" id="1_btn"]
+
+[node name="PostProcessPanel" type="Node3D"]
+visible = false
+
+[node name="LeftColumn" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.68, 0, 0.035)
+
+[node name="Tonemap" parent="LeftColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, 0.42, 0)
+action = &"pp_tonemap"
+caption = "Tonemap"
+
+[node name="Exposure" parent="LeftColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, 0.22, 0)
+action = &"pp_exposure"
+caption = "Exposure"
+
+[node name="Glow" parent="LeftColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, 0.02, 0)
+action = &"pp_glow"
+caption = "Glow / Bloom"
+
+[node name="GlowIntensity" parent="LeftColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, -0.18, 0)
+action = &"pp_glow_intensity"
+caption = "Glow Intensity"
+
+[node name="AerialFog" parent="LeftColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, -0.38, 0)
+action = &"pp_aerial_fog"
+caption = "Aerial Fog"
+
+[node name="RightColumn" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.68, 0, 0.035)
+
+[node name="Adjustments" parent="RightColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, 0.42, 0)
+action = &"pp_adjustments"
+caption = "Color Grading"
+
+[node name="GradingIntensity" parent="RightColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, 0.22, 0)
+action = &"pp_grading_intensity"
+caption = "Grading Intensity"
+
+[node name="Contrast" parent="RightColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, 0.02, 0)
+action = &"pp_contrast"
+caption = "Contrast"
+
+[node name="Saturation" parent="RightColumn" instance=ExtResource("1_btn")]
+position = Vector3(0, -0.18, 0)
+action = &"pp_saturation"
+caption = "Saturation"
+
+[node name="ResetPostProcess" parent="." instance=ExtResource("1_btn")]
+position = Vector3(0, -0.58, 0.035)
+action = &"pp_reset"
+caption = "Reset Post Processing"
+
+[node name="PostProcessBack" parent="." instance=ExtResource("1_btn")]
+position = Vector3(0, -0.78, 0.035)
+action = &"back_graphics"
+caption = "Back"

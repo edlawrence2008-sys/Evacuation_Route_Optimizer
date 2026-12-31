@@ -601,7 +601,7 @@ func _recompute_local_lighting() -> void:
 		_local_light_engine.call("set_opaque_cube_flags", mesher._item_opaque_cube_flags)
 	var chunk_bounds: Dictionary = {}
 	for col: Vector2i in store.get_column_chunks():
-		var sys: PackedInt32Array = store.get_chunk_section_ys(col)
+		var sys: PackedInt32Array = store.get_column_section_ys(col)
 		if sys.is_empty():
 			continue
 		var min_sy: int = sys[0]

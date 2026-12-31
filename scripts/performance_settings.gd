@@ -29,6 +29,9 @@ const CLOUD_SPEEDS: Array[float] = [0.35, 0.7, 1.0, 1.5]
 const CLOUD_COVERAGES: Array[float] = [0.18, 0.26, 0.32, 0.42]
 const STORM_STRENGTHS: Array[float] = [0.4, 0.7, 1.0, 1.5]
 const STORM_STRENGTH_NAMES: Array[String] = ["Low", "Medium", "High", "Severe"]
+const STAR_MAG_LIMITS: Array[float] = [4.5, 5.5, 6.0]
+const STAR_MAG_LIMIT_NAMES: Array[String] = ["Bright (4.5)", "Crisp (5.5)", "Full (6.0)"]
+const STAR_BRIGHTNESSES: Array[float] = [0.5, 0.75, 1.0, 1.35, 1.75]
 const SHADOW_DISTANCES: Array[float] = [20.0, 40.0, 60.0, 90.0, 120.0, 160.0]
 const FOLIAGE_SCALES: Array[float] = [0.5, 0.75, 1.0, 1.25]
 const FOG_OFFSETS: Array[float] = [0.0, 8.0, 16.0, 24.0, 32.0, 48.0, 64.0]
@@ -53,12 +56,22 @@ var render_scale: float = 0.8
 var shadows: bool = true
 var shadow_distance: float = 60.0
 var ambient_occlusion: bool = false
+const TONEMAP_NAMES: Array[String] = ["Linear", "Reinhard", "Filmic", "ACES", "AgX"]
 var voxel_lighting: bool = true
 var smooth_lighting: bool = true
 var sky_falloff: float = 0.55
 var block_falloff: float = 0.85
 var sky_ambient_strength: float = 0.42
 var min_cave_ambient: float = 0.0
+var pp_tonemap_mode: int = Environment.TONE_MAPPER_AGX
+var pp_exposure: float = 1.0
+var pp_glow_enabled: bool = true
+var pp_glow_intensity: float = 0.35
+var pp_adjustments_enabled: bool = true
+var pp_grading_intensity: float = 1.0
+var pp_contrast: float = 1.06
+var pp_saturation: float = 1.01
+var pp_aerial_fog: float = 0.50
 var mesh_radius: int = 8
 var load_radius: int = 20
 var nav_radius: int = 4
@@ -96,6 +109,10 @@ var storm_strength_index: int = 2
 var fog_enabled: bool = false
 var cloud_speed_index: int = 2
 var cloud_coverage_index: int = 2
+var irl_stars: bool = true
+var constellation_lines: bool = false
+var star_mag_limit_index: int = 1
+var star_brightness_index: int = 2
 var foliage_scale: float = 1.0
 ## How far inside the target chunk ring the depth fog ends.
 var fog_distance_offset: float = 16.0
@@ -408,10 +425,18 @@ func apply_all() -> void:
 		"fog": fog_enabled,
 		"fog_distance": effective_fog_distance(),
 		"sun_azimuth": sky_sun_azimuth,
+		"irl_stars": irl_stars,
+		"constellation_lines": constellation_lines,
+		"star_mag_limit": STAR_MAG_LIMITS[clampi(star_mag_limit_index, 0, STAR_MAG_LIMITS.size() - 1)],
+		"star_brightness": STAR_BRIGHTNESSES[clampi(star_brightness_index, 0, STAR_BRIGHTNESSES.size() - 1)],
 	}
 	for controller in tree.get_nodes_in_group("CycleControllers"):
 		if controller.has_method("apply_sky_settings"):
 			controller.apply_sky_settings(sky_settings)
+		if "world_environment" in controller:
+			var we := controller.get("world_environment") as WorldEnvironment
+			if we != null and we.environment != null:
+				_apply_post_process_to_env(we.environment, controller)
 
 	var cloud_layer := tree.get_first_node_in_group("minecraft_clouds")
 	if cloud_layer != null:
@@ -632,6 +657,67 @@ func toggle_occlusion() -> void:
 	_commit()
 
 
+func _apply_post_process_to_env(env: Environment, controller: Node = null) -> void:
+	env.tonemap_mode = clampi(pp_tonemap_mode, 0, TONEMAP_NAMES.size() - 1) as Environment.ToneMapper
+	env.tonemap_exposure = clampf(pp_exposure, 0.50, 2.00)
+	env.glow_enabled = pp_glow_enabled
+	env.glow_intensity = clampf(pp_glow_intensity, 0.0, 1.50)
+	env.adjustment_enabled = pp_adjustments_enabled
+	var g_int: float = clampf(pp_grading_intensity, 0.0, 1.0)
+	env.adjustment_contrast = lerpf(1.0, clampf(pp_contrast, 0.70, 1.50), g_int)
+	env.adjustment_saturation = lerpf(1.0, clampf(pp_saturation, 0.0, 1.80), g_int)
+	env.fog_aerial_perspective = clampf(pp_aerial_fog, 0.0, 1.0)
+	if controller != null:
+		if "_base_tonemap_exposure" in controller:
+			controller.set("_base_tonemap_exposure", env.tonemap_exposure)
+		if "_base_adjustment_enabled" in controller:
+			controller.set("_base_adjustment_enabled", env.adjustment_enabled)
+		if "_base_contrast" in controller:
+			controller.set("_base_contrast", env.adjustment_contrast)
+		if "_base_saturation" in controller:
+			controller.set("_base_saturation", env.adjustment_saturation)
+
+
+func cycle_pp_tonemap() -> void:
+	pp_tonemap_mode = (pp_tonemap_mode + 1) % TONEMAP_NAMES.size()
+	_commit()
+
+
+func toggle_pp_glow() -> void:
+	pp_glow_enabled = not pp_glow_enabled
+	_commit()
+
+
+func toggle_pp_adjustments() -> void:
+	pp_adjustments_enabled = not pp_adjustments_enabled
+	_commit()
+
+
+func reset_post_process() -> void:
+	pp_tonemap_mode = Environment.TONE_MAPPER_AGX
+	pp_exposure = 1.0
+	pp_glow_enabled = true
+	pp_glow_intensity = 0.35
+	pp_adjustments_enabled = true
+	pp_grading_intensity = 1.0
+	pp_contrast = 1.06
+	pp_saturation = 1.01
+	pp_aerial_fog = 0.50
+	_commit()
+
+
+func pp_tonemap_name() -> String:
+	return TONEMAP_NAMES[clampi(pp_tonemap_mode, 0, TONEMAP_NAMES.size() - 1)]
+
+
+func pp_glow_name() -> String:
+	return "On" if pp_glow_enabled else "Off"
+
+
+func pp_adjustments_name() -> String:
+	return "On" if pp_adjustments_enabled else "Off"
+
+
 func toggle_voxel_lighting() -> void:
 	voxel_lighting = not voxel_lighting
 	_commit()
@@ -697,6 +783,42 @@ func cycle_cloud_coverage() -> void:
 	_commit()
 
 
+func toggle_irl_stars() -> void:
+	irl_stars = not irl_stars
+	_commit()
+
+
+func toggle_constellation_lines() -> void:
+	constellation_lines = not constellation_lines
+	_commit()
+
+
+func cycle_star_mag_limit() -> void:
+	star_mag_limit_index = (star_mag_limit_index + 1) % STAR_MAG_LIMITS.size()
+	_commit()
+
+
+func cycle_star_brightness() -> void:
+	star_brightness_index = (star_brightness_index + 1) % STAR_BRIGHTNESSES.size()
+	_commit()
+
+
+func irl_stars_name() -> String:
+	return "On" if irl_stars else "Off"
+
+
+func constellation_lines_name() -> String:
+	return "On" if constellation_lines else "Off"
+
+
+func star_mag_limit_name() -> String:
+	return STAR_MAG_LIMIT_NAMES[clampi(star_mag_limit_index, 0, STAR_MAG_LIMIT_NAMES.size() - 1)]
+
+
+func star_brightness_name() -> String:
+	return "%.2fx" % STAR_BRIGHTNESSES[clampi(star_brightness_index, 0, STAR_BRIGHTNESSES.size() - 1)]
+
+
 func reset_world_sky_settings(apply_now: bool = false) -> void:
 	sky_time_mode = 0
 	sky_time_of_day = -1.0
@@ -710,6 +832,10 @@ func reset_world_sky_settings(apply_now: bool = false) -> void:
 	fog_enabled = false
 	cloud_speed_index = 2
 	cloud_coverage_index = 2
+	irl_stars = true
+	constellation_lines = false
+	star_mag_limit_index = 1
+	star_brightness_index = 2
 	if apply_now:
 		apply_all()
 
@@ -728,6 +854,10 @@ func get_world_sky_settings() -> Dictionary:
 		"fog": fog_enabled,
 		"cloud_speed_index": cloud_speed_index,
 		"cloud_coverage_index": cloud_coverage_index,
+		"irl_stars": irl_stars,
+		"constellation_lines": constellation_lines,
+		"star_mag_limit_index": star_mag_limit_index,
+		"star_brightness_index": star_brightness_index,
 	}
 
 
@@ -766,6 +896,18 @@ func apply_world_sky_settings(data: Dictionary, apply_now: bool = false) -> void
 			int(data.get("cloud_speed_index", cloud_speed_index)),
 			0,
 			CLOUD_SPEEDS.size() - 1
+		)
+		irl_stars = bool(data.get("irl_stars", irl_stars))
+		constellation_lines = bool(data.get("constellation_lines", constellation_lines))
+		star_mag_limit_index = clampi(
+			int(data.get("star_mag_limit_index", star_mag_limit_index)),
+			0,
+			STAR_MAG_LIMITS.size() - 1
+		)
+		star_brightness_index = clampi(
+			int(data.get("star_brightness_index", star_brightness_index)),
+			0,
+			STAR_BRIGHTNESSES.size() - 1
 		)
 		cloud_coverage_index = clampi(
 			int(data.get("cloud_coverage_index", cloud_coverage_index)),
@@ -1070,6 +1212,12 @@ const _SLIDER_ACTIONS: Array[String] = [
 	"block_falloff",
 	"sky_ambient",
 	"min_cave_light",
+	"pp_exposure",
+	"pp_glow_intensity",
+	"pp_grading_intensity",
+	"pp_contrast",
+	"pp_saturation",
+	"pp_aerial_fog",
 	"cloud_speed",
 	"cloud_coverage",
 	"lod1_extra",
@@ -1178,6 +1326,18 @@ func get_slider_ratio(action: String) -> float:
 			return clampf(sky_ambient_strength / 1.0, 0.0, 1.0)
 		"min_cave_light":
 			return clampf(min_cave_ambient / 0.10, 0.0, 1.0)
+		"pp_exposure":
+			return clampf((pp_exposure - 0.50) / 1.50, 0.0, 1.0)
+		"pp_glow_intensity":
+			return clampf(pp_glow_intensity / 1.50, 0.0, 1.0)
+		"pp_grading_intensity":
+			return clampf(pp_grading_intensity, 0.0, 1.0)
+		"pp_contrast":
+			return clampf((pp_contrast - 0.70) / 0.80, 0.0, 1.0)
+		"pp_saturation":
+			return clampf(pp_saturation / 1.80, 0.0, 1.0)
+		"pp_aerial_fog":
+			return clampf(pp_aerial_fog, 0.0, 1.0)
 		"cloud_speed":
 			return float(clampi(cloud_speed_index, 0, CLOUD_SPEEDS.size() - 1)) / float(CLOUD_SPEEDS.size() - 1)
 		"cloud_coverage":
@@ -1281,6 +1441,36 @@ func set_slider_ratio(action: String, ratio: float) -> void:
 			var v_mc: float = snappedf(lerpf(0.0, 0.10, r), 0.005)
 			if not is_equal_approx(v_mc, min_cave_ambient):
 				min_cave_ambient = v_mc
+				_commit()
+		"pp_exposure":
+			var v_ex: float = snappedf(lerpf(0.50, 2.00, r), 0.05)
+			if not is_equal_approx(v_ex, pp_exposure):
+				pp_exposure = v_ex
+				_commit()
+		"pp_glow_intensity":
+			var v_gi: float = snappedf(lerpf(0.0, 1.50, r), 0.05)
+			if not is_equal_approx(v_gi, pp_glow_intensity):
+				pp_glow_intensity = v_gi
+				_commit()
+		"pp_grading_intensity":
+			var v_gr: float = snappedf(lerpf(0.0, 1.0, r), 0.05)
+			if not is_equal_approx(v_gr, pp_grading_intensity):
+				pp_grading_intensity = v_gr
+				_commit()
+		"pp_contrast":
+			var v_co: float = snappedf(lerpf(0.70, 1.50, r), 0.01)
+			if not is_equal_approx(v_co, pp_contrast):
+				pp_contrast = v_co
+				_commit()
+		"pp_saturation":
+			var v_st: float = snappedf(lerpf(0.0, 1.80, r), 0.01)
+			if not is_equal_approx(v_st, pp_saturation):
+				pp_saturation = v_st
+				_commit()
+		"pp_aerial_fog":
+			var v_af: float = snappedf(lerpf(0.0, 1.0, r), 0.05)
+			if not is_equal_approx(v_af, pp_aerial_fog):
+				pp_aerial_fog = v_af
 				_commit()
 		"cloud_speed":
 			var idx := _index_from_ratio(CLOUD_SPEEDS.size(), r)
@@ -1500,6 +1690,15 @@ func save_settings() -> void:
 	config.set_value("graphics", "block_falloff", block_falloff)
 	config.set_value("graphics", "sky_ambient_strength", sky_ambient_strength)
 	config.set_value("graphics", "min_cave_ambient", min_cave_ambient)
+	config.set_value("post_process", "tonemap_mode", pp_tonemap_mode)
+	config.set_value("post_process", "exposure", pp_exposure)
+	config.set_value("post_process", "glow_enabled", pp_glow_enabled)
+	config.set_value("post_process", "glow_intensity", pp_glow_intensity)
+	config.set_value("post_process", "adjustments_enabled", pp_adjustments_enabled)
+	config.set_value("post_process", "grading_intensity", pp_grading_intensity)
+	config.set_value("post_process", "contrast", pp_contrast)
+	config.set_value("post_process", "saturation", pp_saturation)
+	config.set_value("post_process", "aerial_fog", pp_aerial_fog)
 	config.set_value("graphics", "foliage_scale", foliage_scale)
 	config.set_value("graphics", "mesh_radius", mesh_radius)
 	config.set_value("graphics", "load_radius", load_radius)
@@ -1582,6 +1781,15 @@ func load_settings() -> void:
 	block_falloff = clampf(float(config.get_value("graphics", "block_falloff", 0.85)), 0.30, 2.50)
 	sky_ambient_strength = clampf(float(config.get_value("graphics", "sky_ambient_strength", 0.42)), 0.0, 1.0)
 	min_cave_ambient = clampf(float(config.get_value("graphics", "min_cave_ambient", 0.0)), 0.0, 0.10)
+	pp_tonemap_mode = clampi(int(config.get_value("post_process", "tonemap_mode", Environment.TONE_MAPPER_AGX)), 0, TONEMAP_NAMES.size() - 1)
+	pp_exposure = clampf(float(config.get_value("post_process", "exposure", 1.0)), 0.50, 2.00)
+	pp_glow_enabled = bool(config.get_value("post_process", "glow_enabled", true))
+	pp_glow_intensity = clampf(float(config.get_value("post_process", "glow_intensity", 0.35)), 0.0, 1.50)
+	pp_adjustments_enabled = bool(config.get_value("post_process", "adjustments_enabled", true))
+	pp_grading_intensity = clampf(float(config.get_value("post_process", "grading_intensity", 1.0)), 0.0, 1.0)
+	pp_contrast = clampf(float(config.get_value("post_process", "contrast", 1.06)), 0.70, 1.50)
+	pp_saturation = clampf(float(config.get_value("post_process", "saturation", 1.01)), 0.0, 1.80)
+	pp_aerial_fog = clampf(float(config.get_value("post_process", "aerial_fog", 0.50)), 0.0, 1.0)
 	foliage_scale = float(config.get_value("graphics", "foliage_scale", 1.0))
 	mesh_radius = int(config.get_value("graphics", "mesh_radius", 8))
 	load_radius = int(config.get_value("graphics", "load_radius", 20))

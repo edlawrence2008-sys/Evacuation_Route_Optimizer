@@ -101,6 +101,16 @@ func _test_fog_anchor_ui_and_math() -> void:
 			_expect("sky: FogOffset action", String(offset_btn.get("action")) == "sky_fog_offset", String(offset_btn.get("action")))
 		if anchor_btn != null:
 			_expect("sky: FogAnchor action", String(anchor_btn.get("action")) == "sky_fog_anchor", String(anchor_btn.get("action")))
+		for pair in [
+			["LeftColumn/IrlStars", "sky_irl_stars"],
+			["RightColumn/Constellations", "sky_constellations"],
+			["LeftColumn/StarDensity", "sky_star_density"],
+			["RightColumn/StarBrightness", "sky_star_brightness"],
+		]:
+			var sb := sky_root.get_node_or_null(pair[0])
+			_expect("sky: %s exists" % pair[0], sb != null)
+			if sb != null:
+				_expect("sky: %s action" % pair[0], String(sb.get("action")) == pair[1], String(sb.get("action")))
 		sky_root.free()
 
 	var ps_script: GDScript = load("res://scripts/performance_settings.gd")

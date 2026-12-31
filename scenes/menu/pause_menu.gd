@@ -26,7 +26,7 @@ const UI_SOUND_TYPING_FINISH := preload("res://sounds/ui/typing_input_finish.wav
 const TRANSITION_ACTIONS := [
 	"settings", "stats", "saves", "water_tuning", "back_main", "back_settings",
 	"settings_graphics", "settings_gameplay", "settings_audio", "settings_controls",
-	"sky_clouds", "lod_settings", "lighting_settings", "back_graphics", "export_defaults",
+	"sky_clouds", "lod_settings", "lighting_settings", "post_process_settings", "back_graphics", "export_defaults",
 ]
 
 ## Actions shown in the dedicated Controls page. Internal ui_* actions that are
@@ -77,6 +77,7 @@ var _defaults_record: CheckBox = null
 @onready var _sky_clouds_panel: Node3D = $Panel/SkyCloudsPanel
 @onready var _lod_panel: Node3D = $Panel/LodPanel
 @onready var _lighting_panel: Node3D = $Panel/LightingPanel
+@onready var _post_process_panel: Node3D = $Panel/PostProcessPanel
 @onready var _gameplay_panel: Node3D = $Panel/GameplayPanel
 @onready var _audio_panel: Node3D = $Panel/AudioPanel
 @onready var _controls_panel: Node3D = $Panel/ControlsPanel
@@ -581,6 +582,7 @@ func _show_view(view: String, refresh: bool = true, animate: bool = true) -> voi
 	_sky_clouds_panel.visible = view == "sky_clouds"
 	_lod_panel.visible = view == "lod"
 	_lighting_panel.visible = view == "lighting"
+	_post_process_panel.visible = view == "post_process"
 	_gameplay_panel.visible = view == "gameplay"
 	_audio_panel.visible = view == "audio"
 	_controls_panel.visible = view == "controls"
@@ -601,6 +603,10 @@ func _show_view(view: String, refresh: bool = true, animate: bool = true) -> voi
 			_section_title.text = "SKY & CLOUDS"
 		"lod":
 			_section_title.text = "LOD SETTINGS"
+		"lighting":
+			_section_title.text = "LIGHTING"
+		"post_process":
+			_section_title.text = "POST PROCESSING"
 		"gameplay":
 			_section_title.text = "GAMEPLAY"
 		"audio":
@@ -623,6 +629,7 @@ func _show_view(view: String, refresh: bool = true, animate: bool = true) -> voi
 	_set_panel_buttons_active(_sky_clouds_panel, view == "sky_clouds")
 	_set_panel_buttons_active(_lod_panel, view == "lod")
 	_set_panel_buttons_active(_lighting_panel, view == "lighting")
+	_set_panel_buttons_active(_post_process_panel, view == "post_process")
 	_set_panel_buttons_active(_gameplay_panel, view == "gameplay")
 	_set_panel_buttons_active(_audio_panel, view == "audio")
 	_set_panel_buttons_active(_controls_panel, view == "controls")
@@ -638,6 +645,8 @@ func _show_view(view: String, refresh: bool = true, animate: bool = true) -> voi
 			view == "graphics"
 			or view == "sky_clouds"
 			or view == "lod"
+			or view == "lighting"
+			or view == "post_process"
 			or view == "gameplay"
 			or view == "audio"
 		):
@@ -2081,6 +2090,8 @@ func _animate_view(view: String) -> void:
 			_play_buttons_intro(_lod_panel)
 		"lighting":
 			_play_buttons_intro(_lighting_panel)
+		"post_process":
+			_play_buttons_intro(_post_process_panel)
 		"gameplay":
 			_play_buttons_intro(_gameplay_panel)
 		"audio":
@@ -2404,6 +2415,14 @@ func _dynamic_caption(action: String) -> String:
 			return "Moon: " + PerformanceSettings.moon_disc_name()
 		"sky_rainbow":
 			return "Rainbow: " + PerformanceSettings.rainbows_name()
+		"sky_irl_stars":
+			return "IRL Stars: " + PerformanceSettings.irl_stars_name()
+		"sky_constellations":
+			return "Constellations: " + PerformanceSettings.constellation_lines_name()
+		"sky_star_density":
+			return "Star Limit: " + PerformanceSettings.star_mag_limit_name()
+		"sky_star_brightness":
+			return "Star Bright: " + PerformanceSettings.star_brightness_name()
 		"sky_storm":
 			return "Storms: " + PerformanceSettings.storm_flashes_name()
 		"sky_storm_power":
@@ -2424,6 +2443,26 @@ func _dynamic_caption(action: String) -> String:
 			return "LOD: " + PerformanceSettings.lod_enabled_name()
 		"lighting_settings":
 			return "Lighting: " + PerformanceSettings.voxel_lighting_name()
+		"post_process_settings":
+			return "Post Processing"
+		"pp_tonemap":
+			return "Tonemap: " + PerformanceSettings.pp_tonemap_name()
+		"pp_exposure":
+			return "Exposure: %.2f" % PerformanceSettings.pp_exposure
+		"pp_glow":
+			return "Glow: " + PerformanceSettings.pp_glow_name()
+		"pp_glow_intensity":
+			return "Glow Int.: %.2f" % PerformanceSettings.pp_glow_intensity
+		"pp_adjustments":
+			return "Color Grading: " + PerformanceSettings.pp_adjustments_name()
+		"pp_grading_intensity":
+			return "Grading Int.: %.2f" % PerformanceSettings.pp_grading_intensity
+		"pp_contrast":
+			return "Contrast: %.2f" % PerformanceSettings.pp_contrast
+		"pp_saturation":
+			return "Saturation: %.2f" % PerformanceSettings.pp_saturation
+		"pp_aerial_fog":
+			return "Aerial Fog: %.2f" % PerformanceSettings.pp_aerial_fog
 		"lod_enabled":
 			return "Distance LOD: " + PerformanceSettings.lod_enabled_name()
 		"lod1_extra":
@@ -2741,6 +2780,8 @@ func _click_at(screen_position: Vector2) -> void:
 			_show_view("lod")
 		"lighting_settings":
 			_show_view("lighting")
+		"post_process_settings":
+			_show_view("post_process")
 		"back_graphics":
 			_show_view("graphics")
 		"settings_gameplay":
@@ -2863,6 +2904,21 @@ func _click_at(screen_position: Vector2) -> void:
 		"sky_falloff", "block_falloff", "sky_ambient", "min_cave_light":
 			_dragging_slider = button
 			_apply_slider_at(button, screen_position)
+		"pp_tonemap":
+			PerformanceSettings.cycle_pp_tonemap()
+			_refresh_labels()
+		"pp_glow":
+			PerformanceSettings.toggle_pp_glow()
+			_refresh_labels()
+		"pp_adjustments":
+			PerformanceSettings.toggle_pp_adjustments()
+			_refresh_labels()
+		"pp_exposure", "pp_glow_intensity", "pp_grading_intensity", "pp_contrast", "pp_saturation", "pp_aerial_fog":
+			_dragging_slider = button
+			_apply_slider_at(button, screen_position)
+		"pp_reset":
+			PerformanceSettings.reset_post_process()
+			_refresh_labels()
 		"clouds":
 			PerformanceSettings.toggle_clouds()
 			_refresh_labels()
@@ -2880,6 +2936,18 @@ func _click_at(screen_position: Vector2) -> void:
 			_refresh_labels()
 		"sky_rainbow":
 			PerformanceSettings.toggle_rainbows()
+			_refresh_labels()
+		"sky_irl_stars":
+			PerformanceSettings.toggle_irl_stars()
+			_refresh_labels()
+		"sky_constellations":
+			PerformanceSettings.toggle_constellation_lines()
+			_refresh_labels()
+		"sky_star_density":
+			PerformanceSettings.cycle_star_mag_limit()
+			_refresh_labels()
+		"sky_star_brightness":
+			PerformanceSettings.cycle_star_brightness()
 			_refresh_labels()
 		"sky_storm":
 			PerformanceSettings.toggle_storm_flashes()

@@ -13,6 +13,7 @@
 [ext_resource type="PackedScene" path="res://scenes/menu/settings/sky_clouds_menu.tscn" id="11_sky_clouds"]
 [ext_resource type="PackedScene" path="res://scenes/menu/settings/lod_menu.tscn" id="12_lod"]
 [ext_resource type="PackedScene" path="res://scenes/menu/settings/lighting_menu.tscn" id="13_lighting"]
+[ext_resource type="PackedScene" path="res://scenes/menu/settings/post_process_menu.tscn" id="14_post_process"]
 
 [sub_resource type="StandardMaterial3D" id="Mat_dim"]
 render_priority = 3
@@ -182,6 +183,8 @@ visible = false
 [node name="LodPanel" parent="Panel" instance=ExtResource("12_lod")]
 
 [node name="LightingPanel" parent="Panel" instance=ExtResource("13_lighting")]
+
+[node name="PostProcessPanel" parent="Panel" instance=ExtResource("14_post_process")]
 
 [node name="StatisticsPanel" type="Node3D" parent="Panel" unique_id=1927227174]
 visible = false

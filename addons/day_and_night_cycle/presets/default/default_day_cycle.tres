@@ -1,24 +1,42 @@
 [gd_resource type="Resource" script_class="CycleData" format=3 uid="uid://kr0ipoip375a"]
 
 [ext_resource type="Script" uid="uid://kolqah11th63" path="res://addons/day_and_night_cycle/scripts/cycle_data.gd" id="1_b2ovo"]
-[ext_resource type="Texture2D" uid="uid://c31067c4u8ui1" path="res://textures/Sky_box.png" id="2_grh2p"]
 
 [sub_resource type="Gradient" id="Gradient_u4ray"]
-offsets = PackedFloat32Array(0, 0.2, 0.5, 0.8, 1)
-colors = PackedColorArray(0.8374334, 0.48671246, 0.4633525, 1, 0.4159305, 0.715203, 0.89938086, 1, 0.71939, 0.8673739, 0.9660892, 1, 0.41568628, 0.7137255, 0.8980392, 1, 0.8392157, 0.40784314, 0.4627451, 1)
+offsets = PackedFloat32Array(0, 0.18, 0.5, 0.82, 1)
+colors = PackedColorArray(0.95, 0.62, 0.42, 1, 0.32, 0.62, 0.92, 1, 0.26, 0.58, 0.94, 1, 0.32, 0.6, 0.9, 1, 0.94, 0.52, 0.34, 1)
 metadata/_snap_enabled = true
 
 [sub_resource type="GradientTexture2D" id="GradientTexture2D_d15nv"]
 gradient = SubResource("Gradient_u4ray")
 metadata/_snap_enabled = true
 
+[sub_resource type="Gradient" id="Gradient_horizon"]
+offsets = PackedFloat32Array(0, 0.18, 0.5, 0.82, 1)
+colors = PackedColorArray(0.960784, 0.627451, 0.4, 1, 0.658824, 0.847059, 0.972549, 1, 0.658824, 0.847059, 0.972549, 1, 0.701961, 0.823529, 0.952941, 1, 0.941176, 0.486275, 0.290196, 1)
+metadata/_snap_enabled = true
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_horizon"]
+gradient = SubResource("Gradient_horizon")
+metadata/_snap_enabled = true
+
 [sub_resource type="Curve" id="Curve_u4ray"]
-_data = [Vector2(0, 0.4982751), 0.0, 0.0, 0, 0, Vector2(0.49746194, 1), 0.0, 0.0, 0, 0, Vector2(1, 0.503881), 0.0, 0.0, 0, 0]
+_data = [Vector2(0, 0.5), 0.0, 0.0, 0, 0, Vector2(0.5, 1), 0.0, 0.0, 0, 0, Vector2(1, 0.5), 0.0, 0.0, 0, 0]
 point_count = 3
+
+[sub_resource type="Gradient" id="Gradient_zenith"]
+offsets = PackedFloat32Array(0, 0.18, 0.5, 0.82, 1)
+colors = PackedColorArray(0.227451, 0.392157, 0.658824, 1, 0.141176, 0.423529, 0.819608, 1, 0.121569, 0.384314, 0.784314, 1, 0.156863, 0.392157, 0.768627, 1, 0.211765, 0.235294, 0.470588, 1)
+metadata/_snap_enabled = true
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_zenith"]
+gradient = SubResource("Gradient_zenith")
+metadata/_snap_enabled = true
 
 [resource]
 script = ExtResource("1_b2ovo")
 colors = SubResource("GradientTexture2D_d15nv")
 light_energy = SubResource("Curve_u4ray")
-sky_cover = ExtResource("2_grh2p")
+horizon_colors = SubResource("GradientTexture2D_horizon")
+zenith_colors = SubResource("GradientTexture2D_zenith")
 metadata/_custom_type_script = "uid://kolqah11th63"

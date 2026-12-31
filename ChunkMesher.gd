@@ -5539,7 +5539,9 @@ func sync_lod_atmosphere(
 	fog_start_m: float,
 	fog_end_m: float,
 	fog_strength_val: float,
-	sky_top_col: Color = Color(-1.0, -1.0, -1.0, 1.0)
+	sky_top_col: Color = Color(-1.0, -1.0, -1.0, 1.0),
+	voxel_horizon_col: Color = Color(-1.0, -1.0, -1.0, 1.0),
+	voxel_ground_col: Color = Color(-1.0, -1.0, -1.0, 1.0)
 ) -> void:
 	_lod_atmo_sun_dir = sun_dir.normalized() if sun_dir.length_squared() > 0.0001 else Vector3(0.45, 0.78, 0.42)
 	_lod_atmo_sky_col = sky_col
@@ -5547,9 +5549,9 @@ func sync_lod_atmosphere(
 	_lod_atmo_fog_start = fog_start_m
 	_lod_atmo_fog_end = maxf(fog_start_m + 1.0, fog_end_m)
 	_lod_atmo_fog_strength = clampf(fog_strength_val, 0.0, 1.0)
-	_voxel_sky_horizon = sky_col
-	_voxel_sky_top = sky_top_col if sky_top_col.r >= 0.0 else sky_col.darkened(0.25)
-	_voxel_ground_color = sky_col.darkened(0.55)
+	_voxel_sky_horizon = voxel_horizon_col if voxel_horizon_col.r >= 0.0 else sky_col
+	_voxel_sky_top = sky_top_col if sky_top_col.r >= 0.0 else _voxel_sky_horizon.darkened(0.25)
+	_voxel_ground_color = voxel_ground_col if voxel_ground_col.r >= 0.0 else _voxel_sky_horizon.darkened(0.55)
 	_apply_voxel_sky_colors_to_materials()
 	_update_lod_fade_uniforms()
 	if _horizon_ring != null:
