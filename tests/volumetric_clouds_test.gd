@@ -80,6 +80,8 @@ func _run() -> void:
 
 	for path in [
 		"res://shaders/voxel_chunk_array.gdshader",
+		"res://shaders/voxel_item_lit.gdshader",
+		"res://shaders/voxel_item_lit_blend.gdshader",
 		"res://shaders/lod_terrain.gdshader",
 		"res://shaders/voxel_space_horizon.gdshader",
 	]:

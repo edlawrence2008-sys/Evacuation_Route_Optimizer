@@ -754,7 +754,11 @@ func _sync_lod_atmosphere() -> void:
 	# hierarchy and a gentle near-neutral cool tint. Distance fog continues
 	# using the exact un-desaturated horizon color.
 	var h_lum: float = _last_lod_horizon.get_luminance()
-	var amb_zenith: Color = _last_lod_horizon.lerp(Color(h_lum, h_lum, h_lum, 1.0), 0.72)
+	# Scale terrain ambient down at night so midnight stays genuinely dark even
+	# when the visual night sky horizon has StarStruck's #34508a blue glow.
+	var night_dim: float = lerpf(1.0, 0.03, _night_weight)
+	var amb_zenith: Color = _last_lod_horizon.lerp(Color(h_lum, h_lum, h_lum, 1.0), 0.72) * night_dim
+	amb_zenith.a = 1.0
 	var amb_horizon: Color = amb_zenith.darkened(0.10)
 	var amb_ground: Color = amb_zenith.darkened(0.60)
 	FOLIAGE_SWAY.update_sky_ambient(

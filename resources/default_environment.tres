@@ -1,6 +1,7 @@
 [gd_resource type="Environment" format=3 uid="uid://cg4moryceonk"]
 
 [ext_resource type="Shader" path="res://shaders/atmospheric_sky.gdshader" id="1_sky"]
+[ext_resource type="Texture2D" path="res://textures/milky_way_band.png" id="2_mw"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_sky"]
 shader = ExtResource("1_sky")
@@ -20,6 +21,7 @@ shader_parameter/night_weight = 0.0
 shader_parameter/celestial_rotation = 0.0
 shader_parameter/star_intensity = 1.0
 shader_parameter/star_pixel_density = 160.0
+shader_parameter/milky_way_tex = ExtResource("2_mw")
 shader_parameter/milky_way_dark = Color(0.039, 0.063, 0.161, 1)
 shader_parameter/milky_way_mid = Color(0.067, 0.122, 0.251, 1)
 shader_parameter/milky_way_core = Color(0.09, 0.188, 0.31, 1)

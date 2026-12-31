@@ -33,7 +33,8 @@ uniform float celestial_rotation = 0.0;
 uniform float star_intensity : hint_range(0.0, 2.0) = 1.0;
 uniform float star_pixel_density : hint_range(64.0, 320.0) = 160.0;
 
-// StarStruck 6-stop Milky Way palette (#0a1029 -> #111f40 -> #17304f)
+// StarStruck-inspired baked seamless Milky Way band texture (zero seams/stripes)
+uniform sampler2D milky_way_tex : source_color, filter_nearest, repeat_enable;
 uniform vec3 milky_way_dark : source_color = vec3(0.039, 0.063, 0.161);
 uniform vec3 milky_way_mid : source_color = vec3(0.067, 0.122, 0.251);
 uniform vec3 milky_way_core : source_color = vec3(0.090, 0.188, 0.310);
@@ -90,12 +91,19 @@ float noise3(vec3 p) {
 float fbm3(vec3 p) {
 	float v = 0.0;
 	float a = 0.5;
+	// Orthogonal 3D rotation between octaves eliminates axis-aligned grid seams
+	// in the Milky Way band and dust rifts.
+	const mat3 rot = mat3(
+		vec3( 0.00,  0.80,  0.60),
+		vec3(-0.80,  0.36, -0.48),
+		vec3(-0.60, -0.48,  0.64)
+	);
 	for (int i = 0; i < 4; i++) {
 		v += a * noise3(p);
-		p = p * 2.07 + vec3(13.7, 7.3, 19.1);
+		p = rot * p * 2.07 + vec3(13.7, 7.3, 19.1);
 		a *= 0.5;
 	}
-	return v;
+	return v / 0.9375;
 }
 
 // Rotates direction around a tilted galactic axis (~32 degrees) so the Milky Way
@@ -286,21 +294,17 @@ void sky() {
 		float gal_lat = abs(dot(dir, normalize(galactic_pole_dir)));
 		float band = exp(-pow(gal_lat * 2.85, 2.0));
 
-		// Subtle 6-stop deep-indigo/slate-teal Milky Way band with dark dust rifts
-		if (milky_way_intensity > 0.001 && band > 0.01) {
-			float n_macro = fbm3(sky_rot * 3.4 + vec3(1.2, -0.7, 3.1));
-			float n_detail = fbm3(sky_rot * 7.8 + vec3(-4.1, 2.3, 0.9));
-			float mw_density = band * smoothstep(0.26, 0.78, n_macro * 0.72 + n_detail * 0.28);
-
-			// Dark central dust rift (StarStruck MilkyWay.dust)
-			float spine = exp(-pow(gal_lat * 7.5, 2.0));
-			float rift_noise = smoothstep(0.42, 0.76, fbm3(sky_rot * 6.5 + vec3(7.3, 1.9, -2.5)));
-			float rift = 1.0 - spine * rift_noise * dust_rift_strength;
-
-			float d = mw_density * rift;
-			vec3 mw_col = mix(milky_way_dark, milky_way_mid, smoothstep(0.08, 0.48, d));
-			mw_col = mix(mw_col, milky_way_core, smoothstep(0.42, 0.85, d));
-			col += mw_col * d * milky_way_intensity * star_fade * horizon_fade * 1.45;
+		// Baked seamless spherical Milky Way band texture (1 lookup, zero seams/stripes)
+		if (milky_way_intensity > 0.001 && band > 0.002) {
+			vec3 g_pole = normalize(galactic_pole_dir);
+			vec3 ref_axis = abs(g_pole.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+			vec3 g_u = normalize(cross(ref_axis, g_pole));
+			vec3 g_v = cross(g_pole, g_u);
+			float g_lon = atan(dot(dir, g_v), dot(dir, g_u));
+			float g_lat = asin(clamp(dot(dir, g_pole), -1.0, 1.0));
+			vec2 mw_uv = vec2(g_lon / TAU + 0.5, g_lat / PI + 0.5);
+			vec3 mw_tex = texture(milky_way_tex, mw_uv).rgb;
+			col += mw_tex * milky_way_intensity * star_fade * horizon_fade * 1.15;
 		}
 
 		// Crisp 5-tier (A-E), 4-color pixel stars, slightly denser in the Milky Way band
