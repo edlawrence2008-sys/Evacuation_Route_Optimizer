@@ -55,7 +55,7 @@ const VOLUMETRIC_CLOUD_SHADER: Shader = preload(
 @export_range(0.0005, 0.01, 0.0001) var volumetric_noise_scale: float = 0.0028
 @export_range(0.0, 2.0, 0.01) var volumetric_silver_lining: float = 0.45
 @export var cloud_shadows_enabled: bool = true
-@export_range(0.0, 0.85, 0.01) var cloud_shadow_strength: float = 0.42
+@export_range(0.0, 0.85, 0.01) var cloud_shadow_strength: float = 0.62
 
 var _sun: DirectionalLight3D = null
 var _layers: Array[Dictionary] = []

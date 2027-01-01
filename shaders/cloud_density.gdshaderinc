@@ -126,5 +126,5 @@ float cloud_shadow_factor(
 		cloud_column_density(proj_xz + vec2( r,  r), wind_offset, voxel_size, coverage, noise_scale)
 	) * 0.25;
 	float sun_fade = smoothstep(0.04, 0.22, sun_dir.y);
-	return 1.0 - smoothstep(0.05, 0.65, s) * clamp(strength, 0.0, 0.85) * sun_fade;
+	return 1.0 - smoothstep(0.03, 0.42, s) * clamp(strength, 0.0, 0.85) * sun_fade;
 }

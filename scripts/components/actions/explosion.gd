@@ -66,12 +66,31 @@ static func _apply_blast_impulse(
 			if seen.has(id):
 				continue
 			seen[id] = true
+			if not _has_blast_los(world, center, rb.global_position, [rb.get_rid()]):
+				continue
 			var offset := rb.global_position - center
 			var dist := offset.length()
 			var falloff := clampf(1.0 - (dist / maxf(radius, 0.1)), 0.15, 1.0)
 			var dir := (offset.normalized() if dist > 0.01 else Vector3.UP)
 			dir = (dir + Vector3.UP * 0.35).normalized()
 			rb.apply_central_impulse(dir * base_impulse * falloff)
+
+
+static func _has_blast_los(
+	world: World3D,
+	origin: Vector3,
+	target: Vector3,
+	exclude_rids: Array[RID] = []
+) -> bool:
+	if world == null or origin.distance_squared_to(target) <= 0.04:
+		return true
+	var q := PhysicsRayQueryParameters3D.create(origin, target)
+	q.collide_with_areas = false
+	q.collide_with_bodies = true
+	# Terrain/walls sit on layer 1 (and solid bodies).
+	q.collision_mask = 1
+	q.exclude = exclude_rids
+	return world.direct_space_state.intersect_ray(q).is_empty()
 
 
 static func _trigger_chain_explosives(
@@ -85,6 +104,7 @@ static func _trigger_chain_explosives(
 	if tree == null:
 		return
 	var source_parent := source.get_parent()
+	var world := _world_of(source)
 	for node in tree.get_nodes_in_group("explosives"):
 		if not (node is ExplosiveComponent):
 			continue
@@ -96,6 +116,8 @@ static func _trigger_chain_explosives(
 			continue
 		var dist := owner_3d.global_position.distance_to(center)
 		if dist <= radius:
+			if not _has_blast_los(world, center, owner_3d.global_position):
+				continue
 			var delay := lerpf(0.18, 0.45, clampf(dist / maxf(radius, 0.1), 0.0, 1.0))
 			exp_comp.arm_with_delay(delay)
 
@@ -125,9 +147,17 @@ static func damage_area(
 		_damage_query.collision_mask = 0x7FFFFFFE
 	_damage_query.transform = Transform3D(Basis.IDENTITY, center)
 
+	var check_los := (cause == "explosion")
 	for hit in world.direct_space_state.intersect_shape(_damage_query, 64):
 		var collider: Object = hit.get("collider")
 		if collider is Node:
+			if check_los and collider is Node3D:
+				var exclude: Array[RID] = []
+				if collider is CollisionObject3D:
+					exclude.append((collider as CollisionObject3D).get_rid())
+				var target_pos := (collider as Node3D).global_position + Vector3.UP * 0.5
+				if not _has_blast_los(world, center, target_pos, exclude):
+					continue
 			_damage_node(collider as Node, damage, cause)
 
 

@@ -1006,7 +1006,7 @@ cloud_shadow_sun_dir={
 }
 cloud_shadow_strength={
 "type": "float",
-"value": 0.42
+"value": 0.62
 }
 psx_affine_strength={
 "type": "float",
