@@ -4,6 +4,7 @@ render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_burley, specula
 // HL2-style foliage sway. The phase is derived from the plant's world origin,
 // so every card in one plant shares the same motion and all plants using the
 // same texture can share one material (no per-instance material creation).
+#include "res://shaders/voxel_lighting_common.gdshaderinc"
 
 uniform sampler2D albedo_tex : source_color, filter_nearest, repeat_disable;
 uniform bool use_normal_map = false;
@@ -44,12 +45,6 @@ uniform float gust_speed : hint_range(0.0, 5.0, 0.01) = 0.55;
 // Small additive lift in light() so shaded foliage stays readable by day and dark at night.
 uniform float ambient_lift : hint_range(0.0, 1.0, 0.01) = 0.18;
 uniform vec4 ambient_lift_tint : source_color = vec4(0.55, 0.70, 0.55, 1.0);
-// Live hemisphere sky ambient synced from CycleController (matches voxel shaders).
-uniform vec3 u_sky_top_color : source_color = vec3(0.28, 0.42, 0.65);
-uniform vec3 u_sky_horizon_color : source_color = vec3(0.55, 0.66, 0.80);
-uniform vec3 u_ground_color : source_color = vec3(0.18, 0.20, 0.24);
-uniform float u_sky_ambient_strength = 0.42;
-uniform float u_sky_light_energy = 1.0;
 // Player & NPC interaction: grass parts radially around player_world_pos and nearest NPCs.
 global uniform vec3 player_world_pos;
 global uniform vec3 npc_push_pos_0;
@@ -272,9 +267,9 @@ void fragment() {
 
 	vec3 world_n = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	vec3 sky_amb = (world_n.y >= 0.0)
-		? mix(u_sky_horizon_color, u_sky_top_color, world_n.y)
-		: mix(u_sky_horizon_color, u_ground_color, -world_n.y);
-	EMISSION = ALBEDO * sky_amb * u_sky_ambient_strength * u_sky_light_energy;
+		? mix(voxel_sky_horizon_color.rgb, voxel_sky_top_color.rgb, world_n.y)
+		: mix(voxel_sky_horizon_color.rgb, voxel_ground_color.rgb, -world_n.y);
+	EMISSION = ALBEDO * sky_amb * voxel_sky_ambient_strength * voxel_sky_light_energy;
 }
 
 void light() {

@@ -987,6 +987,11 @@ func _pump_loads() -> void:
 		budget = maxi(budget, generated_load_budget_usec)
 		limit = maxi(limit, generated_loads_per_frame)
 
+	if _mesher != null and _mesher.has_method("get_last_frame_usec"):
+		var mesher_spent: int = int(_mesher.get_last_frame_usec())
+		if mesher_spent > 0:
+			budget = maxi(500, budget - mesher_spent)
+
 	if not _in_flight_load_jobs.is_empty():
 		for chunk: Vector2i in _in_flight_load_jobs.keys():
 			var entry: Dictionary = _in_flight_load_jobs[chunk]

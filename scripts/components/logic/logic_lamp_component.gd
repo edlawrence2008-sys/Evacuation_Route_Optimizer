@@ -58,17 +58,12 @@ func _clear_voxel_emitter() -> void:
 
 func _apply_power() -> void:
 	var grid := _find_grid()
-	var use_vlight: bool = grid != null and "voxel_lighting_enabled" in grid and bool(grid.get("voxel_lighting_enabled"))
 	if _light != null:
-		if use_vlight:
-			# Keep a shadowless local fill for nearby NPCs/props without 6x shadow pass cost.
-			_light.shadow_enabled = false
-			_light.light_energy = (on_energy * 0.45) if powered else off_energy
-		else:
-			_light.shadow_enabled = _base_shadow_enabled
-			_light.light_energy = on_energy if powered else off_energy
+		# Keep a shadowless local fill for nearby NPCs/props without 6x shadow pass cost.
+		_light.shadow_enabled = false
+		_light.light_energy = (on_energy * 0.45) if powered else off_energy
 
-	if use_vlight and powered and get_parent() is Node3D:
+	if grid != null and powered and get_parent() is Node3D:
 		var pos := (get_parent() as Node3D).global_position
 		var cell: Vector3i = grid.local_to_map(grid.to_local(pos))
 		if _emitted_active and _emitted_cell != cell:

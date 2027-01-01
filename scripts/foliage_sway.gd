@@ -28,18 +28,12 @@ static func update_sky_ambient(
 	ground: Color,
 	sky_energy: float = 1.0
 ) -> void:
+	# Foliage now reads the global voxel lighting shader parameters directly;
+	# keep this method as a lightweight cache update for backwards compatibility.
 	_sky_top_color = sky_top
 	_sky_horizon_color = sky_horizon
 	_ground_color = ground
 	_sky_light_energy = clampf(sky_energy, 0.05, 1.0)
-	for key: Variant in _material_cache:
-		var mat := _material_cache[key] as ShaderMaterial
-		if mat == null:
-			continue
-		mat.set_shader_parameter("u_sky_top_color", _sky_top_color)
-		mat.set_shader_parameter("u_sky_horizon_color", _sky_horizon_color)
-		mat.set_shader_parameter("u_ground_color", _ground_color)
-		mat.set_shader_parameter("u_sky_light_energy", _sky_light_energy)
 
 
 static func clear_cache() -> void:
@@ -275,9 +269,5 @@ static func _shared_material(sprite: Sprite3D) -> ShaderMaterial:
 	var fade_margin := minf(fade_distance, maxf(8.0, fade_end * 0.2))
 	material.set_shader_parameter("distance_fade_start", maxf(0.0, fade_end - fade_margin))
 	material.set_shader_parameter("distance_fade_end", fade_end)
-	material.set_shader_parameter("u_sky_top_color", _sky_top_color)
-	material.set_shader_parameter("u_sky_horizon_color", _sky_horizon_color)
-	material.set_shader_parameter("u_ground_color", _ground_color)
-	material.set_shader_parameter("u_sky_light_energy", _sky_light_energy)
 	_material_cache[key] = material
 	return material

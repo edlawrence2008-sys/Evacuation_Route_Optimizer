@@ -91,6 +91,10 @@ var _member: CharacterBody3D = null
 var _update_accum: float = 0.0
 var _rim_material: ShaderMaterial = null
 var _surface_material: StandardMaterial3D = null
+var _light_grid: Node = null
+var _last_light_cell := Vector3i(2147483647, 2147483647, 2147483647)
+var _current_vlight := Vector4(0.0, 0.0, 0.0, 1.0)
+var _target_vlight := Vector4(0.0, 0.0, 0.0, 1.0)
 
 
 func _ready() -> void:
@@ -226,6 +230,7 @@ func _update_frame() -> void:
 	# The clip may have advanced while this tick was waiting; keep the feet
 	# grounded even when the animation/frame did not change this tick.
 	_update_ground_offset()
+	_update_voxel_lighting()
 
 
 ## AnimatedSprite3D has no normal-map property, so when a normal atlas is
@@ -310,6 +315,56 @@ func _setup_rim_overlay() -> void:
 	_sync_rim_settings()
 	material_overlay = _rim_material
 	_update_rim_frame()
+
+
+func _update_voxel_lighting() -> void:
+	if _surface_material == null:
+		return
+	var vlight_on_v: Variant = RenderingServer.global_shader_parameter_get(&"voxel_light_enabled")
+	var vlight_on: bool = float(vlight_on_v if vlight_on_v != null else 1.0) > 0.5
+	if not vlight_on:
+		_surface_material.albedo_color = Color.WHITE
+		if _rim_material != null:
+			_rim_material.set_shader_parameter("rim_strength", clampf(rim_strength, 0.0, 1.0))
+		return
+	if _light_grid == null or not is_instance_valid(_light_grid):
+		var tree := get_tree()
+		if tree != null:
+			_light_grid = tree.get_first_node_in_group("grid_map")
+	if _light_grid != null and _light_grid.has_method("get_light_engine"):
+		var cell: Vector3i = _light_grid.local_to_map(_light_grid.to_local(global_position + Vector3(0.0, 0.8, 0.0)))
+		if cell != _last_light_cell:
+			_last_light_cell = cell
+			var eng: Variant = _light_grid.call("get_light_engine")
+			if eng != null and eng.has_method("get_light_rgba"):
+				var rgba: Vector4i = eng.call("get_light_rgba", cell)
+				_target_vlight = Vector4(
+					float(rgba.x) / 15.0,
+					float(rgba.y) / 15.0,
+					float(rgba.z) / 15.0,
+					float(rgba.w) / 15.0
+				)
+	_current_vlight = _current_vlight.lerp(_target_vlight, 0.2)
+	var sky_e_v: Variant = RenderingServer.global_shader_parameter_get(&"voxel_sky_light_energy")
+	var sky_e: float = float(sky_e_v if sky_e_v != null else 1.0)
+	var min_cave_v: Variant = RenderingServer.global_shader_parameter_get(&"voxel_min_cave_ambient")
+	var min_cave: float = float(min_cave_v if min_cave_v != null else 0.0)
+	var sky_l: float = pow(clampf(_current_vlight.w, 0.0, 1.0), 0.55) * sky_e
+	var blk_r: float = pow(clampf(_current_vlight.x, 0.0, 1.0), 0.85)
+	var blk_g: float = pow(clampf(_current_vlight.y, 0.0, 1.0), 0.85)
+	var blk_b: float = pow(clampf(_current_vlight.z, 0.0, 1.0), 0.85)
+	var floor_l: float = maxf(min_cave, 0.14)
+	_surface_material.albedo_color = Color(
+		clampf(maxf(maxf(sky_l, blk_r), floor_l), 0.0, 1.0),
+		clampf(maxf(maxf(sky_l, blk_g), floor_l), 0.0, 1.0),
+		clampf(maxf(maxf(sky_l, blk_b), floor_l), 0.0, 1.0),
+		1.0
+	)
+	if _rim_material != null:
+		_rim_material.set_shader_parameter(
+			"rim_strength",
+			clampf(rim_strength * smoothstep(0.35, 0.85, _current_vlight.w), 0.0, 1.0)
+		)
 
 
 func _update_rim_frame() -> void:

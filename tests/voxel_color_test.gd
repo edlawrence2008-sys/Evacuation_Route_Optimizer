@@ -196,9 +196,11 @@ func _test_chunk_mesher_single_material_and_vertex_colors() -> void:
 		_expect("mesher: batched opaque (brick+slab) + CTM = 2 surfaces", mesh2.get_surface_count() == 2, str(mesh2.get_surface_count()))
 
 		var ctm_mat: Material = grid.get_ctm_material(ctm_id)
+		var ctm_lit_mat: Material = mesher._item_lit_material(ctm_mat as BaseMaterial3D) if ctm_mat is BaseMaterial3D else ctm_mat
 		var ctm_surface_idx := -1
 		for s in mesh2.get_surface_count():
-			if mesh2.surface_get_material(s) == ctm_mat:
+			var smat: Material = mesh2.surface_get_material(s)
+			if smat == ctm_mat or smat == ctm_lit_mat:
 				ctm_surface_idx = s
 				break
 		_expect("mesher CTM: surface uses shared CTM material", ctm_surface_idx >= 0)

@@ -124,16 +124,14 @@ const COLLAPSE_SUBLEVEL: int = 3
 		baked_ao_enabled = value
 		if _mesher != null:
 			_mesher.set_baked_ao(value)
-@export var voxel_lighting_enabled: bool = false:
+@export var voxel_lighting_enabled: bool = true:
 	set(value):
 		if voxel_lighting_enabled == value:
 			return
 		voxel_lighting_enabled = value
 		if _mesher != null:
 			_mesher.voxel_lighting_enabled = value
-			_mesher.light_engine = get_light_engine() if value else null
 			_mesher.set_voxel_lighting_uniforms(value, _voxel_sky_energy)
-			_mesher.queue_all()
 @export var smooth_lighting_enabled: bool = true:
 	set(value):
 		if smooth_lighting_enabled == value:
@@ -539,7 +537,7 @@ func _ready() -> void:
 		_mesher.baked_ao_enabled = baked_ao_enabled
 		_mesher.voxel_lighting_enabled = voxel_lighting_enabled
 		_mesher.smooth_lighting_enabled = smooth_lighting_enabled
-		_mesher.light_engine = get_light_engine() if voxel_lighting_enabled else null
+		_mesher.light_engine = get_light_engine()
 		_mesher.start()
 		_mesher.set_voxel_lighting_uniforms(voxel_lighting_enabled, _voxel_sky_energy)
 
@@ -3238,8 +3236,6 @@ func set_voxel_light_emitter(
 	level: int,
 	color: Color = Color(1.0, 0.90, 0.72, 1.0)
 ) -> void:
-	if not voxel_lighting_enabled:
-		return
 	var dirty: Array[Vector2i] = get_light_engine().call("set_emitter", cell, level, color)
 	if _mesher != null:
 		for ck: Vector2i in dirty:
@@ -3285,31 +3281,30 @@ func refresh_all_lighting(include_ao: bool = false) -> Dictionary:
 			_voxel_sky_energy = sky_e
 
 	var chunks: Array[Vector2i] = _sections.get_column_chunks()
-	if voxel_lighting_enabled:
-		var eng := get_light_engine()
-		var chunk_bounds: Dictionary = {}
-		for ck: Vector2i in chunks:
-			var ys: PackedInt32Array = get_chunk_section_ys(ck)
-			if not ys.is_empty():
-				chunk_bounds[ck] = Vector2i(ys[0] * 16, ys[ys.size() - 1] * 16 + 15)
-		# Re-register all active lamps and fire emitters before precomputing.
-		var tree := get_tree()
-		if tree != null:
-			for dev: Node in tree.get_nodes_in_group("device"):
-				for child: Node in dev.get_children():
-					if child.has_method("_apply_power"):
-						child.call("_apply_power")
-			var wfire := tree.get_first_node_in_group("world_fire")
-			if wfire != null and "burning_cells" in wfire:
-				var bcells: Dictionary = wfire.get("burning_cells")
-				for cell_v: Variant in bcells.keys():
-					if cell_v is Vector3i:
-						eng.call("set_emitter", (cell_v as Vector3i) + Vector3i.UP, 13)
-		eng.call("precompute_chunks", chunk_bounds)
+	var eng := get_light_engine()
+	var chunk_bounds: Dictionary = {}
+	for ck: Vector2i in chunks:
+		var ys: PackedInt32Array = get_chunk_section_ys(ck)
+		if not ys.is_empty():
+			chunk_bounds[ck] = Vector2i(ys[0] * 16, ys[ys.size() - 1] * 16 + 15)
+	# Re-register all active lamps and fire emitters before precomputing.
+	var tree := get_tree()
+	if tree != null:
+		for dev: Node in tree.get_nodes_in_group("device"):
+			for child: Node in dev.get_children():
+				if child.has_method("_apply_power"):
+					child.call("_apply_power")
+		var wfire := tree.get_first_node_in_group("world_fire")
+		if wfire != null and "burning_cells" in wfire:
+			var bcells: Dictionary = wfire.get("burning_cells")
+			for cell_v: Variant in bcells.keys():
+				if cell_v is Vector3i:
+					eng.call("set_emitter", (cell_v as Vector3i) + Vector3i.UP, 13)
+	eng.call("precompute_chunks", chunk_bounds)
 
 	if _mesher != null:
 		_mesher.voxel_lighting_enabled = voxel_lighting_enabled
-		_mesher.light_engine = get_light_engine() if voxel_lighting_enabled else null
+		_mesher.light_engine = eng
 		_mesher.set_voxel_lighting_uniforms(voxel_lighting_enabled, _voxel_sky_energy)
 		if include_ao:
 			_mesher.set_baked_ao(baked_ao_enabled)
@@ -3326,7 +3321,7 @@ func refresh_all_lighting(include_ao: bool = false) -> Dictionary:
 func _emit_blocks_placed(cells: Array[Vector3i], item: int) -> void:
 	if cells.is_empty():
 		return
-	if voxel_lighting_enabled and _light_engine != null and _mesher != null:
+	if _light_engine != null and _mesher != null:
 		var light_dirty: Array[Vector2i] = _light_engine.call("on_blocks_changed", cells)
 		for ck: Vector2i in light_dirty:
 			_mesher.queue_chunk(ck)
@@ -3339,7 +3334,7 @@ func _emit_blocks_placed(cells: Array[Vector3i], item: int) -> void:
 func _emit_blocks_removed(cells: Array[Vector3i]) -> void:
 	if cells.is_empty():
 		return
-	if voxel_lighting_enabled and _light_engine != null and _mesher != null:
+	if _light_engine != null and _mesher != null:
 		var light_dirty: Array[Vector2i] = _light_engine.call("on_blocks_changed", cells)
 		for ck: Vector2i in light_dirty:
 			_mesher.queue_chunk(ck)
@@ -5186,7 +5181,12 @@ func is_sublevel_nav_cell(cell: Vector3i) -> bool:
 ## Registers a SubLevel's walkable local cells directly into `NavGridMap.astar`
 ## as a local-space sub-graph with automatic portal edges to world terrain and
 ## occlusion of overlapped world nodes. Avoids writing NavMarker world blocks.
-func register_sublevel_nav(sublevel: SubLevel) -> int:
+func clear_flow_caches() -> void:
+	_flow_fields.clear()
+	_flow_costs.clear()
+
+
+func register_sublevel_nav(sublevel: SubLevel, invalidate_caches: bool = true) -> int:
 	if sublevel == null or not is_instance_valid(sublevel):
 		return 0
 	unregister_sublevel_nav(sublevel)
@@ -5342,8 +5342,8 @@ func register_sublevel_nav(sublevel: SubLevel) -> int:
 		"occluded_world_ids": occluded_world_ids,
 		"portal_world_ids": portal_world_ids,
 	}
-	_flow_fields.clear()
-	_flow_costs.clear()
+	if invalidate_caches:
+		clear_flow_caches()
 	return point_ids.size()
 
 
@@ -5382,8 +5382,7 @@ func unregister_sublevel_nav(sublevel: SubLevel) -> int:
 		if astar.has_point(wid):
 			astar.set_point_disabled(wid, false)
 
-	_flow_fields.clear()
-	_flow_costs.clear()
+	clear_flow_caches()
 	return point_ids.size()
 
 

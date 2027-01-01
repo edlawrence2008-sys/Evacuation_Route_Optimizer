@@ -110,8 +110,10 @@ var debug_colors: bool = false
 ## is on, greedy face merging is disabled so every visible face gets correct
 ## per-corner occlusion. Toggle from the console with /ao.
 var baked_ao_enabled: bool = true
-## Dual-channel (sky + block) voxel lighting baked into ARRAY_CUSTOM0 (RG8).
-var voxel_lighting_enabled: bool = false
+## Dual-channel (sky + block) voxel lighting baked into ARRAY_CUSTOM0 (RGBA8).
+## Always uses the lit shader path except in debug_colors mode; this boolean
+## controls the global shader uniform toggle (`voxel_light_enabled`).
+var voxel_lighting_enabled: bool = true
 var smooth_lighting_enabled: bool = true
 var light_engine: RefCounted = null
 var _voxel_sky_energy: float = 1.0
@@ -512,12 +514,16 @@ func process() -> void:
 			if Time.get_ticks_usec() - start_usec >= build_budget_usec:
 				break
 
-	_process_pending_colliders()
+	_process_pending_colliders(maxi(0, build_budget_usec - (Time.get_ticks_usec() - start_usec)))
 
 	# Transition dirty LOD1/2 chunks into super-chunk region queues, then drain
 	# and dispatch threaded super-chunk region builds — respecting shared frame budget.
-	if Time.get_ticks_usec() - start_usec >= build_budget_usec:
+	var rem_after_col: int = build_budget_usec - (Time.get_ticks_usec() - start_usec)
+	if rem_after_col <= 0:
+		_last_process_usec = Time.get_ticks_usec() - start_usec
+		_last_process_frame = Engine.get_process_frames()
 		return
+	var lod_budget: int = mini(lod_build_budget_usec, rem_after_col)
 	var lod_start: int = Time.get_ticks_usec()
 	while not _dirty.is_empty():
 		var chunk: Vector2i = _nearest_dirty_chunk(false)
@@ -529,10 +535,12 @@ func process() -> void:
 			_assign_chunk_to_lod_region(chunk, lod)
 		else:
 			_remove_chunk_node(chunk)
-		if Time.get_ticks_usec() - lod_start >= lod_build_budget_usec:
+		if Time.get_ticks_usec() - lod_start >= lod_budget:
 			break
 
 	_process_lod_regions(lod_start)
+	_last_process_usec = Time.get_ticks_usec() - start_usec
+	_last_process_frame = Engine.get_process_frames()
 
 
 ## Nearest dirty chunk. `full_only` selects desired LOD 0 (and cleanup of
@@ -1084,8 +1092,6 @@ func _build_item_info() -> void:
 				next_array_mat = ShaderMaterial.new()
 				next_array_mat.shader = CHUNK_ARRAY_SHADER
 				next_array_mat.set_shader_parameter(&"albedo_array", tex_arr)
-				next_array_mat.set_shader_parameter(&"u_voxel_light_enabled", 1.0 if voxel_lighting_enabled else 0.0)
-				next_array_mat.set_shader_parameter(&"u_sky_light_energy", _voxel_sky_energy)
 
 	_item_opaque_cube_flags = next_opaque_cube_flags
 	if light_engine != null and light_engine.has_method("set_opaque_cube_flags"):
@@ -1417,12 +1423,11 @@ func _prepare_chunk_job(chunk: Vector2i, generation: int) -> ChunkBuildJob:
 	job.item_array_albedos = _item_array_albedos
 	job.item_array_roughness = _item_array_roughness
 	job.array_material = _chunk_array_material if use_texture_array_batching else null
-	var use_vlight: bool = voxel_lighting_enabled and light_engine != null and not job.debug_colors
-	job.use_vlight_materials = use_vlight
+	job.use_vlight_materials = not job.debug_colors
 	job.smooth_lighting = smooth_lighting_enabled
 	job.voxel_sky_energy = _voxel_sky_energy
 	var needs_per_vertex_vlight: bool = false
-	if use_vlight and not section_ys.is_empty():
+	if job.use_vlight_materials and light_engine != null and not section_ys.is_empty():
 		var min_sy: int = section_ys[0]
 		var max_sy: int = section_ys[0]
 		for sy_i: int in section_ys:
@@ -3808,15 +3813,6 @@ func _item_lit_material(material: BaseMaterial3D) -> Material:
 			else 0.0
 		)
 		smat.set_shader_parameter("u_alpha_scissor", scissor)
-	smat.set_shader_parameter("u_voxel_light_enabled", 1.0 if voxel_lighting_enabled else 0.0)
-	smat.set_shader_parameter("u_sky_light_energy", _voxel_sky_energy)
-	smat.set_shader_parameter("u_sky_top_color", _voxel_sky_top)
-	smat.set_shader_parameter("u_sky_horizon_color", _voxel_sky_horizon)
-	smat.set_shader_parameter("u_ground_color", _voxel_ground_color)
-	smat.set_shader_parameter("u_sky_falloff", _voxel_sky_falloff)
-	smat.set_shader_parameter("u_block_falloff", _voxel_block_falloff)
-	smat.set_shader_parameter("u_sky_ambient_strength", _voxel_sky_ambient_strength)
-	smat.set_shader_parameter("u_min_cave_ambient", _voxel_min_cave_ambient)
 	smat.render_priority = material.render_priority
 	if material.has_meta("no_tint_face_mask"):
 		smat.set_meta("no_tint_face_mask", material.get_meta("no_tint_face_mask"))
@@ -4407,24 +4403,13 @@ func _commit_chunk(
 
 
 func _apply_voxel_sky_colors_to_materials() -> void:
-	if _chunk_array_material != null:
-		_chunk_array_material.set_shader_parameter("u_sky_top_color", _voxel_sky_top)
-		_chunk_array_material.set_shader_parameter("u_sky_horizon_color", _voxel_sky_horizon)
-		_chunk_array_material.set_shader_parameter("u_ground_color", _voxel_ground_color)
-		_chunk_array_material.set_shader_parameter("u_sky_falloff", _voxel_sky_falloff)
-		_chunk_array_material.set_shader_parameter("u_block_falloff", _voxel_block_falloff)
-		_chunk_array_material.set_shader_parameter("u_sky_ambient_strength", _voxel_sky_ambient_strength)
-		_chunk_array_material.set_shader_parameter("u_min_cave_ambient", _voxel_min_cave_ambient)
-	for smat_v: Variant in _item_lit_material_cache.values():
-		if smat_v is ShaderMaterial:
-			var smat := smat_v as ShaderMaterial
-			smat.set_shader_parameter("u_sky_top_color", _voxel_sky_top)
-			smat.set_shader_parameter("u_sky_horizon_color", _voxel_sky_horizon)
-			smat.set_shader_parameter("u_ground_color", _voxel_ground_color)
-			smat.set_shader_parameter("u_sky_falloff", _voxel_sky_falloff)
-			smat.set_shader_parameter("u_block_falloff", _voxel_block_falloff)
-			smat.set_shader_parameter("u_sky_ambient_strength", _voxel_sky_ambient_strength)
-			smat.set_shader_parameter("u_min_cave_ambient", _voxel_min_cave_ambient)
+	RenderingServer.global_shader_parameter_set(&"voxel_sky_top_color", _voxel_sky_top)
+	RenderingServer.global_shader_parameter_set(&"voxel_sky_horizon_color", _voxel_sky_horizon)
+	RenderingServer.global_shader_parameter_set(&"voxel_ground_color", _voxel_ground_color)
+	RenderingServer.global_shader_parameter_set(&"voxel_sky_falloff", _voxel_sky_falloff)
+	RenderingServer.global_shader_parameter_set(&"voxel_block_falloff", _voxel_block_falloff)
+	RenderingServer.global_shader_parameter_set(&"voxel_sky_ambient_strength", _voxel_sky_ambient_strength)
+	RenderingServer.global_shader_parameter_set(&"voxel_min_cave_ambient", _voxel_min_cave_ambient)
 
 
 func set_lighting_tuning_uniforms(
@@ -4442,15 +4427,8 @@ func set_lighting_tuning_uniforms(
 
 func set_voxel_lighting_uniforms(enabled: bool, sky_energy: float) -> void:
 	_voxel_sky_energy = clampf(sky_energy, 0.05, 1.0)
-	var en_f: float = 1.0 if enabled else 0.0
-	if _chunk_array_material != null:
-		_chunk_array_material.set_shader_parameter("u_voxel_light_enabled", en_f)
-		_chunk_array_material.set_shader_parameter("u_sky_light_energy", _voxel_sky_energy)
-	for smat_v: Variant in _item_lit_material_cache.values():
-		if smat_v is ShaderMaterial:
-			var smat := smat_v as ShaderMaterial
-			smat.set_shader_parameter("u_voxel_light_enabled", en_f)
-			smat.set_shader_parameter("u_sky_light_energy", _voxel_sky_energy)
+	RenderingServer.global_shader_parameter_set(&"voxel_light_enabled", 1.0 if enabled else 0.0)
+	RenderingServer.global_shader_parameter_set(&"voxel_sky_light_energy", _voxel_sky_energy)
 	_apply_voxel_sky_colors_to_materials()
 
 
@@ -4538,7 +4516,7 @@ func build_store_mesh(
 	job.item_array_albedos = _item_array_albedos
 	job.item_array_roughness = _item_array_roughness
 	job.array_material = _chunk_array_material if use_texture_array_batching else null
-	job.use_vlight_materials = voxel_lighting_enabled and not job.debug_colors
+	job.use_vlight_materials = not job.debug_colors
 	job.smooth_lighting = smooth_lighting_enabled
 	job.voxel_sky_energy = _voxel_sky_energy
 	if job.use_vlight_materials and local_light_engine != null:
@@ -4676,6 +4654,17 @@ func build_store_mesh(
 ## face culling, CTM borders, CBM connections, and baked AO are seamless across
 ## section boundaries. Always uses a fixed 18x18x18 snapshot (5,832 cells),
 ## removing any building-size cap and enabling fast incremental section edits.
+var _last_process_usec: int = 0
+var _last_process_frame: int = -1
+
+
+## Returns microseconds spent in `process()` during the current frame (0 if not run yet).
+func get_last_frame_usec() -> int:
+	if _last_process_frame != Engine.get_process_frames():
+		return 0
+	return _last_process_usec
+
+
 ## Returns true while ChunkMesher is actively draining initial nearby LOD0
 ## chunk builds or deferred trimesh colliders so SubLevel/nav pumps can yield.
 func is_initial_load_busy() -> bool:
@@ -4759,7 +4748,7 @@ func prepare_store_section_job(
 	job.item_array_albedos = _item_array_albedos
 	job.item_array_roughness = _item_array_roughness
 	job.array_material = _chunk_array_material if use_texture_array_batching else null
-	job.use_vlight_materials = voxel_lighting_enabled and not job.debug_colors
+	job.use_vlight_materials = not job.debug_colors
 	job.smooth_lighting = smooth_lighting_enabled
 	job.voxel_sky_energy = _voxel_sky_energy
 	if job.use_vlight_materials and local_light_engine != null:
@@ -5734,9 +5723,15 @@ func _prune_lod_regions() -> void:
 			_remove_lod_region_node(region_key)
 
 
-func _process_pending_colliders() -> void:
+func _process_pending_colliders(remaining_usec: int = -1) -> void:
 	if not build_collision or _pending_colliders.is_empty():
 		return
+	if remaining_usec == 0:
+		return
+
+	var col_budget: int = collider_budget_usec
+	if remaining_usec > 0:
+		col_budget = mini(col_budget, remaining_usec) if col_budget > 0 else remaining_usec
 
 	var col_start: int = Time.get_ticks_usec()
 	while not _pending_colliders.is_empty():
@@ -5766,7 +5761,7 @@ func _process_pending_colliders() -> void:
 
 		_commit_collision(best, col_mesh)
 
-		if collider_budget_usec > 0 and Time.get_ticks_usec() - col_start >= collider_budget_usec:
+		if col_budget > 0 and Time.get_ticks_usec() - col_start >= col_budget:
 			break
 
 

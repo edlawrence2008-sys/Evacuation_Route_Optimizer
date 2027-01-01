@@ -614,7 +614,6 @@ func _recompute_local_lighting() -> void:
 	if (
 		ctm_grid == null
 		or not is_instance_valid(ctm_grid)
-		or not ctm_grid.voxel_lighting_enabled
 		or store.cell_count() == 0
 	):
 		_local_light_engine = null

@@ -10,19 +10,6 @@ uniform float u_has_texture = 1.0;
 uniform vec4 u_albedo_color : source_color = vec4(1.0, 1.0, 1.0, 1.0);
 uniform float u_roughness = 0.15;
 uniform float u_metallic = 0.0;
-
-uniform float u_voxel_light_enabled = 0.0;
-uniform float u_sky_light_energy = 1.0;
-uniform vec3 u_sky_top_color : source_color = vec3(0.28, 0.42, 0.65);
-uniform vec3 u_sky_horizon_color : source_color = vec3(0.55, 0.66, 0.80);
-uniform vec3 u_ground_color : source_color = vec3(0.18, 0.20, 0.24);
-uniform float u_sky_ambient_strength = 0.42;
-uniform float u_sky_falloff = 0.55;
-uniform float u_block_falloff = 0.85;
-uniform float u_block_light_energy = 0.85;
-uniform float u_min_cave_ambient = 0.0;
-uniform float u_upward_bounce_lift = 0.22;
-uniform vec3 u_bounce_warm_tint : source_color = vec3(1.06, 1.01, 0.93);
 instance uniform vec4 u_instance_vlight = vec4(0.0, 0.0, 0.0, 1.0);
 
 varying vec4 v_vlight;
@@ -40,20 +27,14 @@ void fragment() {
 	vec3 base_col = tex.rgb * u_albedo_color.rgb * COLOR.rgb;
 	ALBEDO = base_col;
 	ALPHA = tex.a * u_albedo_color.a;
-	vec3 indirect = voxel_compute_indirect(
-		v_world_normal, v_vlight, u_instance_vlight, u_voxel_light_enabled,
-		u_sky_light_energy, u_sky_top_color, u_sky_horizon_color, u_ground_color,
-		u_sky_ambient_strength, u_sky_falloff, u_block_falloff, u_block_light_energy,
-		u_min_cave_ambient, u_upward_bounce_lift, u_bounce_warm_tint
-	);
-	EMISSION = base_col * indirect;
+	EMISSION = base_col * voxel_compute_indirect(v_world_normal, v_vlight, u_instance_vlight);
 	ROUGHNESS = u_roughness;
 	METALLIC = u_metallic;
 }
 
 void light() {
 	float c_mask = LIGHT_IS_DIRECTIONAL
-		? voxel_directional_cloud_mask(v_world_pos, v_vlight, u_instance_vlight, u_voxel_light_enabled)
+		? voxel_directional_cloud_mask(v_world_pos, v_vlight, u_instance_vlight)
 		: 1.0;
 	float ndotl = max(dot(NORMAL, LIGHT), 0.0);
 	DIFFUSE_LIGHT += ndotl * ATTENUATION * LIGHT_COLOR / PI * c_mask;

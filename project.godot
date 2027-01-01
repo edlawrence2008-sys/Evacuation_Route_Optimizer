@@ -1048,6 +1048,54 @@ psx_fog_near={
 "type": "float",
 "value": 10.0
 }
+voxel_light_enabled={
+"type": "float",
+"value": 1.0
+}
+voxel_sky_light_energy={
+"type": "float",
+"value": 1.0
+}
+voxel_sky_top_color={
+"type": "color",
+"value": Color(0.28, 0.42, 0.65, 1)
+}
+voxel_sky_horizon_color={
+"type": "color",
+"value": Color(0.55, 0.66, 0.8, 1)
+}
+voxel_ground_color={
+"type": "color",
+"value": Color(0.18, 0.2, 0.24, 1)
+}
+voxel_sky_ambient_strength={
+"type": "float",
+"value": 0.42
+}
+voxel_sky_falloff={
+"type": "float",
+"value": 0.55
+}
+voxel_block_falloff={
+"type": "float",
+"value": 0.85
+}
+voxel_block_light_energy={
+"type": "float",
+"value": 0.85
+}
+voxel_min_cave_ambient={
+"type": "float",
+"value": 0.0
+}
+voxel_upward_bounce_lift={
+"type": "float",
+"value": 0.22
+}
+voxel_bounce_warm_tint={
+"type": "color",
+"value": Color(1.06, 1.01, 0.93, 1)
+}
 psx_snap_distance={
 "type": "float",
 "value": 0.025

@@ -24,6 +24,7 @@ const SWING_BACK: float = 0.055
 const SWING_PITCH_DEG: float = 5.0
 const SWING_ROLL_DEG: float = 2.0
 const VoxelItemDB := preload("res://scripts/voxel_item_generator.gd")
+const ENTITY_LIT_SHADER: Shader = preload("res://shaders/voxel_entity_lit.gdshader")
 ## Build animation: push the model forward/up first, then settle back.
 const PLACE_SWING_FORWARD: float = 0.085
 const PLACE_SWING_LIFT: float = 0.012
@@ -75,6 +76,12 @@ var _base_rotation: Vector3 = Vector3.ZERO
 var _equip_t: float = 1.0
 var _impact_t: float = 1.0
 var _idle_t: float = 0.0
+var _grid: Node = null
+var _lit_meshes: Array[MeshInstance3D] = []
+var _lit_mat_cache: Dictionary = {}
+var _current_vlight := Vector4(0.0, 0.0, 0.0, 1.0)
+var _target_vlight := Vector4(0.0, 0.0, 0.0, 1.0)
+var _last_light_cell := Vector3i(2147483647, 2147483647, 2147483647)
 
 
 func _ready() -> void:
@@ -203,6 +210,7 @@ func _process(delta: float) -> void:
 	_item_root.scale = Vector3.ONE * (
 		(1.0 - equip * 0.25) * (1.0 + impact * 0.06)
 	)
+	_update_viewmodel_lighting(delta)
 
 
 ## While a place/break drag is held, the item vibrates in place. `intensity`
@@ -445,14 +453,103 @@ func _finish_model(
 	_model = holder
 	_item_root.add_child(holder)
 	_fit_model(holder, target_size, tilt)
+	_apply_voxel_lighting_to_holder(holder)
+	_last_light_cell = Vector3i(2147483647, 2147483647, 2147483647)
+	_update_viewmodel_lighting(1.0)
 	_holding = true
 	_equip_t = 0.0
 
 
 func _clear_model() -> void:
+	_lit_meshes.clear()
 	if _model != null and is_instance_valid(_model):
 		_model.queue_free()
 	_model = null
+
+
+func _apply_voxel_lighting_to_holder(holder: Node3D) -> void:
+	_lit_meshes.clear()
+	_collect_and_wrap_meshes(holder)
+
+
+func _collect_and_wrap_meshes(node: Node) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			var wrapped_any := false
+			for s in mi.mesh.get_surface_count():
+				var src_mat: Material = mi.get_surface_override_material(s)
+				if src_mat == null:
+					src_mat = mi.mesh.surface_get_material(s)
+				if src_mat is BaseMaterial3D:
+					var lit_mat: Material = _get_or_create_entity_lit_material(src_mat as BaseMaterial3D)
+					if lit_mat != null and lit_mat != src_mat:
+						mi.set_surface_override_material(s, lit_mat)
+						wrapped_any = true
+			if wrapped_any:
+				mi.set_instance_shader_parameter(&"u_instance_vlight", _current_vlight)
+				_lit_meshes.append(mi)
+	for child in node.get_children():
+		_collect_and_wrap_meshes(child)
+
+
+func _get_or_create_entity_lit_material(mat: BaseMaterial3D) -> Material:
+	if (
+		mat == null
+		or mat.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED
+		or mat.emission_enabled
+		or mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA
+		or mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
+	):
+		return mat
+	var key: int = mat.get_instance_id()
+	var cached: Variant = _lit_mat_cache.get(key)
+	if cached is ShaderMaterial:
+		return cached as ShaderMaterial
+	var smat := ShaderMaterial.new()
+	smat.shader = ENTITY_LIT_SHADER
+	if mat.albedo_texture != null:
+		smat.set_shader_parameter("albedo_texture", mat.albedo_texture)
+		smat.set_shader_parameter("u_has_texture", 1.0)
+	else:
+		smat.set_shader_parameter("u_has_texture", 0.0)
+	smat.set_shader_parameter("u_albedo_color", mat.albedo_color)
+	smat.set_shader_parameter("u_roughness", mat.roughness)
+	smat.set_shader_parameter("u_metallic", mat.metallic)
+	var scissor: float = (
+		mat.alpha_scissor_threshold
+		if mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+		else 0.0
+	)
+	smat.set_shader_parameter("u_alpha_scissor", scissor)
+	_lit_mat_cache[key] = smat
+	return smat
+
+
+func _update_viewmodel_lighting(delta: float) -> void:
+	if _lit_meshes.is_empty():
+		return
+	if _grid == null or not is_instance_valid(_grid):
+		var tree := get_tree()
+		if tree != null:
+			_grid = tree.get_first_node_in_group("grid_map")
+	if _grid != null and _camera != null and _grid.has_method("get_light_engine"):
+		var cell: Vector3i = _grid.local_to_map(_grid.to_local(_camera.global_position))
+		if cell != _last_light_cell:
+			_last_light_cell = cell
+			var eng: Variant = _grid.call("get_light_engine")
+			if eng != null and eng.has_method("get_light_rgba"):
+				var rgba: Vector4i = eng.call("get_light_rgba", cell)
+				_target_vlight = Vector4(
+					float(rgba.x) / 15.0,
+					float(rgba.y) / 15.0,
+					float(rgba.z) / 15.0,
+					float(rgba.w) / 15.0
+				)
+	_current_vlight = _current_vlight.lerp(_target_vlight, clampf(10.0 * delta, 0.0, 1.0))
+	for mi: MeshInstance3D in _lit_meshes:
+		if is_instance_valid(mi):
+			mi.set_instance_shader_parameter(&"u_instance_vlight", _current_vlight)
 
 
 ## Recentres the model on the holder origin and scales it to `target_size`.

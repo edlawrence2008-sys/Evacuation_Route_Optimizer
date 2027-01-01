@@ -27,7 +27,9 @@ var auto_dock: bool = false
 var sublevels: Array = []
 
 var _check_accum: float = 0.0
+var _pending_state_restores: Array = [] # {"node": SubLevel, "state": Dictionary}
 var _pending_nav_bakes: Array[SubLevel] = []
+var _pending_nav_cache_dirty: bool = false
 ## Instance ID -> {"xform": Transform3D, "version": int, "cells": Array[Vector3i]}
 var _rubble_sync_cache: Dictionary = {}
 
@@ -179,29 +181,38 @@ func restore_all(entries: Array, amortized: bool = false) -> int:
 		).bind(node)
 		host.add_child(node)
 
-		if not node.restore_state(state, amortized):
+		if amortized:
+			# Keep the node in `sublevels` immediately so SaveManager can reparent
+			# placeables by index, while deferring store unpacking/set_cells across frames.
+			sublevels.append(node)
+			_pending_state_restores.append({"node": node, "state": state})
+			continue
+
+		if not node.restore_state(state, false):
 			node.queue_free()
 			continue
 
-		# Migrate any legacy world NavMarker cells and register native AStar3D nav.
-		# When amortized, queue registration one-per-frame so restore doesn't stall.
-		if node.nav_baked:
-			if not node.nav_marker_cells.is_empty():
-				var legacy_remove: Array[Vector3i] = []
-				for cell: Vector3i in node.nav_marker_cells:
-					if grid.is_nav_marker_cell(cell):
-						legacy_remove.append(cell)
-				if not legacy_remove.is_empty():
-					grid.remove_blocks(legacy_remove)
-				node.nav_marker_cells.clear()
-			if amortized:
-				_pending_nav_bakes.append(node)
-			else:
-				grid.register_sublevel_nav(node)
-
+		_finalize_restored_nav(node, false)
 		sublevels.append(node)
 
 	return sublevels.size()
+
+
+func _finalize_restored_nav(node: SubLevel, queue_register: bool) -> void:
+	if node == null or not is_instance_valid(node) or not node.nav_baked:
+		return
+	if not node.nav_marker_cells.is_empty():
+		var legacy_remove: Array[Vector3i] = []
+		for cell: Vector3i in node.nav_marker_cells:
+			if grid.is_nav_marker_cell(cell):
+				legacy_remove.append(cell)
+		if not legacy_remove.is_empty():
+			grid.remove_blocks(legacy_remove)
+		node.nav_marker_cells.clear()
+	if queue_register:
+		_pending_nav_bakes.append(node)
+	else:
+		grid.register_sublevel_nav(node)
 
 
 ## Stability shed: turn removed local cells into a new free rigid sub-level.
@@ -262,7 +273,9 @@ func clear_all() -> void:
 		if is_instance_valid(node):
 			node.queue_free()
 	sublevels.clear()
+	_pending_state_restores.clear()
 	_pending_nav_bakes.clear()
+	_pending_nav_cache_dirty = false
 	_rubble_sync_cache.clear()
 	if grid != null and is_instance_valid(grid) and grid.has_method("clear_rubble_blocked_cells"):
 		grid.clear_rubble_blocked_cells()
@@ -278,10 +291,23 @@ func _process(delta: float) -> void:
 		if mesher != null and mesher.has_method("is_initial_load_busy"):
 			mesher_busy = bool(mesher.is_initial_load_busy())
 
-	# Drain amortized section builds within a per-frame budget (throttled while
-	# ChunkMesher is still finishing initial nearby chunks).
+	# Drain deferred restore_state() calls within the shared frame budget first.
 	var frame_budget: int = RESTORE_BUDGET_USEC_THROTTLED if mesher_busy else RESTORE_BUDGET_USEC
 	var build_start: int = Time.get_ticks_usec()
+	while not _pending_state_restores.is_empty():
+		var item: Dictionary = _pending_state_restores.pop_front()
+		var rnode: SubLevel = item["node"] as SubLevel
+		var rstate: Dictionary = item["state"] as Dictionary
+		if rnode != null and is_instance_valid(rnode):
+			if not rnode.restore_state(rstate, true):
+				sublevels.erase(rnode)
+				rnode.queue_free()
+			else:
+				_finalize_restored_nav(rnode, true)
+		if Time.get_ticks_usec() - build_start >= frame_budget:
+			return
+
+	# Drain amortized section builds within the remaining per-frame budget.
 	for node: Variant in sublevels:
 		if not is_instance_valid(node):
 			continue
@@ -292,13 +318,19 @@ func _process(delta: float) -> void:
 				break
 			sl.step_amortized_build(rem)
 
-	# Drain queued nav_baked registrations one per frame after initial chunks settle.
+	# Drain queued nav_baked registrations one per frame after initial chunks settle,
+	# batching flow-field cache invalidation until the queue empties.
 	if not mesher_busy and not _pending_nav_bakes.is_empty():
 		while not _pending_nav_bakes.is_empty():
 			var nav_node: SubLevel = _pending_nav_bakes.pop_front()
 			if nav_node != null and is_instance_valid(nav_node) and nav_node.nav_baked:
-				grid.register_sublevel_nav(nav_node)
+				grid.register_sublevel_nav(nav_node, false)
+				_pending_nav_cache_dirty = true
 				break
+	if _pending_nav_cache_dirty and _pending_nav_bakes.is_empty() and _pending_state_restores.is_empty():
+		_pending_nav_cache_dirty = false
+		if grid.has_method("clear_flow_caches"):
+			grid.clear_flow_caches()
 
 	_check_accum += delta
 	if _check_accum < CHECK_INTERVAL:

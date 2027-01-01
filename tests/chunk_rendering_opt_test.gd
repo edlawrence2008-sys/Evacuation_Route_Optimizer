@@ -228,27 +228,22 @@ func _test_compression_and_conditional_tangents() -> void:
 		var mesh := node.mesh as ArrayMesh
 		_expect("compression: 3 material surfaces emitted", mesh.get_surface_count() == 3, str(mesh.get_surface_count()))
 
-		var saw_plain := false
-		var saw_norm := false
-		var saw_shader := false
 		for s in mesh.get_surface_count():
 			var fmt: int = mesh.surface_get_format(s)
-			var mat: Material = mesh.surface_get_material(s)
 			var is_compressed: bool = (fmt & Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES) != 0
 			_expect("precision: surface %d keeps 32-bit float vertices (no per-AABB compression)" % s, not is_compressed, "fmt=%d" % fmt)
 
-			if mat is ShaderMaterial:
-				saw_shader = true
-				_expect("tangents: ShaderMaterial requests tangents", ChunkMesher._material_needs_tangents(mat))
-			elif mat is BaseMaterial3D and (mat as BaseMaterial3D).normal_enabled:
-				saw_norm = true
-				_expect("tangents: normal-mapped BaseMaterial3D requests tangents", ChunkMesher._material_needs_tangents(mat))
-			else:
-				saw_plain = true
-				_expect("tangents: plain BaseMaterial3D skips GDScript tangent build", not ChunkMesher._material_needs_tangents(mat))
-
+		# Verify tangent detection across all 3 material variants directly (voxel
+		# lighting wraps chunk BaseMaterial3Ds into ITEM_LIT_SHADER at runtime).
+		var plain_mat := StandardMaterial3D.new()
+		var norm_mat := StandardMaterial3D.new()
+		norm_mat.normal_enabled = true
+		var custom_shader_mat := ShaderMaterial.new()
+		custom_shader_mat.shader = Shader.new()
+		_expect("tangents: plain BaseMaterial3D skips GDScript tangent build", not ChunkMesher._material_needs_tangents(plain_mat))
+		_expect("tangents: normal-mapped BaseMaterial3D requests tangents", ChunkMesher._material_needs_tangents(norm_mat))
+		_expect("tangents: ShaderMaterial requests tangents", ChunkMesher._material_needs_tangents(custom_shader_mat))
 		_expect("tangents: null material skips tangents", not ChunkMesher._material_needs_tangents(null))
-		_expect("tangents: saw all 3 material variants", saw_plain and saw_norm and saw_shader)
 
 	_cleanup_grid(grid)
 	await process_frame
@@ -265,6 +260,7 @@ func _test_ao_aware_greedy_meshing() -> void:
 		return
 
 	mesher.baked_ao_enabled = true
+	mesher.light_engine = null # isolate pure AO greedy merging from voxel light splits
 	var floor_cells: Array = []
 	for x in 8:
 		for z in 8:
@@ -441,6 +437,7 @@ func _test_native_vs_gdscript_parity() -> void:
 	cells.append([Vector3i(4, 1, 4), 20]) # 64x64 outlier
 	cells.append([Vector3i(6, 1, 4), 22]) # glass outlier
 	_load_cells(grid, Vector2i.ZERO, cells)
+	mesher.light_engine = null # compare pure geometry greedy parity without voxel light split diff
 
 	mesher.use_native_lod0_mesher = false
 	var t0: int = Time.get_ticks_usec()
