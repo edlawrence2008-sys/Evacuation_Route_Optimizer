@@ -91,7 +91,7 @@ func _physics_process(delta: float) -> void:
 		detonate()
 
 
-func detonate() -> void:
+func detonate(surface_normal: Vector3 = Vector3.ZERO) -> void:
 	if _detonated:
 		return
 	_detonated = true
@@ -106,8 +106,11 @@ func detonate() -> void:
 	var fx_scene := effect_scene if effect_scene != null else DEFAULT_EFFECT_SCENE
 	if fx_scene != null and is_inside_tree() and get_tree().current_scene != null:
 		var effect := fx_scene.instantiate()
+		if effect is Node3D:
+			# Set position BEFORE add_child() so _ready() probes the actual blast site, not (0,0,0)!
+			(effect as Node3D).position = center
 		if effect.has_method("setup"):
-			effect.call("setup", radius)
+			effect.call("setup", radius, surface_normal)
 		get_tree().current_scene.add_child(effect)
 		if effect is Node3D:
 			(effect as Node3D).global_position = center

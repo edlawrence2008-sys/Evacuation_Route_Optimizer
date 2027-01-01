@@ -19,6 +19,7 @@ const DOCK_SETTLE: float = 1.5
 const STABILITY_SETTLE: float = 0.6
 const NAV_EDIT_DEBOUNCE: float = 0.15
 const RESTORE_BUDGET_USEC: int = 4000
+const RESTORE_BUDGET_USEC_THROTTLED: int = 1000
 
 var grid: NavGridMap = null
 var host: Node3D = null
@@ -26,6 +27,9 @@ var auto_dock: bool = false
 var sublevels: Array = []
 
 var _check_accum: float = 0.0
+var _pending_nav_bakes: Array[SubLevel] = []
+## Instance ID -> {"xform": Transform3D, "version": int, "cells": Array[Vector3i]}
+var _rubble_sync_cache: Dictionary = {}
 
 
 ## Emitted after the Static Bodifier turns a sub-level into world cells.
@@ -180,6 +184,7 @@ func restore_all(entries: Array, amortized: bool = false) -> int:
 			continue
 
 		# Migrate any legacy world NavMarker cells and register native AStar3D nav.
+		# When amortized, queue registration one-per-frame so restore doesn't stall.
 		if node.nav_baked:
 			if not node.nav_marker_cells.is_empty():
 				var legacy_remove: Array[Vector3i] = []
@@ -189,7 +194,10 @@ func restore_all(entries: Array, amortized: bool = false) -> int:
 				if not legacy_remove.is_empty():
 					grid.remove_blocks(legacy_remove)
 				node.nav_marker_cells.clear()
-			grid.register_sublevel_nav(node)
+			if amortized:
+				_pending_nav_bakes.append(node)
+			else:
+				grid.register_sublevel_nav(node)
 
 		sublevels.append(node)
 
@@ -254,6 +262,8 @@ func clear_all() -> void:
 		if is_instance_valid(node):
 			node.queue_free()
 	sublevels.clear()
+	_pending_nav_bakes.clear()
+	_rubble_sync_cache.clear()
 	if grid != null and is_instance_valid(grid) and grid.has_method("clear_rubble_blocked_cells"):
 		grid.clear_rubble_blocked_cells()
 
@@ -262,17 +272,33 @@ func _process(delta: float) -> void:
 	if grid == null or not is_instance_valid(grid):
 		return
 
-	# Drain amortized section builds within a small per-frame budget.
+	var mesher_busy: bool = false
+	if grid.has_method("get_mesher"):
+		var mesher = grid.get_mesher()
+		if mesher != null and mesher.has_method("is_initial_load_busy"):
+			mesher_busy = bool(mesher.is_initial_load_busy())
+
+	# Drain amortized section builds within a per-frame budget (throttled while
+	# ChunkMesher is still finishing initial nearby chunks).
+	var frame_budget: int = RESTORE_BUDGET_USEC_THROTTLED if mesher_busy else RESTORE_BUDGET_USEC
 	var build_start: int = Time.get_ticks_usec()
 	for node: Variant in sublevels:
 		if not is_instance_valid(node):
 			continue
 		var sl := node as SubLevel
 		if sl != null and sl.has_pending_section_builds():
-			var rem: int = RESTORE_BUDGET_USEC - (Time.get_ticks_usec() - build_start)
+			var rem: int = frame_budget - (Time.get_ticks_usec() - build_start)
 			if rem <= 0:
 				break
 			sl.step_amortized_build(rem)
+
+	# Drain queued nav_baked registrations one per frame after initial chunks settle.
+	if not mesher_busy and not _pending_nav_bakes.is_empty():
+		while not _pending_nav_bakes.is_empty():
+			var nav_node: SubLevel = _pending_nav_bakes.pop_front()
+			if nav_node != null and is_instance_valid(nav_node) and nav_node.nav_baked:
+				grid.register_sublevel_nav(nav_node)
+				break
 
 	_check_accum += delta
 	if _check_accum < CHECK_INTERVAL:
@@ -329,10 +355,12 @@ func _process(delta: float) -> void:
 
 ## Stamps settled non-nav_baked SubLevel cell footprints onto NavGridMap so
 ## collapsed walls/floors genuinely block corridors even before docking.
+## Skips SubLevels whose transform and cell version have not changed.
 func _sync_rubble_nav_blocks() -> void:
 	if grid == null or not is_instance_valid(grid) or not grid.has_method("set_rubble_blocked_cells"):
 		return
-	var blocked: Dictionary = {}
+	var active_ids: Dictionary = {}
+	var any_dirty: bool = false
 	for node: Variant in sublevels:
 		if not is_instance_valid(node):
 			continue
@@ -341,17 +369,46 @@ func _sync_rubble_nav_blocks() -> void:
 			continue
 		if not sl.is_settled():
 			continue
+		var id: int = sl.get_instance_id()
+		active_ids[id] = true
+		var xform: Transform3D = sl.global_transform
+		var ver: int = sl.cell_version
+		if _rubble_sync_cache.has(id):
+			var prev: Dictionary = _rubble_sync_cache[id]
+			if prev["version"] == ver and (prev["xform"] as Transform3D).is_equal_approx(xform):
+				continue
+		var projected: Array[Vector3i] = []
 		for local_key: Variant in sl.cells.keys():
 			if not (local_key is Vector3i):
 				continue
 			var world_pos: Vector3 = sl.cell_center_world(local_key as Vector3i)
 			var nav_cell := grid.resolve_nav_cell(world_pos)
 			if nav_cell != grid.NO_CELL:
-				blocked[nav_cell] = true
+				projected.append(nav_cell)
 			else:
 				var raw_cell := grid.world_to_cell(world_pos)
-				blocked[raw_cell] = true
-				blocked[raw_cell - Vector3i.UP] = true
+				projected.append(raw_cell)
+				projected.append(raw_cell - Vector3i.UP)
+		_rubble_sync_cache[id] = {
+			"xform": xform,
+			"version": ver,
+			"cells": projected,
+		}
+		any_dirty = true
+
+	for cached_id: Variant in _rubble_sync_cache.keys():
+		if not active_ids.has(cached_id):
+			_rubble_sync_cache.erase(cached_id)
+			any_dirty = true
+
+	if not any_dirty:
+		return
+
+	var blocked: Dictionary = {}
+	for entry_var: Variant in _rubble_sync_cache.values():
+		var entry: Dictionary = entry_var
+		for c: Vector3i in entry["cells"]:
+			blocked[c] = true
 	grid.set_rubble_blocked_cells(blocked)
 
 

@@ -122,6 +122,13 @@ var _section_visuals: Dictionary = {}
 var _section_meshes: Dictionary = {}
 var _section_colliders: Dictionary = {}
 var _pending_sections: Array[Vector3i] = []
+var _in_flight_section_jobs: Dictionary = {} # Vector3i -> {"task_id": int, "job": ChunkBuildJob}
+var _pending_trimesh_sections: Array[Vector3i] = []
+var _pending_dynamic_collision: bool = false
+var _needs_amortized_lighting: bool = false
+## Monotonic counter bumped whenever cells change; used by SubLevelManager to
+## skip unchanged dynamic bodies during rubble nav syncing.
+var cell_version: int = 0
 var _using_section_chunking: bool = false
 var _using_trimesh_collision: bool = false
 var _visual_offset: Vector3 = Vector3.ZERO
@@ -201,7 +208,13 @@ func set_static_frozen(enabled: bool) -> void:
 
 
 func has_pending_section_builds() -> bool:
-	return not _pending_sections.is_empty()
+	return (
+		_needs_amortized_lighting
+		or not _pending_sections.is_empty()
+		or not _in_flight_section_jobs.is_empty()
+		or not _pending_trimesh_sections.is_empty()
+		or _pending_dynamic_collision
+	)
 
 
 static func any_aabb_contains_point(world_pos: Vector3, pad: float = 1.5) -> bool:
@@ -224,6 +237,7 @@ func _enter_tree() -> void:
 
 
 func _exit_tree() -> void:
+	_cancel_in_flight_section_jobs()
 	live_count = maxi(0, live_count - 1)
 	_live_instances.erase(self)
 	remove_from_group("sublevels")
@@ -232,8 +246,14 @@ func _exit_tree() -> void:
 			ctm_grid.call("unregister_sublevel_nav", self)
 
 
-func set_cells(data: Dictionary, apply_stability: bool = true, defer_build: bool = false) -> void:
+func set_cells(
+	data: Dictionary,
+	apply_stability: bool = true,
+	defer_build: bool = false,
+	store_already_synced: bool = false
+) -> void:
 	cells.clear()
+	cell_version += 1
 	topology_dirty = true
 	stability_checked = false
 	_invalidate_bounds()
@@ -249,8 +269,9 @@ func set_cells(data: Dictionary, apply_stability: bool = true, defer_build: bool
 			"color": int(entry.get("color", -1)),
 		}
 
-	ASH_SETTLER.settle_cells_columns(cells, mesh_library)
-	store.from_cell_dict(cells)
+	var ash_changed: bool = bool(ASH_SETTLER.settle_cells_columns(cells, mesh_library))
+	if not store_already_synced or ash_changed:
+		store.from_cell_dict(cells)
 
 	if stability_enabled and apply_stability:
 		_apply_local_stability()
@@ -335,10 +356,12 @@ func restore_state(state: Dictionary, defer_build: bool = false) -> bool:
 		)
 
 	var data: Dictionary = {}
+	var imported_from_store: bool = false
 	var raw_sections: Variant = state.get("sections", null)
 	if raw_sections is Array and not (raw_sections as Array).is_empty():
 		store.import_store(raw_sections as Array)
 		data = store.to_cell_dict()
+		imported_from_store = true
 	else:
 		var raw_cells: Variant = state.get("cells", [])
 		if raw_cells is Array:
@@ -397,7 +420,7 @@ func restore_state(state: Dictionary, defer_build: bool = false) -> bool:
 		set_meta("nav_baked", true)
 	sync_physics_state()
 
-	set_cells(data, false, defer_build)
+	set_cells(data, false, defer_build, imported_from_store)
 
 	if not freeze:
 		sleeping = false
@@ -435,6 +458,7 @@ func add_cell(
 		"color": color_index,
 	}
 	_expand_local_aabb(cell)
+	cell_version += 1
 	topology_dirty = true
 	last_edit_at = _now()
 	if nav_baked:
@@ -460,6 +484,7 @@ func remove_cell(cell: Vector3i) -> bool:
 		return false
 	store.remove_cell(cell)
 	_invalidate_bounds()
+	cell_version += 1
 	topology_dirty = true
 
 	last_edit_at = _now()
@@ -1655,41 +1680,35 @@ func _queue_all_sections_for_amortized_build() -> void:
 	_using_trimesh_collision = freeze
 	_visual_offset = -block_size * 0.5
 	_pending_sections = _collect_store_sections()
+	_pending_trimesh_sections.clear()
+	_pending_dynamic_collision = not freeze
+	_needs_amortized_lighting = (
+		ctm_grid != null
+		and is_instance_valid(ctm_grid)
+		and ctm_grid.voxel_lighting_enabled
+		and store.cell_count() > 0
+	)
 	mass = clampf(float(cells.size()) * 0.15, 1.0, 500.0)
 	if not freeze:
 		sleeping = false
 
 
-## Builds pending sections within `budget_usec`. Returns true once complete.
-func step_amortized_build(budget_usec: int = 4000) -> bool:
-	if _pending_sections.is_empty():
-		return true
-	if not _can_use_section_chunking():
-		_pending_sections.clear()
-		_rebuild(false)
-		return true
-	var mesher: ChunkMesher = ctm_grid.get_mesher()
-	var use_ao: bool = ctm_grid.baked_ao_enabled
-	var vis_range: float = _section_visibility_range()
-	var start: int = Time.get_ticks_usec()
-	while not _pending_sections.is_empty():
-		var sec_key: Vector3i = _pending_sections.pop_back()
-		_rebuild_section_node(sec_key, mesher, use_ao, vis_range)
-		if Time.get_ticks_usec() - start >= budget_usec:
-			break
-	if _pending_sections.is_empty():
-		_sync_primary_visual_ref()
-		if not freeze:
-			_build_dynamic_collision_all()
-		return true
-	return false
+func _cancel_in_flight_section_jobs() -> void:
+	if _in_flight_section_jobs.is_empty():
+		return
+	for sec_key: Variant in _in_flight_section_jobs.keys():
+		var entry: Dictionary = _in_flight_section_jobs[sec_key]
+		var task_id: int = int(entry.get("task_id", -1))
+		if task_id >= 0:
+			WorkerThreadPool.wait_for_task_completion(task_id)
+	_in_flight_section_jobs.clear()
 
 
-func _rebuild_section_node(
+func _attach_section_visual(
 	sec_key: Vector3i,
-	mesher: ChunkMesher,
-	use_ao: bool,
-	vis_range: float
+	sec_mesh: ArrayMesh,
+	vis_range: float,
+	defer_trimesh: bool = false
 ) -> void:
 	if _section_visuals.has(sec_key):
 		var old_vis: Variant = _section_visuals[sec_key]
@@ -1703,13 +1722,6 @@ func _rebuild_section_node(
 			(old_col as Node).free()
 		_section_colliders.erase(sec_key)
 
-	var sec_mesh: ArrayMesh = mesher.build_store_section_mesh(
-		store,
-		sec_key,
-		Vector3.ZERO,
-		use_ao,
-		_local_light_engine
-	)
 	if sec_mesh == null:
 		return
 
@@ -1726,14 +1738,147 @@ func _rebuild_section_node(
 	_section_meshes[sec_key] = sec_mesh
 
 	if _using_trimesh_collision:
-		var tri: ConcavePolygonShape3D = sec_mesh.create_trimesh_shape()
-		if tri != null:
-			var cs := CollisionShape3D.new()
-			cs.name = "SubLevelCol_%d_%d_%d" % [sec_key.x, sec_key.y, sec_key.z]
-			cs.shape = tri
-			cs.position = _visual_offset
-			add_child(cs)
-			_section_colliders[sec_key] = cs
+		if defer_trimesh:
+			if not _pending_trimesh_sections.has(sec_key):
+				_pending_trimesh_sections.append(sec_key)
+		else:
+			_build_section_trimesh_collider(sec_key, sec_mesh)
+
+
+func _build_section_trimesh_collider(sec_key: Vector3i, sec_mesh: ArrayMesh) -> void:
+	if sec_mesh == null:
+		return
+	if _section_colliders.has(sec_key):
+		var old_col: Variant = _section_colliders[sec_key]
+		if is_instance_valid(old_col):
+			(old_col as Node).free()
+		_section_colliders.erase(sec_key)
+	var tri: ConcavePolygonShape3D = sec_mesh.create_trimesh_shape()
+	if tri != null:
+		var cs := CollisionShape3D.new()
+		cs.name = "SubLevelCol_%d_%d_%d" % [sec_key.x, sec_key.y, sec_key.z]
+		cs.shape = tri
+		cs.position = _visual_offset
+		add_child(cs)
+		_section_colliders[sec_key] = cs
+
+
+## Builds pending sections asynchronously on WorkerThreadPool and defers both
+## trimesh and dynamic collision creation across frames within `budget_usec`.
+## Returns true once all visual sections and colliders are complete.
+func step_amortized_build(budget_usec: int = 4000, max_workers: int = 4) -> bool:
+	if not has_pending_section_builds():
+		return true
+	if not _can_use_section_chunking():
+		_cancel_in_flight_section_jobs()
+		_pending_sections.clear()
+		_pending_trimesh_sections.clear()
+		_pending_dynamic_collision = false
+		_needs_amortized_lighting = false
+		_rebuild(false)
+		return true
+
+	var start: int = Time.get_ticks_usec()
+	var mesher: ChunkMesher = ctm_grid.get_mesher()
+	var use_ao: bool = ctm_grid.baked_ao_enabled
+	var vis_range: float = _section_visibility_range()
+	var did_work: bool = false
+
+	# Step 0: Ensure local voxel lighting matches synchronous builds before meshing.
+	if _needs_amortized_lighting:
+		_needs_amortized_lighting = false
+		_recompute_local_lighting()
+		_update_world_light_sample(true)
+		did_work = true
+		if Time.get_ticks_usec() - start >= budget_usec:
+			return false
+
+	# Step 1: Drain completed worker jobs and commit ArrayMeshes (deferring trimesh).
+	if not _in_flight_section_jobs.is_empty():
+		var completed_keys: Array[Vector3i] = []
+		for sec_key: Vector3i in _in_flight_section_jobs.keys():
+			var entry: Dictionary = _in_flight_section_jobs[sec_key]
+			var task_id: int = int(entry.get("task_id", -1))
+			if task_id >= 0 and WorkerThreadPool.is_task_completed(task_id):
+				completed_keys.append(sec_key)
+		for sec_key: Vector3i in completed_keys:
+			var entry: Dictionary = _in_flight_section_jobs[sec_key]
+			var task_id: int = int(entry.get("task_id", -1))
+			var job = entry.get("job")
+			if task_id >= 0:
+				WorkerThreadPool.wait_for_task_completion(task_id)
+			_in_flight_section_jobs.erase(sec_key)
+			var sec_mesh: ArrayMesh = mesher.commit_store_section_job(job, Vector3.ZERO)
+			_attach_section_visual(sec_key, sec_mesh, vis_range, true)
+			did_work = true
+			if Time.get_ticks_usec() - start >= budget_usec:
+				return false
+
+	# Step 2: Prepare snapshots on main thread and dispatch to WorkerThreadPool.
+	while (
+		not _pending_sections.is_empty()
+		and _in_flight_section_jobs.size() < maxi(1, max_workers)
+	):
+		if Time.get_ticks_usec() - start >= budget_usec:
+			return false
+		var sec_key: Vector3i = _pending_sections.pop_back()
+		var job = mesher.prepare_store_section_job(
+			store,
+			sec_key,
+			use_ao,
+			_local_light_engine
+		)
+		if job == null:
+			continue
+		var task_id: int = WorkerThreadPool.add_task(
+			ChunkMesher.execute_store_section_job.bind(job),
+			false,
+			"SubLevelSec_%d_%d_%d" % [sec_key.x, sec_key.y, sec_key.z]
+		)
+		_in_flight_section_jobs[sec_key] = {
+			"task_id": task_id,
+			"job": job,
+		}
+		did_work = true
+
+	# Step 3: Drain deferred trimesh colliders for frozen SubLevels within budget.
+	while not _pending_trimesh_sections.is_empty():
+		if Time.get_ticks_usec() - start >= budget_usec:
+			return false
+		var sec_key: Vector3i = _pending_trimesh_sections.pop_back()
+		var sec_mesh: ArrayMesh = _section_meshes.get(sec_key, null) as ArrayMesh
+		if sec_mesh != null:
+			_build_section_trimesh_collider(sec_key, sec_mesh)
+			did_work = true
+
+	# Step 4: Finalize primary visual ref and run dynamic collision on its own frame.
+	if _pending_sections.is_empty() and _in_flight_section_jobs.is_empty() and _pending_trimesh_sections.is_empty():
+		_sync_primary_visual_ref()
+		if _pending_dynamic_collision:
+			if did_work:
+				return false
+			_pending_dynamic_collision = false
+			if not freeze:
+				_build_dynamic_collision_all()
+		return true
+
+	return false
+
+
+func _rebuild_section_node(
+	sec_key: Vector3i,
+	mesher: ChunkMesher,
+	use_ao: bool,
+	vis_range: float
+) -> void:
+	var sec_mesh: ArrayMesh = mesher.build_store_section_mesh(
+		store,
+		sec_key,
+		Vector3.ZERO,
+		use_ao,
+		_local_light_engine
+	)
+	_attach_section_visual(sec_key, sec_mesh, vis_range, false)
 
 
 func _sync_primary_visual_ref() -> void:
@@ -1811,6 +1956,9 @@ func _rebuild(sync_store: bool = true) -> void:
 	_recompute_local_lighting()
 	_clear_visuals()
 	_pending_sections.clear()
+	_pending_trimesh_sections.clear()
+	_pending_dynamic_collision = false
+	_needs_amortized_lighting = false
 	_using_trimesh_collision = freeze
 
 	if _can_use_section_chunking():
@@ -1882,6 +2030,8 @@ func _clear_section_colliders() -> void:
 
 
 func _clear_visuals() -> void:
+	_cancel_in_flight_section_jobs()
+	_pending_trimesh_sections.clear()
 	for k: Variant in _section_visuals:
 		var vis: Variant = _section_visuals[k]
 		if is_instance_valid(vis):

@@ -1245,12 +1245,23 @@ func _apply_manifest(manifest: Dictionary) -> void:
 
 	var scene_root := tree.current_scene
 	var restored_placeables: Array = []
+	var packed_cache: Dictionary = {}
+	var spawned_this_frame: int = 0
+	const PLACEABLES_PER_FRAME: int = 16
 	if scene_root != null:
 		for entry: Dictionary in manifest.get("placeables", []):
 			var scene_path := String(entry.get("scene", ""))
-			if scene_path.is_empty() or not ResourceLoader.exists(scene_path):
+			if scene_path.is_empty():
 				continue
-			var packed := load(scene_path) as PackedScene
+			var packed: PackedScene = null
+			if packed_cache.has(scene_path):
+				packed = packed_cache[scene_path] as PackedScene
+			else:
+				if not ResourceLoader.exists(scene_path):
+					packed_cache[scene_path] = null
+					continue
+				packed = load(scene_path) as PackedScene
+				packed_cache[scene_path] = packed
 			if packed == null:
 				continue
 			var instance := packed.instantiate()
@@ -1297,6 +1308,10 @@ func _apply_manifest(manifest: Dictionary) -> void:
 				"sublevel": int(entry.get("sublevel", -1)),
 			})
 			_restore_placeable_runtime_state(instance, entry.get("state", {}))
+			spawned_this_frame += 1
+			if spawned_this_frame >= PLACEABLES_PER_FRAME:
+				spawned_this_frame = 0
+				await tree.process_frame
 
 	var player_data: Dictionary = manifest.get("player", {})
 	if player != null and not player_data.is_empty():

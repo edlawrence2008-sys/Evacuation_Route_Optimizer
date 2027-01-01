@@ -1533,6 +1533,15 @@ func _pump_nav() -> void:
 	if defer_navigation:
 		return
 
+	# Yield A* expansion while ChunkMesher is draining initial nearby chunks
+	# so 10-15 ms nav builds do not stack on top of meshing and collider spikes.
+	if (
+		_mesher != null
+		and _mesher.has_method("is_initial_load_busy")
+		and _mesher.is_initial_load_busy()
+	):
+		return
+
 	# Saved maps always get their navigation ring: tools and the populator need
 	# walkable cells even before anything is spawning. Generated worlds still
 	# skip A* when nothing can path, because exploring costs one build per chunk.

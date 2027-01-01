@@ -4676,6 +4676,18 @@ func build_store_mesh(
 ## face culling, CTM borders, CBM connections, and baked AO are seamless across
 ## section boundaries. Always uses a fixed 18x18x18 snapshot (5,832 cells),
 ## removing any building-size cap and enabling fast incremental section edits.
+## Returns true while ChunkMesher is actively draining initial nearby LOD0
+## chunk builds or deferred trimesh colliders so SubLevel/nav pumps can yield.
+func is_initial_load_busy() -> bool:
+	if not _running:
+		return false
+	if not _in_flight_jobs.is_empty() or not _pending_colliders.is_empty():
+		return true
+	if _dirty.is_empty():
+		return false
+	return _nearest_dirty_chunk(true) != NO_CHUNK
+
+
 func build_store_section_mesh(
 	store: VoxelSectionStore,
 	section_key: Vector3i,
@@ -4683,6 +4695,27 @@ func build_store_section_mesh(
 	use_baked_ao: bool = true,
 	local_light_engine: RefCounted = null
 ) -> ArrayMesh:
+	var job: ChunkBuildJob = prepare_store_section_job(
+		store,
+		section_key,
+		use_baked_ao,
+		local_light_engine
+	)
+	if job == null:
+		return null
+	execute_store_section_job(job)
+	return commit_store_section_job(job, vertex_offset)
+
+
+## Main-thread snapshot step for a 16x16x16 SubLevel section (18x18x18 halo).
+## Returned job is self-contained and safe to run on WorkerThreadPool via
+## `execute_store_section_job()`.
+func prepare_store_section_job(
+	store: VoxelSectionStore,
+	section_key: Vector3i,
+	use_baked_ao: bool = true,
+	local_light_engine: RefCounted = null
+) -> ChunkBuildJob:
 	if store == null or _grid == null or _grid.mesh_library == null:
 		return null
 
@@ -4837,8 +4870,23 @@ func build_store_section_mesh(
 		var k: int = int(key_val)
 		_cache_job_item(job, k >> 8, k & 0xFF, true)
 
+	return job
+
+
+## Worker-thread-safe CPU meshing step for a job from `prepare_store_section_job()`.
+static func execute_store_section_job(job: ChunkBuildJob) -> void:
+	if job == null:
+		return
 	_execute_job(job)
 
+
+## Main-thread ArrayMesh commit step for a completed store section job.
+func commit_store_section_job(
+	job: ChunkBuildJob,
+	vertex_offset: Vector3 = Vector3.ZERO
+) -> ArrayMesh:
+	if job == null:
+		return null
 	var mesh := ArrayMesh.new()
 	var apply_offset: bool = not vertex_offset.is_zero_approx()
 	for key: Variant in job.surfaces:

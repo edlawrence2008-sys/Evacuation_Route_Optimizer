@@ -100,8 +100,9 @@ func _impact(hit: Dictionary) -> void:
 		if effect is Node3D:
 			(effect as Node3D).global_position = global_position
 
-	# The projectile's own components (bomb/TNT).
-	_trigger_components(self)
+	# The projectile's own components (bomb/TNT) receive the exact impact normal.
+	var hit_normal: Vector3 = (hit.get("normal", Vector3.ZERO) as Vector3)
+	_trigger_components(self, hit_normal)
 
 	# Chain reactions: hitting an armed explosive or a fire source.
 	var collider: Object = hit.get("collider")
@@ -115,18 +116,18 @@ func _impact(hit: Dictionary) -> void:
 
 		var target := _find_placeable(collider as Node)
 		if target != null:
-			_trigger_components(target)
+			_trigger_components(target, hit_normal)
 
 	queue_free()
 
 
-func _trigger_components(root: Node) -> void:
+func _trigger_components(root: Node, surface_normal: Vector3 = Vector3.ZERO) -> void:
 	if root == null:
 		return
 
 	for node in root.find_children("*", "", true, false):
 		if node is ExplosiveComponent:
-			(node as ExplosiveComponent).detonate()
+			(node as ExplosiveComponent).detonate(surface_normal)
 		elif node is FireComponent and not (node as FireComponent).burning:
 			(node as FireComponent).ignite()
 

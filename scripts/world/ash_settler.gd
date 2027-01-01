@@ -166,9 +166,10 @@ static func compact_world_column(grid: NavGridMap, bottom: Vector3i) -> void:
 
 
 ## Settles all thin ash in a sub-level dictionary after a manual edit.
-static func settle_cells_columns(cells: Dictionary, library: MeshLibrary) -> void:
+## Returns true if any column was actually modified.
+static func settle_cells_columns(cells: Dictionary, library: MeshLibrary) -> bool:
 	if library == null or cells.is_empty():
-		return
+		return false
 
 	var min_y: int = 2147483647
 	for cell: Vector3i in cells:
@@ -207,25 +208,29 @@ static func settle_cells_columns(cells: Dictionary, library: MeshLibrary) -> voi
 		else:
 			columns[column] = bottom
 
+	var changed := false
 	for key: Variant in columns:
 		var bottom: Vector3i = columns[key]
-		compact_cells_column(cells, library, bottom)
+		if compact_cells_column(cells, library, bottom):
+			changed = true
+	return changed
 
 
 ## Sub-level dictionary variant: shares `_merge_ash_column` with the host path.
+## Returns true if the column changed.
 static func compact_cells_column(
 	cells: Dictionary,
 	library: MeshLibrary,
 	bottom: Vector3i
-) -> void:
+) -> bool:
 	if library == null:
-		return
+		return false
 	if cells.has(bottom):
 		var bottom_entry: Dictionary = cells[bottom]
 		var bottom_item: int = int(bottom_entry.get("item", -1))
 		var bottom_name := String(library.get_item_name(bottom_item))
 		if not is_ash_name(bottom_name):
-			return
+			return false
 
 	var items: Array[int] = []
 	var orientations: Array[int] = []
@@ -248,18 +253,32 @@ static func compact_cells_column(
 		ash_cells.append(cell)
 
 	if items.is_empty():
-		return
+		return false
 
 	var normal := normal_ash_item(library)
 	if normal < 0:
-		return
-
-	for cell: Vector3i in ash_cells:
-		cells.erase(cell)
+		return false
 
 	var merged := _merge_ash_column(library, items, orientations, normal)
 	var output_items: Array[int] = merged["items"]
 	var output_orientations: Array[int] = merged["orientations"]
+
+	var unchanged := output_items.size() == ash_cells.size()
+	if unchanged:
+		for offset in output_items.size():
+			var expected_cell := Vector3i(bottom.x, bottom.y + offset, bottom.z)
+			if (
+				ash_cells[offset] != expected_cell
+				or items[offset] != output_items[offset]
+				or orientations[offset] != output_orientations[offset]
+			):
+				unchanged = false
+				break
+	if unchanged:
+		return false
+
+	for cell: Vector3i in ash_cells:
+		cells.erase(cell)
 
 	for offset in output_items.size():
 		var cell := Vector3i(bottom.x, bottom.y + offset, bottom.z)
@@ -269,3 +288,4 @@ static func compact_cells_column(
 			"item": output_items[offset],
 			"orientation": output_orientations[offset],
 		}
+	return true
